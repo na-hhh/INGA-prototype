@@ -30,6 +30,7 @@ import { createClock, skyState, newSkyState, hourLabel, DAWN_HOUR } from './worl
 import { createCelestialSky } from './sky.js';
 import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { makeWorld, createPresetStore } from './worlds.js';
+import { createMuseum } from './museum.js';
 import './style.css';
 
 const isCoarse = matchMedia('(pointer:coarse)').matches;
@@ -4536,7 +4537,7 @@ const islePresets = createPresetStore();
 let level = 'hall';
 // Marche avec l'avatar dans un domaine (T) : îles, fumée, béton.
 let walkMode = false;
-const WALK_LEVELS = ['isles', 'smoke', 'beton'];
+const WALK_LEVELS = ['isles', 'smoke', 'beton', 'museum'];
 // La pièce où vivent fumée, outils et constructions : la galerie ou l'atelier
 // (même emprise, mêmes coordonnées).
 const inRoom = () => level === 'hall' || level === 'atelier';
@@ -8232,28 +8233,32 @@ function setLevel(lv) {
   const atelier = lv === 'atelier';
   const islesLv = lv === 'isles';
   const betonLv = lv === 'beton';
+  const museumLv = lv === 'museum';
+  if (museumLv) museum.ensure(); // le plan pousse à la première visite
+  else museum.closePainting();
   paintClear(); // la peinture appartient au niveau que l'on quitte
   gumsClear();
   // Le bac et l'atelier remplacent le monde : on masque tous les enfants de
   // la scène sauf lumières et racines dédiées, en mémorisant leur visibilité.
-  const blank = smoke || atelier || islesLv || betonLv;
+  const blank = smoke || atelier || islesLv || betonLv || museumLv;
   if (blank !== worldHidden) {
     worldHidden = blank;
     fogGround = null; // terrain map differs per level; rebuilt lazily
     for (const c of scene.children) {
-      if (c === sandboxRoot || c === atelierRoot || c === roomRoot || c === labRoot || c === betonRoot || c.isLight || c === sun.target || c === fogBrushGizmo) continue;
+      if (c === sandboxRoot || c === atelierRoot || c === roomRoot || c === labRoot || c === betonRoot || c === museum.root || c.isLight || c === sun.target || c === fogBrushGizmo) continue;
       if (blank) { c.userData._lvVis = c.visible; c.visible = false; }
       else if ('_lvVis' in c.userData) { c.visible = c.userData._lvVis; delete c.userData._lvVis; }
     }
   }
   sandboxRoot.visible = smoke;
   betonRoot.visible = betonLv;
+  museum.root.visible = museumLv;
   betonControls.enabled = betonLv;
   betonPanel.show(false); // P l'ouvre
   craft.setActive(false);
   atelierRoot.visible = atelier;
   roomRoot.visible = lv === 'hall' || atelier;
-  sky.visible = !blank || islesLv; // ni dôme ni soleil dans les niveaux à part (sauf l'atelier des îles)
+  sky.visible = !blank || islesLv || museumLv; // ni dôme ni soleil dans les niveaux à part (sauf l'atelier des îles)
   labRoot.visible = islesLv;
   (islesLv ? labIsles : isles).setEnv({}, false); // island lighting of the level shown
   if (islesLv && !godMode) { godMode = true; islesForcedGod = true; }
@@ -8307,6 +8312,10 @@ function setLevel(lv) {
     sun.target.updateMatrixWorld();
     // On arrive en avatar, prêt à marcher et construire.
     if (started) setTimeout(() => { if (level === 'beton' && !walkMode) setWalk(true); }, 0);
+  } else if (museumLv) {
+    // Dans l'atrium, face au tableau de la moisissure ; on arrive en avatar.
+    camera.position.copy(museum.spawn);
+    if (started) setTimeout(() => { if (level === 'museum' && !walkMode) setWalk(true); }, 0);
   } else if (atelier) {
     camera.position.set(0, 1.58, HALL.north - 3);
   } else {
@@ -8321,7 +8330,29 @@ function setLevel(lv) {
   pitch = 0;
   verticalVelocity = 0;
   grounded = true;
+  // Musée : soleil haut, pour que la résille du toit dessine ses ombres ;
+  // le cadre des ombres suit le visiteur (museumSun, à chaque image).
+  if (museumLv) {
+    const c = sun.shadow.camera;
+    c.left = -30; c.right = 30; c.top = 30; c.bottom = -30;
+    c.updateProjectionMatrix();
+    scene.environmentIntensity = 0.3;
+    skyHemi.intensity = 0.55;
+    museumSun(true);
+  }
   _prevCam.copy(camera.position);
+}
+// Les ombres du soleil suivent le visiteur du musée, par pas de 4 m (pas de
+// fourmillement : le cadre ne bouge que de temps en temps).
+const MUSEUM_SUN = new THREE.Vector3(-0.42, 0.78, 0.46).normalize();
+let _musSunX = 1e9, _musSunZ = 1e9;
+function museumSun(force = false) {
+  const x = Math.round(camera.position.x / 4) * 4, z = Math.round(camera.position.z / 4) * 4;
+  if (!force && x === _musSunX && z === _musSunZ) return;
+  _musSunX = x; _musSunZ = z;
+  sun.target.position.set(x, 2, z);
+  sun.target.updateMatrixWorld();
+  sun.position.copy(sun.target.position).addScaledVector(MUSEUM_SUN, 45);
 }
 
 // ---- Marche dans les domaines (T) --------------------------------------------
@@ -8337,7 +8368,7 @@ const _wO = new THREE.Vector3(), _wD = new THREE.Vector3(0, -1, 0);
 const walkSpawn = new THREE.Vector3();
 let walkMeshes = [];
 function collectWalkMeshes() {
-  const root = level === 'beton' ? betonRoot : level === 'isles' ? labIsles.root : null;
+  const root = level === 'beton' ? betonRoot : level === 'isles' ? labIsles.root : level === 'museum' ? museum.walkRoot : null;
   walkMeshes = [];
   root?.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || !o.geometry?.attributes?.position) return;
@@ -8386,6 +8417,7 @@ function setWalk(on) {
     yaw = e.y; pitch = 0;
     if (level === 'beton') { camera.position.set(BETON_AT.x + 1.5, 1.58, BETON_AT.z + 4.5); yaw = 0.2; }
     else if (level === 'smoke') { camera.position.set(BAC.cx, 1.58, BAC.cz + BAC.half + 8); yaw = 0; }
+    else if (level === 'museum') { camera.position.copy(museum.spawn); yaw = 0; godMode = false; islesForcedGod = false; }
     else {
       // Îles : on se pose là où l'on regarde, sinon sous la caméra.
       camera.getWorldDirection(_wT);
@@ -8417,8 +8449,9 @@ function setWalk(on) {
     if (level === 'beton') { betonControls.enabled = true; craft.setActive(false); }
     if (level === 'smoke') bacControls.enabled = true;
     if (level === 'isles') { godMode = true; islesForcedGod = true; }
+    if (level === 'museum') { godMode = true; islesForcedGod = true; camera.position.y += 44; pitch = -1.25; } // vol libre au-dessus du plan
     if (freeMouse()) { devMenuSuppress = performance.now(); document.exitPointerLock?.(); }
-    flashNote(level === 'isles' ? 'Vol libre · F2 pour l\'éditeur' : 'Caméra du domaine');
+    flashNote(level === 'isles' ? 'Vol libre · F2 pour l\'éditeur' : level === 'museum' ? 'Vol libre au-dessus du musée · T pour redescendre' : 'Caméra du domaine');
   }
 }
 window.addEventListener('keydown', (e) => {
@@ -8974,6 +9007,7 @@ function touchCamera(dt) {
   pitch += (-0.05 - pitch) * Math.min(1, dt * 1.5); // regard à l'horizontale
 }
 function interact() {
+  if (level === 'museum') { museum.use(); return; }
   if (seated) { standUp(); return; }
   if (nearDialNow()) return; // la boule se tient (maintenir), elle ne se clique pas
   if (level === 'hall') { const ns = nearestSeat(); if (ns) { sitDown(ns); return; } }
@@ -9616,6 +9650,14 @@ const STATIONS = [
       ['Piloter le temps : heure, jour et nuit, néons, ciel', K('Échap') + ' → MONDE'],
       ['Mode créatif (plantes, fumée, outils)', 'en pause'],
     ] },
+  { id: 'museum', name: 'MUSÉE', desc: 'Une architecture organique : son plan a poussé comme une moisissure. Chaque salle a sa porte ou ses tableaux.',
+    can: [
+      ['Marcher dans les couloirs que la moisissure a tracés', K('ZQSD') + ' ' + K('Maj') + ' ' + K('Espace')],
+      ['Passer une porte : chaque salle mène à un autre niveau', K('E') + ' devant la porte'],
+      ['Ouvrir un tableau, le mettre en plein écran, jouer avec', K('E') + ' puis ' + K('F')],
+      ['Jouer avec la moisissure qui a dessiné le musée', 'tableau de l\'atrium'],
+      ['Caméra libre au-dessus du plan', K('T')],
+    ] },
   { id: 'isles', name: 'ÎLES FLOTTANTES', desc: 'Modeler une île et sa végétation, puis l\'envoyer vers la galerie.',
     can: [
       ['Tourner la vue · voler', K('Glisser') + ' ou ' + K('← →') + ' · ' + K('ZQSD')],
@@ -9681,6 +9723,28 @@ function goStation(id) {
   arrivalCard(s.id);
 }
 
+// ---- MUSÉE (museum.js) : architecture organique, portes et tableaux ----
+// Loin de la galerie (z = −400). Une salle par niveau, avec sa porte ; une
+// salle de tableaux (les pages plantes, jouables dans leur cadre) ; dans
+// l'atrium, la moisissure qui a tracé le plan.
+const museum = createMuseum({
+  THREE, scene, at: new THREE.Vector3(0, 0, -400), seed: 7, lite: QUALITY === 'low',
+  wallMat: hallConcrete, floorMat: hallFloorMat, roofMat: ceilingConcrete.clone(),
+  box: (w, h, d) => worldUVs(new THREE.BoxGeometry(w, h, d), w, h, d),
+  doors: STATIONS.filter((s) => !s.href && s.id !== 'museum').map((s) => ({ id: s.id, name: s.name })),
+  paintings: [
+    { slime: true, title: 'Moisissure', sub: 'Elle a tracé le plan de ce musée' },
+    { title: 'L-systèmes', sub: 'Une grammaire qui pousse', src: plantsUrl('') },
+    { title: 'Liane', sub: 'Elle suit le curseur', src: plantsUrl('vines.html') },
+    { title: 'Feuille qui sèche', sub: 'Elle s\'enroule en séchant', src: plantsUrl('leaf.html') },
+    { title: 'Cellules', sub: 'Une fougère, cellule par cellule', src: plantsUrl('cells.html') },
+  ],
+  onDoor: (id) => goStation(id),
+  onOpen: () => { for (const k in keys) keys[k] = false; devMenuSuppress = performance.now(); document.exitPointerLock?.(); },
+  onClose: () => { devMenuSuppress = performance.now(); if (level === 'museum' && walkMode && finePointer) { try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch { /* un clic suffira */ } } },
+});
+
+if (import.meta.env.DEV) window.__ingaMuseum = { camera, museum, setYaw: (y) => { yaw = y; } }; // essais automatiques
 // ---- Mode créatif (galerie) ----
 function setCreative(on) {
   if (CREATIVE_PAUSED && on) { flashNote('Galerie : la création est en pause pour l\'instant'); return; }
@@ -10613,6 +10677,7 @@ function animate() {
   if (level === 'smoke' && !walkMode) bacControls.update();
   if (level === 'beton' && !walkMode) betonControls.update();
   if (level === 'beton') craft.update();
+  if (level === 'museum') { museum.update(camera.position); museumSun(); }
   if (started && panel.style.display !== 'block' && !editor.isOpen) {
     const forward = (keys.KeyW || keys.KeyZ || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + movement.y;
     // Téléphone : le joystick latéral tourne la vue (touchCamera) au lieu de pas chassés.
@@ -10726,10 +10791,12 @@ function animate() {
   const nearDoor = level === 'hall' && camera.position.distanceTo(door.pos) < 3.4;
   const nearDial = nearDialNow();
   const nearSeat = level === 'hall' && !seated && !nearDial ? nearestSeat() : null;
-  hint.classList.toggle('visible', (!!nearest || nearWin || nearDoor || nearDial || !!nearSeat || !!seated) && panel.style.display !== 'block' && started);
+  const nearMus = level === 'museum' ? museum.near() : null;
+  hint.classList.toggle('visible', (!!nearest || nearWin || nearDoor || nearDial || !!nearSeat || !!seated || !!nearMus) && panel.style.display !== 'block' && started);
   const tap = matchMedia('(pointer:coarse)').matches;
   const doorVerb = door.open ? 'fermer' : 'ouvrir';
-  const hintText = seated ? `Assis · ${tap ? 'Touchez pour vous lever' : 'E pour vous lever'}`
+  const hintText = nearMus ? (nearMus.type === 'door' ? `Porte · ${nearMus.name} · ${tap ? 'Touchez pour entrer' : 'E pour entrer'}` : `${nearMus.name} · ${tap ? 'Touchez pour ouvrir le tableau' : 'E pour ouvrir le tableau'}`)
+    : seated ? `Assis · ${tap ? 'Touchez pour vous lever' : 'E pour vous lever'}`
     : nearSeat ? `Banc · ${tap ? 'Touchez pour vous asseoir' : 'E pour vous asseoir'}`
     : nearDial
     ? `Le temps · ${tap ? 'Maintenez le doigt : le temps défile' : 'Maintenez E : le temps défile'}`
@@ -10793,6 +10860,7 @@ addEventListener('resize', () => {
     enter(0);
     if (level === 'isles') setTimeout(() => { if (level === 'isles' && !editor.isOpen) toggleEditor(); }, 50);
     if (level === 'beton') setTimeout(() => { if (level === 'beton' && !walkMode) setWalk(true); }, 0);
+    if (level === 'museum') setTimeout(() => { if (level === 'museum' && !walkMode) setWalk(true); }, 0);
     const wake = () => { ensureAudio(); removeEventListener('pointerdown', wake); removeEventListener('keydown', wake); };
     addEventListener('pointerdown', wake);
     addEventListener('keydown', wake);
