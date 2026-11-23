@@ -9726,6 +9726,15 @@ const STATIONS = [
       ['Revenir ici', 'lien « INGA gallery »'],
     ] },
 ];
+// L'éditeur de niveaux (/level-editor.html, src/leveleditor/) enregistre par le
+// serveur de développement : sa porte n'existe qu'en développement.
+if (import.meta.env.DEV) STATIONS.push({ id: 'leveleditor', name: 'ÉDITEUR', desc: 'Créer et placer maillages, lumières, caméras et reliefs pour composer un niveau.', href: import.meta.env.BASE_URL + 'level-editor.html', badge: 'AUTRE PAGE ↗',
+  can: [
+    ['Ajouter et placer des maillages, des lumières, des caméras', 'panneaux de l\'éditeur'],
+    ['Sculpter le relief', 'outil relief'],
+    ['Essayer le niveau avec le mannequin', 'bouton Play'],
+    ['Enregistrer dans le projet', 'src/data/levels/'],
+  ] });
 const stationOf = (id) => STATIONS.find((s) => s.id === id);
 const typingIn = (e) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
 const finePointer = matchMedia('(pointer:fine)').matches;
