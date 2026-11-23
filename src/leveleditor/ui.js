@@ -1,4 +1,4 @@
-import { CATEGORIES, ICON, TABS, getPath } from './schema.js';
+import { CATEGORIES, ICON, TABS, getPath } from '../engine/schema.js';
 
 // The right-hand bar: the list of everything in the level (grouped by kind)
 // and, under it, the details page of the selected element, in tabs of form
@@ -78,15 +78,15 @@ async function imageToDataUrl(file, max = 1024) {
 
 export function createUI(ed, { outliner, inspector }) {
   const collapsed = new Set(), tabOf = {};
-  let search = '', setters = [];
+  let search = '', setters = [], filter = '';
 
   // --- The list ------------------------------------------------------------
   const list = h('div', { class: 'list' });
-  const searchBox = h('input', { type: 'search', placeholder: 'Search the level…', class: 'search', oninput: () => { search = searchBox.value.trim().toLowerCase(); drawList(); } });
-  outliner.append(h('div', { class: 'pane-head' }, h('span', {}, 'Level'), searchBox), list);
+  const searchBox = h('input', { type: 'search', placeholder: 'Search…', class: 'search', oninput: () => { search = searchBox.value.trim().toLowerCase(); drawList(); } });
+  outliner.append(h('div', { class: 'pane-head' }, h('span', {}, 'Outliner'), searchBox), list);
 
   function row(el) {
-    const sel = ed.selected() === el.id;
+    const sel = ed.isSelected(el.id);
     const name = h('span', { class: 'name', title: 'Double-click to rename' }, el.name);
     name.addEventListener('dblclick', (e) => {
       e.stopPropagation();
@@ -101,7 +101,7 @@ export function createUI(ed, { outliner, inspector }) {
       input.addEventListener('blur', () => done(true));
       input.addEventListener('keydown', (k) => { if (k.key === 'Enter') input.blur(); if (k.key === 'Escape') { input.value = ''; input.blur(); } k.stopPropagation(); });
     });
-    const r = h('div', { class: `row${sel ? ' sel' : ''}${el.visible === false ? ' hidden' : ''}`, onclick: () => ed.select(el.id), 'data-id': el.id }, h('span', { class: 'icon' }, ICON[el.type]), name);
+    const r = h('div', { class: `row${sel ? ' sel' : ''}${el.visible === false ? ' hidden' : ''}`, onclick: (e) => ed.select(el.id, e), 'data-id': el.id }, h('span', { class: 'icon' }, ICON[el.type]), name);
     if (el.type !== 'world') {
       r.append(
         h('button', { class: `mini${el.locked ? ' on' : ''}`, title: el.locked ? 'Unlock' : 'Lock', onclick: (e) => { e.stopPropagation(); ed.change(el, { key: 'locked' }, !el.locked, true); } }, el.locked ? '🔒' : '·'),
@@ -225,6 +225,21 @@ export function createUI(ed, { outliner, inspector }) {
         file.addEventListener('change', () => file.files[0] && ed.action('heightmap', el, file.files[0]));
         return wrap(h('button', { onclick: () => file.click() }, 'Import…'), file);
       }
+      case 'actor': {
+        const others = ed.level().elements.filter((x) => x !== el);
+        const sel = h('select', {}, h('option', { value: '' }, 'None'), others.map((x) => h('option', { value: x.id }, `${ICON[x.type]} ${x.name}`)));
+        sel.value = others.some((x) => x.id === get()) ? get() : '';
+        sel.addEventListener('change', () => commit(sel.value));
+        return wrap(sel);
+      }
+      case 'level': {
+        const names = ed.assets().levels;
+        const sel = h('select', {}, h('option', { value: '' }, 'None'), names.map((n) => h('option', { value: n }, n)));
+        if (get() && !names.includes(get())) sel.append(h('option', { value: get() }, get()));
+        sel.value = get() || '';
+        sel.addEventListener('change', () => commit(sel.value));
+        return wrap(sel);
+      }
       default: {
         const text = h('input', { type: 'text' });
         text.value = get() ?? '';
@@ -239,7 +254,7 @@ export function createUI(ed, { outliner, inspector }) {
     setters = [];
     inspector.replaceChildren();
     if (!el) {
-      inspector.append(h('div', { class: 'nothing' }, h('b', {}, 'Nothing selected'), h('p', {}, 'Click an element in the list or in the view to see and edit its details.')));
+      inspector.append(h('div', { class: 'pane-head' }, h('span', {}, 'Details')), h('div', { class: 'nothing' }, h('b', {}, 'Nothing selected'), h('p', {}, 'Select an actor in the Outliner or in the viewport to see and edit its details.')));
       return;
     }
     const tabs = TABS[el.type];
@@ -247,14 +262,27 @@ export function createUI(ed, { outliner, inspector }) {
     const name = h('input', { class: 'title', value: el.name, spellcheck: 'false' });
     name.addEventListener('change', () => ed.change(el, { key: 'name' }, name.value.trim() || el.name, true));
     const kind = CATEGORIES.find((c) => c.type === el.type).one;
+    const more = ed.count() - 1;
+    const find = h('input', { type: 'search', class: 'search', placeholder: 'Search details…', value: filter });
+    find.addEventListener('input', () => {
+      filter = find.value;
+      drawDetails();
+      const again = inspector.querySelector('.pane-head .search');
+      again.focus();
+      again.setSelectionRange(filter.length, filter.length);
+    });
     inspector.append(
-      h('div', { class: 'details-head' }, h('span', { class: 'icon big' }, ICON[el.type]), h('div', { class: 'who' }, name, h('small', {}, kind)),
+      h('div', { class: 'pane-head' }, h('span', {}, 'Details'), find),
+      h('div', { class: 'details-head' }, h('span', { class: 'icon big' }, ICON[el.type]), h('div', { class: 'who' }, name, h('small', {}, more > 0 ? `${kind} · and ${more} more selected` : kind)),
         el.type !== 'world' && h('button', { class: 'mini', title: 'Duplicate (Ctrl+D)', onclick: () => ed.action('duplicate', el) }, '⧉'),
         el.type !== 'world' && h('button', { class: 'mini danger', title: 'Delete (Del)', onclick: () => ed.action('delete', el) }, '🗑')),
       h('div', { class: 'tabs' }, tabs.map((t) => h('button', { class: t === current ? 'on' : '', onclick: () => { tabOf[el.type] = t.id; ed.tabChanged(el, t.id); drawDetails(); } }, t.label))),
     );
     const form = h('div', { class: 'form' });
-    for (const f of current.fields) if (!f.show || f.show(el)) form.append(control(el, f, drawDetails));
+    const q = filter.trim().toLowerCase();
+    const fields = q ? tabs.flatMap((t) => t.fields).filter((f) => f.key && f.label.toLowerCase().includes(q)) : current.fields;
+    for (const f of fields) if (!f.show || f.show(el)) form.append(control(el, f, drawDetails));
+    if (q && !form.children.length) form.append(h('p', { class: 'note' }, 'No property matches.'));
     inspector.append(form);
     ed.tabChanged(el, current.id);
   }

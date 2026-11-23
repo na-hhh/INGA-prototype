@@ -3,21 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>INGA — level editor</title>
+    <title>INGA Engine — editor</title>
     <link rel="stylesheet" href="/src/leveleditor/editor.css" />
   </head>
   <body>
     <div id="editor">
+      <nav id="menubar"></nav>
       <header id="toolbar"></header>
+      <aside id="place"></aside>
       <main id="viewport">
-        <canvas id="scene"></canvas>
+        <div id="stage">
+          <div id="frame">
+            <canvas id="scene"></canvas>
+            <div id="pip"><span>Camera preview</span></div>
+            <div id="message"></div>
+          </div>
+        </div>
+        <div id="vp-left" class="strip"></div>
+        <div id="vp-right" class="strip"></div>
         <div id="stats"></div>
         <div id="status"></div>
-        <div id="playhud">
-          <b>Playing</b> · W A S D move · Shift run · Space jump · T first person · C cameras · Esc stop
-          <span class="lock">Click the view to take the mouse</span>
-        </div>
+        <div id="playhud"></div>
       </main>
+      <section id="drawer"></section>
       <aside id="sidebar">
         <section id="outliner"></section>
         <section id="inspector"></section>

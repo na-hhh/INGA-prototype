@@ -54,7 +54,9 @@ function levelEditorApi() {
     try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { /* absent */ }
     for (const e of list) {
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) walk(p, out);
+      let dir2 = e.isDirectory();
+      if (e.isSymbolicLink()) { try { dir2 = fs.statSync(p).isDirectory(); } catch { continue; } }
+      if (dir2) walk(p, out);
       else out.push('/' + path.relative(pub, p).split(path.sep).join('/'));
     }
     return out;
@@ -126,6 +128,7 @@ export default defineConfig({
         leaf: 'plants/leaf.html',
         cells: 'plants/cells.html',
         levelEditor: 'level-editor.html',
+        game: 'game.html',
       },
     },
   },

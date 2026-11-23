@@ -15,8 +15,10 @@ export const CATEGORIES = [
   { type: 'player', label: 'Players', one: 'Player start', icon: '♟' },
   { type: 'world', label: 'World', one: 'World settings', icon: '◍' },
   { type: 'terrain', label: 'Heightmaps', one: 'Heightmap', icon: '▲' },
+  { type: 'trigger', label: 'Volumes', one: 'Trigger volume', icon: '⬚' },
 ];
 export const ICON = Object.fromEntries(CATEGORIES.map((c) => [c.type, c.icon]));
+export const category = (type) => CATEGORIES.find((c) => c.type === type);
 
 const MATERIAL = {
   color: '#b9b3a8', roughness: 0.8, metalness: 0, emissive: '#000000', emissiveIntensity: 1,
@@ -28,6 +30,7 @@ export const DEFAULTS = {
   mesh: {
     shape: 'box', width: 1, height: 1, depth: 1, radius: 0.5, radiusTop: 0.5, tube: 0.18, segments: 32, steps: 6, model: '',
     material: MATERIAL, castShadow: true, receiveShadow: true, collision: 'mesh',
+    spin: [0, 0, 0], travel: [0, 0, 0], travelTime: 4,
   },
   light: {
     kind: 'point', color: '#fff1d6', groundColor: '#3a3f35', intensity: 30, distance: 0, decay: 2, angle: 35, penumbra: 0.4,
@@ -41,6 +44,7 @@ export const DEFAULTS = {
     colorLow: '#5d6b3c', colorHigh: '#a39a86', colorSteep: '#5b554c', roughness: 0.95, surface: '', repeat: [24, 24],
     castShadow: true, receiveShadow: true, collision: 'mesh',
   },
+  trigger: { width: 3, height: 3, depth: 3, action: 'message', message: 'Hello', target: '', level: '', once: false },
 };
 
 export const WORLD_DEFAULTS = {
@@ -54,7 +58,7 @@ export const WORLD_DEFAULTS = {
 const NAMES = {
   box: 'Box', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', torus: 'Torus', plane: 'Plane', wedge: 'Ramp', stairs: 'Stairs', model: 'Model',
   directional: 'Sun', point: 'Point light', spot: 'Spot light', hemisphere: 'Sky light', ambient: 'Ambient light',
-  camera: 'Camera', player: 'Player start', terrain: 'Heightmap',
+  camera: 'Camera', player: 'Player start', terrain: 'Heightmap', trigger: 'Trigger volume',
 };
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -174,6 +178,40 @@ export const TABS = {
       ],
     },
     { id: 'physics', label: 'Physics', fields: [...collision, ...shadows] },
+    {
+      id: 'motion', label: 'Motion',
+      fields: [
+        { type: 'note', text: 'What the mesh does while the game runs. The player is carried by a moving mesh it stands on.' },
+        { type: 'section', label: 'Rotating' },
+        { key: 'spin', label: 'Turn rate', type: 'vec3', step: 5, unit: '°/s' },
+        { type: 'section', label: 'Moving platform' },
+        { key: 'travel', label: 'Travels by', type: 'vec3', step: 0.5, unit: 'm' },
+        { key: 'travelTime', label: 'There and back', type: 'number', min: 0.2, step: 0.5, unit: 's' },
+      ],
+    },
+  ],
+
+  trigger: [
+    transform(false),
+    {
+      id: 'volume', label: 'Volume',
+      fields: [
+        { key: 'width', label: 'Width', type: 'number', min: 0.1, step: 0.5, unit: 'm' },
+        { key: 'height', label: 'Height', type: 'number', min: 0.1, step: 0.5, unit: 'm' },
+        { key: 'depth', label: 'Depth', type: 'number', min: 0.1, step: 0.5, unit: 'm' },
+      ],
+    },
+    {
+      id: 'event', label: 'Event',
+      fields: [
+        { type: 'note', text: 'What happens when the player walks into the volume.' },
+        { key: 'action', label: 'On enter', type: 'select', options: [['message', 'Show a message'], ['teleport', 'Teleport the player'], ['checkpoint', 'Set the respawn point'], ['toggle', 'Show / hide an actor'], ['level', 'Open another level'], ['kill', 'Send back to the start']] },
+        { key: 'message', label: 'Message', type: 'text', show: (el) => el.action === 'message' },
+        { key: 'target', label: 'Target actor', type: 'actor', show: (el) => el.action === 'teleport' || el.action === 'toggle' },
+        { key: 'level', label: 'Level', type: 'level', show: (el) => el.action === 'level' },
+        { key: 'once', label: 'Only the first time', type: 'bool' },
+      ],
+    },
   ],
 
   light: [
@@ -346,4 +384,45 @@ export function setPath(o, key, value) {
   let t = o;
   for (const k of parts) t = t[k] ??= {};
   t[last] = value;
+}
+
+// --- What can be placed ------------------------------------------------------
+// [group, label, type, overrides]: the Place Actors panel and the Add menu.
+export const PLACE = [
+  ['Basic', 'Player start', 'player', {}],
+  ['Basic', 'Camera', 'camera', {}],
+  ['Basic', 'Trigger volume', 'trigger', {}],
+  ['Lights', 'Sun', 'light', { kind: 'directional' }],
+  ['Lights', 'Point light', 'light', { kind: 'point' }],
+  ['Lights', 'Spot light', 'light', { kind: 'spot' }],
+  ['Lights', 'Sky light', 'light', { kind: 'hemisphere' }],
+  ['Lights', 'Ambient light', 'light', { kind: 'ambient' }],
+  ['Shapes', 'Box', 'mesh', { shape: 'box' }],
+  ['Shapes', 'Sphere', 'mesh', { shape: 'sphere' }],
+  ['Shapes', 'Cylinder', 'mesh', { shape: 'cylinder', height: 2 }],
+  ['Shapes', 'Cone', 'mesh', { shape: 'cone', height: 2 }],
+  ['Shapes', 'Capsule', 'mesh', { shape: 'capsule', height: 2 }],
+  ['Shapes', 'Torus', 'mesh', { shape: 'torus', radius: 1 }],
+  ['Shapes', 'Plane', 'mesh', { shape: 'plane', width: 10, depth: 10 }],
+  ['Shapes', 'Ramp', 'mesh', { shape: 'wedge', width: 2, height: 1.5, depth: 4 }],
+  ['Shapes', 'Stairs', 'mesh', { shape: 'stairs', width: 2, height: 2, depth: 4, steps: 10 }],
+  ['Shapes', 'Moving platform', 'mesh', { name: 'Moving platform', shape: 'box', width: 3, height: 0.4, depth: 3, travel: [0, 4, 0], travelTime: 6 }],
+  ['Landscape', 'Hills', 'terrain', {}],
+  ['Landscape', 'Mountains', 'terrain', { name: 'Mountains', width: 300, depth: 300, heightScale: 60, ridged: 0.8, frequency: 4, octaves: 7, resolution: 257 }],
+  ['Landscape', 'Flat ground', 'terrain', { name: 'Flat ground', heightScale: 10, frequency: 1, octaves: 1, falloff: 1, ridged: 0 }],
+];
+
+// --- The game's own actors -----------------------------------------------------
+// registerActor({ type, label, one, icon, defaults, tabs, build(group, el, kit), place: [[group, label, overrides]] })
+// adds a kind of actor to the engine: it is saved in levels, listed in the
+// editor and edited through `tabs` like the built-in ones. `build` fills a
+// THREE.Group from the element's data (see build.js for what `kit` offers).
+export const BUILDERS = {};
+export function registerActor(def) {
+  if (!category(def.type)) CATEGORIES.push({ type: def.type, label: def.label, one: def.one || def.label, icon: def.icon || '◆' });
+  ICON[def.type] = def.icon || '◆';
+  DEFAULTS[def.type] = def.defaults || {};
+  TABS[def.type] = [transform(def.scalable !== false), ...(def.tabs || [])];
+  BUILDERS[def.type] = def.build;
+  for (const [group, label, over] of def.place || [[def.label, def.one || def.label, {}]]) PLACE.push([group, label, def.type, over || {}]);
 }

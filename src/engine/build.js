@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightsOf, terrainGeometry, paint } from './terrain.js';
+import { BUILDERS } from './schema.js';
 
 // Turns level data into three.js objects. Used by the editor (with helpers:
 // light icons, camera frustums, the player marker) and usable as is by a game
@@ -19,7 +20,7 @@ const RAD = Math.PI / 180;
 export function applyTransform(obj, el) {
   obj.position.fromArray(el.position);
   obj.rotation.set(el.rotation[0] * RAD, el.rotation[1] * RAD, el.rotation[2] * RAD);
-  if (el.type === 'mesh') obj.scale.fromArray(el.scale);
+  if (el.type === 'mesh' || (BUILDERS[el.type] && el.scale)) obj.scale.fromArray(el.scale);
   else obj.scale.set(1, 1, 1);
   obj.visible = el.visible !== false;
 }
@@ -99,6 +100,7 @@ export function createBuilder({ helpers = true } = {}) {
 
   const helper = (o, pick = true) => {
     o.userData.helper = true;
+    o.layers.set(1); // seen by the editor's camera only
     if (!pick) o.userData.noPick = true;
     return o;
   };
@@ -125,6 +127,15 @@ export function createBuilder({ helpers = true } = {}) {
   }
 
   const build = {
+    trigger(group, el) {
+      if (!helpers) return;
+      const g = new THREE.BoxGeometry(el.width, el.height, el.depth);
+      group.add(
+        helper(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.12, depthWrite: false, fog: false }))),
+        helper(new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: '#ffb347', fog: false })), false),
+      );
+    },
+
     mesh(group, el) {
       const material = new THREE.MeshStandardMaterial();
       setMaterial(material, el.material);
@@ -241,7 +252,8 @@ export function createBuilder({ helpers = true } = {}) {
   function fill(group, el) {
     group.userData.el = el;
     group.userData.shared = false;
-    build[el.type](group, el);
+    if (build[el.type]) build[el.type](group, el);
+    else BUILDERS[el.type]?.(group, el, { helper, lines, texture, surfaceMaps, loadModel, helpers });
     if (el.type === 'mesh' || el.type === 'terrain') shadowFlags(group, el);
     applyTransform(group, el);
   }
@@ -285,7 +297,12 @@ export function createBuilder({ helpers = true } = {}) {
   const makeSky = () => {
     const s = new Sky(), m = s.material;
     m.uniforms.gain = { value: 0.25 };
-    m.fragmentShader = m.fragmentShader.replace(/void main\(\s*\)\s*\{/, 'uniform float gain;\nvoid main() {').replace(/gl_FragColor = vec4\( texColor, 1\.0 \);/, 'gl_FragColor = vec4( texColor * gain, 1.0 );');
+    m.uniforms.disc = { value: 1 };
+    // (Older three.js: a sun disc that cannot be switched off and a brightening curve on the result.)
+    m.fragmentShader = m.fragmentShader
+      .replace(/void main\(\s*\)\s*\{/, 'uniform float gain;\nuniform float disc;\nvoid main() {')
+      .replace('* sundisk;', '* sundisk * disc;')
+      .replace(/gl_FragColor = vec4\( \w+, 1\.0 \);/, 'gl_FragColor = vec4( texColor * gain, 1.0 );');
     return s;
   };
   function makeWorld(scene, renderer) {
@@ -330,6 +347,7 @@ export function createBuilder({ helpers = true } = {}) {
     world.sky.visible = world.envSky.visible = daylight;
     // The sun itself is a light of the level, not part of the sky's glow.
     if (world.envSky.material.uniforms.showSunDisc) world.envSky.material.uniforms.showSunDisc.value = 0;
+    world.envSky.material.uniforms.disc.value = 0;
     world.gradient.visible = world.envGradient.visible = !daylight;
     for (const s of [world.sky, world.envSky]) {
       const u = s.material.uniforms;
@@ -364,6 +382,7 @@ export function createBuilder({ helpers = true } = {}) {
   };
   // The sky stays centred on whoever is looking.
   api.followCamera = (camera) => world?.backdrop.position.copy(camera.position);
+  api.backdrop = () => world?.backdrop;
 
   return api;
 }
