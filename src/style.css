@@ -311,3 +311,40 @@ ul.can li em{font-style:normal;font-size:10.5px;color:var(--bois);text-align:rig
 .pf-canvas iframe,.pf-canvas canvas{flex:1;width:100%;height:100%;border:0;display:block}
 .pf-canvas canvas{object-fit:contain;image-rendering:auto;cursor:crosshair;touch-action:none}
 @media(max-width:600px){.pf-frame{padding:9px}.pf-tools i,.pf-bar span{display:none}}
+/* ---- Menu principal : la salle des portes (menuLevel.js) ------------------
+   Brutaliste : angles droits, graisse lourde, un trait épais. Le cartel est
+   posé en bas à gauche, l'index des portes en bas ; la scène reste visible. */
+.ml{position:fixed;inset:0;z-index:4;display:none;pointer-events:none;font-family:Inter,'DM Sans',sans-serif;color:var(--ombre)}
+.ml.open{display:block}
+.ml kbd{display:inline-block;min-width:18px;padding:2px 6px;font:500 10px/1.3 Inter,'DM Sans',sans-serif;text-align:center;background:var(--lumiere);color:var(--ombre);box-shadow:0 -1px 0 #35302a26 inset;vertical-align:1px}
+.ml-card{position:absolute;left:max(28px,env(safe-area-inset-left));bottom:104px;width:min(430px,calc(100vw - 56px));background:var(--mineral);padding:20px 22px 22px;border-top:10px solid var(--ombre);box-shadow:14px 14px 0 #353b3740;pointer-events:auto;transition:opacity .35s,transform .35s}
+.ml.leaving .ml-card,.ml.leaving .ml-index,.ml.leaving .ml-hint{opacity:0;transform:translateY(8px);pointer-events:none}
+.ml-eyebrow{font-size:10px;font-weight:500;letter-spacing:.18em;color:var(--bois)}
+.ml-card h1{margin:10px 0 8px;font-weight:800;font-size:clamp(34px,5vw,58px);line-height:.92;letter-spacing:-.02em;text-transform:uppercase;overflow-wrap:anywhere}
+.ml-card p{margin:0 0 10px;font-size:13px;line-height:1.5}
+.ml-card ul{margin:0 0 16px;padding:0;list-style:none;font-size:12px;line-height:1.45;color:var(--bois)}
+.ml-card li{padding:5px 0 5px 16px;border-top:1px solid var(--beton-ombre);position:relative}
+.ml-card li::before{content:'';position:absolute;left:0;top:11px;width:7px;height:3px;background:var(--ombre)}
+.ml-go{display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:0;background:var(--ombre);color:var(--lumiere);padding:14px 16px;font:800 14px Inter,'DM Sans',sans-serif;letter-spacing:.16em;cursor:pointer;transition:background .12s,transform .12s}
+.ml-go:hover{background:#1f2321;transform:translate(-2px,-2px)}
+.ml-go:focus-visible,.ml-index button:focus-visible{outline:3px solid var(--mousse);outline-offset:2px}
+.ml-go small{margin-left:auto;font-weight:500;font-size:9px;letter-spacing:.16em;color:var(--mousse)}
+.ml-index{position:absolute;left:max(28px,env(safe-area-inset-left));right:max(28px,env(safe-area-inset-right));bottom:44px;display:flex;align-items:stretch;gap:0;overflow-x:auto;scrollbar-width:none;pointer-events:auto;transition:opacity .35s,transform .35s}
+.ml-index::-webkit-scrollbar{display:none}
+.ml-index button{flex:none;display:flex;align-items:baseline;gap:8px;border:0;border-radius:0;border-top:4px solid transparent;background:var(--mineral);color:var(--ombre);padding:9px 14px 10px;font:800 11px Inter,'DM Sans',sans-serif;letter-spacing:.12em;cursor:pointer;white-space:nowrap}
+.ml-index button i{font-style:normal;font-weight:500;font-size:9px;color:var(--bois)}
+.ml-index button:hover{background:var(--pierre)}
+.ml-index button.sel{background:var(--ombre);color:var(--lumiere);border-top-color:var(--mousse)}
+.ml-index button.sel i{color:var(--beton-ombre)}
+.ml-grp{flex:none;display:flex;align-items:center;padding:0 10px 0 16px;font-size:9px;font-weight:500;letter-spacing:.18em;color:var(--lumiere);background:#353b37b3}
+.ml-grp:first-child{padding-left:12px}
+.ml-hint{position:absolute;left:max(28px,env(safe-area-inset-left));bottom:16px;font-size:10px;letter-spacing:.06em;color:var(--ombre);transition:opacity .35s}
+.ml-fade{position:absolute;inset:0;background:var(--lumiere);opacity:0;pointer-events:none}
+.im-main{margin-left:auto}
+@media(max-width:600px){
+  .ml-card{left:14px;bottom:96px;width:calc(100vw - 28px);padding:14px 16px 16px;box-shadow:8px 8px 0 #353b3740}
+  .ml-card ul{display:none}
+  .ml-index{left:14px;right:14px;bottom:40px}
+  .ml-hint{left:14px}
+}
+@media(max-height:560px){.ml-card ul{display:none}.ml-card{bottom:92px}}

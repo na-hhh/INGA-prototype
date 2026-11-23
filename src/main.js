@@ -31,6 +31,7 @@ import { createCelestialSky } from './sky.js';
 import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { makeWorld, createPresetStore } from './worlds.js';
 import { createMuseum } from './museum.js';
+import { createMenuLevel } from './menuLevel.js';
 import './style.css';
 
 const isCoarse = matchMedia('(pointer:coarse)').matches;
@@ -7688,7 +7689,7 @@ renderer.domElement.addEventListener('mousedown', (e) => {
 });
 window.addEventListener('wheel', (e) => { if (level === 'beton' && craft.active && document.pointerLockElement === renderer.domElement) craft.next(e.deltaY > 0 ? 1 : -1); });
 // Niveaux sans joueur : la souris reste libre (orbite, panneaux).
-const freeMouse = () => (level === 'smoke' || level === 'beton') && !walkMode;
+const freeMouse = () => level === 'menu' || ((level === 'smoke' || level === 'beton') && !walkMode);
 // One shared atmosphere: a pale dawn haze. Inside the hall it barely
 // registers over 20 m; outside it layers the floating islands into depth.
 const HALL_SKY_HEMI = 0.38;
@@ -8226,9 +8227,12 @@ function setLevel(lv) {
   if (editor.isOpen) editor.close({ restoreCamera: false });
   walkMode = false;
   seated = null;
+  const fromLevel = level;
   level = lv;
+  const menuLv = lv === 'menu';
   if (globalParams && lv === 'smoke') shareToBac();
-  try { localStorage.setItem('inga-level', lv); } catch { /* stockage indisponible */ }
+  // Le menu principal n'est pas un lieu où l'on « reprend ».
+  if (!menuLv) { try { localStorage.setItem('inga-level', lv); } catch { /* stockage indisponible */ } }
   const smoke = lv === 'smoke';
   const atelier = lv === 'atelier';
   const islesLv = lv === 'isles';
@@ -8240,12 +8244,12 @@ function setLevel(lv) {
   gumsClear();
   // Le bac et l'atelier remplacent le monde : on masque tous les enfants de
   // la scène sauf lumières et racines dédiées, en mémorisant leur visibilité.
-  const blank = smoke || atelier || islesLv || betonLv || museumLv;
+  const blank = smoke || atelier || islesLv || betonLv || museumLv || menuLv;
   if (blank !== worldHidden) {
     worldHidden = blank;
     fogGround = null; // terrain map differs per level; rebuilt lazily
     for (const c of scene.children) {
-      if (c === sandboxRoot || c === atelierRoot || c === roomRoot || c === labRoot || c === betonRoot || c === museum.root || c.isLight || c === sun.target || c === fogBrushGizmo) continue;
+      if (c === sandboxRoot || c === atelierRoot || c === roomRoot || c === labRoot || c === betonRoot || c === museum.root || c === menuLevel.root || c.isLight || c === sun.target || c === fogBrushGizmo) continue;
       if (blank) { c.userData._lvVis = c.visible; c.visible = false; }
       else if ('_lvVis' in c.userData) { c.visible = c.userData._lvVis; delete c.userData._lvVis; }
     }
@@ -8276,19 +8280,19 @@ function setLevel(lv) {
   // Bac et atelier : le brouillard peint du monde est débranché.
   if (fogPass) fogPass.uniforms.uFogVol.value = blank ? emptyFogTex : fogVolTex;
   if (!inRoom()) { smokeSrcUI.close?.(); builder.close(); }
-  scene.background = smoke ? BAC_BG : atelier ? ATELIER_BG : betonLv ? BETON_BG : HAZE_COLOR;
-  scene.fog = smoke || atelier || betonLv ? null : HAZE_FOG;
+  scene.background = smoke ? BAC_BG : atelier ? ATELIER_BG : betonLv ? BETON_BG : menuLv ? MENU_BG : HAZE_COLOR;
+  scene.fog = smoke || atelier || betonLv ? null : menuLv ? MENU_FOG : HAZE_FOG;
   if (bloomPass) bloomPass.strength = 0.22;
   smokeUI.style.display = smoke ? 'flex' : 'none';
   smokeUI.panel.style.display = smoke ? 'block' : 'none';
   bacControls.enabled = smoke;
-  if (smoke || betonLv) { devMenuSuppress = performance.now(); document.exitPointerLock?.(); }
+  if (smoke || betonLv || menuLv) { devMenuSuppress = performance.now(); document.exitPointerLock?.(); }
   if (fogPass) fogPass.enabled = true;
   sun.castShadow = sunShadow0;
   sun.intensity = 3.6;
-  skyHemi.intensity = smoke ? 0.8 : atelier ? 0.5 : betonLv ? 0.95 : HALL_SKY_HEMI;
+  skyHemi.intensity = smoke ? 0.8 : atelier ? 0.5 : betonLv ? 0.95 : menuLv ? 0.6 : HALL_SKY_HEMI;
   bayFill.intensity = blank ? 0 : 0.42;
-  scene.environmentIntensity = betonLv ? 0.35 : 0.08;
+  scene.environmentIntensity = betonLv ? 0.35 : menuLv ? 0.3 : 0.08;
   camera.far = 450;
   updateCamFov(lv);
   dust.visible = false;
@@ -8318,6 +8322,8 @@ function setLevel(lv) {
     if (started) setTimeout(() => { if (level === 'museum' && !walkMode) setWalk(true); }, 0);
   } else if (atelier) {
     camera.position.set(0, 1.58, HALL.north - 3);
+  } else if (menuLv) {
+    // La caméra du menu est sur rail (menuLevel.update).
   } else {
     camera.position.set(0, 1.58, HALL.north - 1.5);
   }
@@ -8340,6 +8346,15 @@ function setLevel(lv) {
     skyHemi.intensity = 0.55;
     museumSun(true);
   }
+  // Menu principal : lumière rasante sur la salle des portes, ombres cadrées
+  // sur elle (applyBuild ci-dessus vient de remettre le soleil d'origine).
+  if (menuLv) {
+    sun.target.position.set(MENU_AT.x, 3, MENU_AT.z - 5);
+    sun.target.updateMatrixWorld();
+    sun.position.copy(sun.target.position).addScaledVector(MENU_SUN, 45);
+    sun.intensity = 2.7;
+    menuLevel.show(fromLevel === 'menu' ? null : stationOf(fromLevel) && started ? fromLevel : null);
+  } else menuLevel.hide();
   _prevCam.copy(camera.position);
 }
 // Les ombres du soleil suivent le visiteur du musée, par pas de 4 m (pas de
@@ -8557,7 +8572,7 @@ const _fishAhead = new THREE.Vector3();
 const _fishPerp = new THREE.Vector3();
 const _fishQ = new THREE.Quaternion();
 
-function enter(fadeDelay = 0) {
+function enter(fadeDelay = 0, resume = true) {
   // On entre dans la galerie à l'aube : le jour se lève.
   worldClock.state.hour = DAWN_HOUR;
   const intro = document.querySelector('#intro');
@@ -8568,7 +8583,7 @@ function enter(fadeDelay = 0) {
   try {
     const sl = localStorage.getItem('inga-level');
     // La ville est lourde : on n'y revient jamais automatiquement au chargement.
-    if ((sl === 'smoke' || sl === 'atelier' || sl === 'isles') && sl !== level) setLevel(sl);
+    if (resume && (sl === 'smoke' || sl === 'atelier' || sl === 'isles') && sl !== level) setLevel(sl);
   } catch { /* stockage indisponible */ }
   // Sans geste (entrée par /?station) le navigateur refuse : le clic suivant verrouille.
   if (!freeMouse() && matchMedia('(pointer:fine)').matches) { try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch { /* geste requis */ } }
@@ -8707,7 +8722,9 @@ function enter(fadeDelay = 0) {
     handle.classList.remove('held');
     setCrack(1, false);
     windRush.exhale();
-    enter(750);
+    // La fissure ouvre sur le menu principal : on y choisit où aller.
+    setLevel('menu');
+    enter(750, false);
   };
   // Push the arrow past the right end of the bar and it FALLS: gravity,
   // a little spin, bounces, then rests at the bottom of the page. Grab it,
@@ -9745,6 +9762,33 @@ const museum = createMuseum({
 });
 
 if (import.meta.env.DEV) window.__ingaMuseum = { camera, museum, setYaw: (y) => { yaw = y; } }; // essais automatiques
+// ---- Menu principal : la salle des portes (menuLevel.js) ----
+// Un niveau à part, loin de la galerie : une porte de béton par destination.
+// Les lieux où l'on joue d'abord, puis les ateliers, puis les autres pages ;
+// une destination nouvelle arrive d'elle-même parmi les lieux.
+const MENU_AT = new THREE.Vector3(-300, 0, 0);
+const MENU_BG = new THREE.Color('#c4c5c1');
+const MENU_FOG = new THREE.FogExp2(MENU_BG, 0.021);
+const MENU_SUN = new THREE.Vector3(-0.62, 0.5, 0.6).normalize();
+const MENU_WORKSHOPS = ['isles', 'smoke', 'atelier'];
+const menuLevel = createMenuLevel({
+  THREE, scene, camera, dom: renderer.domElement, at: MENU_AT,
+  box: (w, h, d) => worldUVs(new THREE.BoxGeometry(w, h, d), w, h, d),
+  wallMat: hallConcrete, floorMat: hallFloorMat,
+  groups: () => [
+    { title: 'JOUER', items: STATIONS.filter((s) => !s.href && !MENU_WORKSHOPS.includes(s.id)) },
+    { title: 'ATELIERS', items: STATIONS.filter((s) => !s.href && MENU_WORKSHOPS.includes(s.id)) },
+    { title: 'AUTRES PAGES', items: STATIONS.filter((s) => s.href) },
+  ],
+  last: () => { try { return localStorage.getItem('inga-level'); } catch { return null; } },
+  keysActive: () => !menuIsOpen() && !editor.isOpen,
+  onPick: (id) => {
+    goStation(id);
+    // La galerie se prend par son entrée, comme à la première visite.
+    if (id === 'hall' && level === 'hall') { camera.position.set(-0.4, 1.58, -16.3); yaw = Math.PI; pitch = 0; _prevCam.copy(camera.position); }
+  },
+});
+
 // ---- Mode créatif (galerie) ----
 function setCreative(on) {
   if (CREATIVE_PAUSED && on) { flashNote('Galerie : la création est en pause pour l\'instant'); return; }
@@ -9858,7 +9902,7 @@ function hudTick() {
   const s = stationOf(level);
   const modes = [walkMode && (level === 'beton' && craft.active ? 'CONSTRUCTION' : 'MARCHE'), inRoom() && godMode && 'VOL LIBRE', inRoom() && thirdPerson && '3ᵉ PERSONNE'].filter(Boolean).join(' · ');
   stationChip.innerHTML = `<i></i>${s?.name || level}${modes ? `<small>${modes}</small>` : ''}${finePointer ? '<kbd>Tab</kbd>' : ''}`;
-  const hide = !started || editor.isOpen;
+  const hide = !started || editor.isOpen || level === 'menu';
   stationChip.style.display = hide ? 'none' : '';
   creaBtn.style.display = hide || level !== 'hall' || CREATIVE_PAUSED ? 'none' : '';
   creaBtn.classList.toggle('on', creative);
@@ -9967,6 +10011,9 @@ let menuIsOpen = () => false;
   const boxEl = mk('div', 'im-box', dm);
   const head = mk('div', 'im-head', boxEl);
   const titleEl = mk('div', 'im-title', head);
+  const toMain = mk('button', 'im-btn im-main', head, '⌂ MENU PRINCIPAL');
+  toMain.title = 'Revenir à la salle des portes : choisir un autre lieu';
+  toMain.addEventListener('click', () => { closeMenu(false); if (level !== 'menu') setLevel('menu'); });
   const resume = mk('button', 'im-btn prim', head, `REPRENDRE ${finePointer ? '<kbd>Échap</kbd>' : '×'}`);
   resume.addEventListener('click', () => closeMenu());
   const tabsEl = mk('div', 'im-tabs', boxEl);
@@ -10183,7 +10230,7 @@ let menuIsOpen = () => false;
     refreshers = [];
     body.innerHTML = '';
     for (const [id, b] of tabBtns) b.classList.toggle('on', id === tab);
-    titleEl.innerHTML = `INGA <span>· ${stationOf(level)?.name || level}${level === 'hall' ? ' · ' + modeName() : ''}</span>`;
+    titleEl.innerHTML = `INGA <span>· ${stationOf(level)?.name || (level === 'menu' ? 'MENU PRINCIPAL' : level)}${level === 'hall' ? ' · ' + modeName() : ''}</span>`;
     ({ stations: renderStations, monde: renderMonde, guide: renderGuide, keys: renderKeys, render: renderRender, info: renderInfo }[tab] || renderStations)();
     for (const r of refreshers) r();
   }
@@ -10678,6 +10725,7 @@ function animate() {
   if (level === 'beton' && !walkMode) betonControls.update();
   if (level === 'beton') craft.update();
   if (level === 'museum') { museum.update(camera.position); museumSun(); }
+  menuLevel.update(dt, t);
   if (started && panel.style.display !== 'block' && !editor.isOpen) {
     const forward = (keys.KeyW || keys.KeyZ || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + movement.y;
     // Téléphone : le joystick latéral tourne la vue (touchCamera) au lieu de pas chassés.
