@@ -44,10 +44,78 @@ function ingaEditorSave() {
   };
 }
 
+// Éditeur de niveaux (/level-editor.html, src/leveleditor/) : liste des
+// modèles et des surfaces scannées sous public/, lecture et écriture des
+// niveaux dans src/data/levels/<nom>.json. Mêmes gardes que ci-dessus.
+function levelEditorApi() {
+  const pub = path.resolve('public'), levels = path.join(DATA, 'levels');
+  const walk = (dir, out = []) => {
+    let list = [];
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { /* absent */ }
+    for (const e of list) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p, out);
+      else out.push('/' + path.relative(pub, p).split(path.sep).join('/'));
+    }
+    return out;
+  };
+  return {
+    name: 'inga-level-editor',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/api/editor', (req, res) => {
+        const send = (code, body) => {
+          res.statusCode = code;
+          res.setHeader('content-type', 'application/json');
+          res.end(typeof body === 'string' ? body : JSON.stringify(body));
+        };
+        const ip = req.socket.remoteAddress || '', origin = req.headers.origin || '';
+        const local = /^(::1|127\.|::ffff:127\.)/.test(ip);
+        const sameSite = !origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+        if (!local || !sameSite || req.headers['x-editor'] !== '1') return send(403, { error: 'refusé' });
+        const url = new URL(req.url, 'http://x');
+        try {
+          if (url.pathname === '/assets') {
+            const files = walk(pub);
+            let saved = [];
+            try { saved = fs.readdirSync(levels); } catch { /* aucun */ }
+            return send(200, {
+              models: files.filter((f) => /\.(glb|gltf)$/i.test(f) && !f.startsWith('/assets/dummy/')).sort(),
+              surfaces: files.filter((f) => /^\/assets\/surface\/.*_Diffuse\.jpg$/.test(f)).map((f) => path.basename(f).replace('_Diffuse.jpg', '')).sort(),
+              levels: saved.filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort(),
+            });
+          }
+          if (url.pathname === '/level') {
+            const name = url.searchParams.get('name') || '';
+            if (!/^[a-z0-9_-]{1,64}$/.test(name)) return send(400, { error: 'nom invalide' });
+            const file = path.join(levels, name + '.json');
+            if (req.method === 'GET') return send(200, fs.readFileSync(file, 'utf8'));
+            if (req.method === 'PUT') {
+              let body = '';
+              req.on('data', (c) => { body += c; if (body.length > 3e7) req.destroy(); });
+              req.on('end', () => {
+                try {
+                  JSON.parse(body);
+                  fs.mkdirSync(levels, { recursive: true });
+                  fs.writeFileSync(file, body);
+                  send(200, { ok: true });
+                } catch (e) { send(400, { error: String(e.message || e) }); }
+              });
+              return;
+            }
+          }
+          send(404, { error: 'introuvable' });
+        } catch (e) { send(500, { error: String(e.message || e) }); }
+      });
+    },
+  };
+}
+
+// Plusieurs pages : l'éditeur de niveaux (/level-editor.html) ;
 // Plusieurs pages : la galerie à la racine, les plantes (L-systèmes, liane,
 // feuille qui sèche, cellules) sous /plants/.
 export default defineConfig({
-  plugins: [ingaEditorSave()],
+  plugins: [ingaEditorSave(), levelEditorApi()],
   build: {
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
@@ -57,6 +125,7 @@ export default defineConfig({
         vines: 'plants/vines.html',
         leaf: 'plants/leaf.html',
         cells: 'plants/cells.html',
+        levelEditor: 'level-editor.html',
       },
     },
   },

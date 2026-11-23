@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>INGA — level editor</title>
+    <link rel="stylesheet" href="/src/leveleditor/editor.css" />
+  </head>
+  <body>
+    <div id="editor">
+      <header id="toolbar"></header>
+      <main id="viewport">
+        <canvas id="scene"></canvas>
+        <div id="stats"></div>
+        <div id="status"></div>
+        <div id="playhud">
+          <b>Playing</b> · W A S D move · Shift run · Space jump · T first person · C cameras · Esc stop
+          <span class="lock">Click the view to take the mouse</span>
+        </div>
+      </main>
+      <aside id="sidebar">
+        <section id="outliner"></section>
+        <section id="inspector"></section>
+      </aside>
+    </div>
+    <script type="module" src="/src/leveleditor/main.js"></script>
+  </body>
+</html>
