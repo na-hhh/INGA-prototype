@@ -4538,7 +4538,7 @@ const islePresets = createPresetStore();
 let level = 'hall';
 // Marche avec l'avatar dans un domaine (T) : îles, fumée, béton.
 let walkMode = false;
-const WALK_LEVELS = ['isles', 'smoke', 'beton', 'museum'];
+const WALK_LEVELS = ['isles', 'smoke', 'beton', 'museum', 'menu'];
 // La pièce où vivent fumée, outils et constructions : la galerie ou l'atelier
 // (même emprise, mêmes coordonnées).
 const inRoom = () => level === 'hall' || level === 'atelier';
@@ -7689,7 +7689,7 @@ renderer.domElement.addEventListener('mousedown', (e) => {
 });
 window.addEventListener('wheel', (e) => { if (level === 'beton' && craft.active && document.pointerLockElement === renderer.domElement) craft.next(e.deltaY > 0 ? 1 : -1); });
 // Niveaux sans joueur : la souris reste libre (orbite, panneaux).
-const freeMouse = () => level === 'menu' || ((level === 'smoke' || level === 'beton') && !walkMode);
+const freeMouse = () => (level === 'menu' || level === 'smoke' || level === 'beton') && !walkMode;
 // One shared atmosphere: a pale dawn haze. Inside the hall it barely
 // registers over 20 m; outside it layers the floating islands into depth.
 const HALL_SKY_HEMI = 0.38;
@@ -8383,7 +8383,7 @@ const _wO = new THREE.Vector3(), _wD = new THREE.Vector3(0, -1, 0);
 const walkSpawn = new THREE.Vector3();
 let walkMeshes = [];
 function collectWalkMeshes() {
-  const root = level === 'beton' ? betonRoot : level === 'isles' ? labIsles.root : level === 'museum' ? museum.walkRoot : null;
+  const root = level === 'beton' ? betonRoot : level === 'isles' ? labIsles.root : level === 'museum' ? museum.walkRoot : level === 'menu' ? menuLevel.root : null;
   walkMeshes = [];
   root?.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || !o.geometry?.attributes?.position) return;
@@ -8433,6 +8433,7 @@ function setWalk(on) {
     if (level === 'beton') { camera.position.set(BETON_AT.x + 1.5, 1.58, BETON_AT.z + 4.5); yaw = 0.2; }
     else if (level === 'smoke') { camera.position.set(BAC.cx, 1.58, BAC.cz + BAC.half + 8); yaw = 0; }
     else if (level === 'museum') { camera.position.copy(museum.spawn); yaw = 0; godMode = false; islesForcedGod = false; }
+    else if (level === 'menu') { camera.position.copy(menuLevel.spawn()); yaw = 0; menuLevel.setWalking(true); }
     else {
       // Îles : on se pose là où l'on regarde, sinon sous la caméra.
       camera.getWorldDirection(_wT);
@@ -8463,6 +8464,7 @@ function setWalk(on) {
     if (avatar.placed) avatar.remove();
     if (level === 'beton') { betonControls.enabled = true; craft.setActive(false); }
     if (level === 'smoke') bacControls.enabled = true;
+    if (level === 'menu') menuLevel.setWalking(false);
     if (level === 'isles') { godMode = true; islesForcedGod = true; }
     if (level === 'museum') { godMode = true; islesForcedGod = true; camera.position.y += 44; pitch = -1.25; } // vol libre au-dessus du plan
     if (freeMouse()) { devMenuSuppress = performance.now(); document.exitPointerLock?.(); }
@@ -9025,6 +9027,7 @@ function touchCamera(dt) {
 }
 function interact() {
   if (level === 'museum') { museum.use(); return; }
+  if (level === 'menu') { menuLevel.use(); return; }
   if (seated) { standUp(); return; }
   if (nearDialNow()) return; // la boule se tient (maintenir), elle ne se clique pas
   if (level === 'hall') { const ns = nearestSeat(); if (ns) { sitDown(ns); return; } }
@@ -9781,7 +9784,8 @@ const menuLevel = createMenuLevel({
     { title: 'AUTRES PAGES', items: STATIONS.filter((s) => s.href) },
   ],
   last: () => { try { return localStorage.getItem('inga-level'); } catch { return null; } },
-  keysActive: () => !menuIsOpen() && !editor.isOpen,
+  keysActive: () => !menuIsOpen() && !editor.isOpen && !walkMode,
+  onWalk: (on) => setWalk(on),
   onPick: (id) => {
     goStation(id);
     // La galerie se prend par son entrée, comme à la première visite.
@@ -10839,7 +10843,7 @@ function animate() {
   const nearDoor = level === 'hall' && camera.position.distanceTo(door.pos) < 3.4;
   const nearDial = nearDialNow();
   const nearSeat = level === 'hall' && !seated && !nearDial ? nearestSeat() : null;
-  const nearMus = level === 'museum' ? museum.near() : null;
+  const nearMus = level === 'museum' ? museum.near() : level === 'menu' && walkMode ? menuLevel.near() : null;
   hint.classList.toggle('visible', (!!nearest || nearWin || nearDoor || nearDial || !!nearSeat || !!seated || !!nearMus) && panel.style.display !== 'block' && started);
   const tap = matchMedia('(pointer:coarse)').matches;
   const doorVerb = door.open ? 'fermer' : 'ouvrir';

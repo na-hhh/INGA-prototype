@@ -22,7 +22,8 @@ export function createMenuLevel(opts) {
   const GAP = 4.2;          // entraxe des portes
   const DOOR_Z = -5;        // plan des portes
   const PW = 2.9, PH = 6.4, PD = 1.5; // portique : largeur, hauteur, profondeur
-  const OW = 1.3, OH = 3.5; // ouverture
+  const OW = 1.5, OH = 3.5; // ouverture
+  const ROOM_D = 8.25;      // profondeur de la salle derrière chaque porte
   const solid = (w, h, d, x, y, z, mat = opts.wallMat, shadow = true) => {
     const m = new THREE.Mesh(opts.box(w, h, d), mat);
     m.position.set(at.x + x, at.y + y, at.z + z);
@@ -77,6 +78,12 @@ export function createMenuLevel(opts) {
     solid(1.6, 9.65, 1.6, span / 2 + 5.4, 4.825, DOOR_Z + 0.6);
     // Un banc long et bas au premier plan : l'échelle humaine.
     solid(Math.max(6, span * 0.5), 0.45, 0.9, -span * 0.18, 0.225, DOOR_Z + 6.4);
+    // Cloisons entre les salles, et le mur qui ferme l'intervalle entre deux portiques.
+    for (let i = 0; i <= n; i++) {
+      const x = -span / 2 + (i - 0.5) * GAP;
+      solid(0.3, 6.6, ROOM_D, x, 3.3, DOOR_Z - PD / 2 - ROOM_D / 2);
+      solid(GAP - PW, 6.6, 0.5, x, 3.3, DOOR_Z - PD / 2 + 0.25);
+    }
     doors = flat.map((s, i) => {
       const x = -span / 2 + i * GAP;
       const h = PH + ((i * 7) % 3) * 0.55; // hauteurs décalées, sans hasard
@@ -84,9 +91,10 @@ export function createMenuLevel(opts) {
       solid(jw, h, PD, x - (OW + jw) / 2, h / 2, DOOR_Z);
       solid(jw, h, PD, x + (OW + jw) / 2, h / 2, DOOR_Z);
       solid(OW, h - OH, PD, x, OH + (h - OH) / 2, DOOR_Z);
-      // La fente de lumière au fond de l'ouverture.
-      const glow = new THREE.Mesh(new THREE.PlaneGeometry(OW, OH), new THREE.MeshBasicMaterial({ color: glowOff.clone(), fog: false }));
-      glow.position.set(at.x + x, at.y + OH / 2, at.z + DOOR_Z - PD / 2 + 0.06);
+      // Derrière la porte, une salle étroite ; au fond, la fente de lumière :
+      // c'est elle que l'on franchit pour entrer dans le niveau.
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 4.4), new THREE.MeshBasicMaterial({ color: glowOff.clone(), fog: false }));
+      glow.position.set(at.x + x, at.y + 2.2, at.z + DOOR_Z - PD / 2 - ROOM_D + 0.03);
       glow.userData.own = true;
       // Sa lumière au sol : une nappe additive, sans éclairage réel.
       const pool = new THREE.Mesh(new THREE.PlaneGeometry(OW * 1.5, 5), new THREE.MeshBasicMaterial({ color: '#ffe9c4', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, map: poolTexture() }));
@@ -123,12 +131,14 @@ export function createMenuLevel(opts) {
   const el = document.createElement('div');
   el.className = 'ml';
   el.innerHTML = `<div class="ml-card"><div class="ml-eyebrow"></div><h1></h1><p></p><ul></ul><button type="button" class="ml-go"></button></div>
-    <nav class="ml-index" aria-label="Destinations"></nav><div class="ml-hint"></div><div class="ml-fade"></div>`;
+    <nav class="ml-index" aria-label="Destinations"></nav><div class="ml-hint"></div><div class="ml-fade"></div><button type="button" class="ml-walk"></button>`;
   document.body.append(el);
-  const [card, index, hint, fade] = el.children;
+  const [card, index, hint, fade, walkBtn] = el.children;
+  walkBtn.addEventListener('click', (e) => { e.stopPropagation(); opts.onWalk?.(!M.walking); });
   const [eyebrow, h1, desc, list, go] = card.children;
   let idxBtns = [];
-  const M = { root, active: false, show, hide, update, get sel() { return sel; } };
+  const M = { root, active: false, walking: false, show, hide, update, setWalking, near: () => near, use, spawn: () => new THREE.Vector3(at.x + camX, at.y + 1.58, at.z + DOOR_Z + 7.5), get sel() { return sel; } };
+  let near = null;
   let sel = 0, leaving = 0, leaveId = null, camX = 0, born = 0;
 
   function paint() {
@@ -169,6 +179,7 @@ export function createMenuLevel(opts) {
       index.append(b);
       return b;
     });
+    walkBtn.innerHTML = `MARCHER DANS LE MENU${FINE ? ' <kbd>T</kbd>' : ''}`;
     hint.innerHTML = FINE ? `<kbd>←</kbd> <kbd>→</kbd> choisir · <kbd>1</kbd>–<kbd>${Math.min(9, flat.length)}</kbd> · <kbd>Entrée</kbd> ou clic entrer` : 'Touchez une destination, puis ENTRER';
     sel = Math.max(0, flat.findIndex((s) => s.id === (preferId || opts.last())));
     leaving = 0; leaveId = null;
@@ -176,14 +187,30 @@ export function createMenuLevel(opts) {
     born = performance.now();
     for (const d of doors) d.k = 0;
     M.active = true;
+    M.walking = false; near = null;
+    el.classList.remove('walking');
     root.visible = true;
     el.classList.remove('leaving');
     el.classList.add('open');
     paint();
     update(0, 0);
   }
+  // À pied dans le menu (T) : on marche jusqu'à une porte, on entre dans sa
+  // salle ; la fente de lumière du fond mène au niveau.
+  function setWalking(on) {
+    M.walking = on;
+    near = null;
+    el.classList.toggle('walking', on);
+    walkBtn.innerHTML = on ? `REVENIR AU MENU${FINE ? ' <kbd>T</kbd>' : ''}` : `MARCHER DANS LE MENU${FINE ? ' <kbd>T</kbd>' : ''}`;
+    if (on) for (const d of doors) d.k = -1; // toutes les fentes s'allument
+    else born = performance.now() - 1400;
+    dom.style.cursor = '';
+  }
+  function use() { if (near) { const id = near.id; near = null; opts.onPick(id); } }
   function hide() {
     M.active = false;
+    M.walking = false;
+    el.classList.remove('walking');
     root.visible = false;
     el.classList.remove('open', 'leaving');
     dom.style.cursor = '';
@@ -200,13 +227,13 @@ export function createMenuLevel(opts) {
     return best;
   };
   dom.addEventListener('pointermove', (e) => {
-    if (!M.active || leaving || e.pointerType === 'touch') return;
+    if (!M.active || M.walking || leaving || e.pointerType === 'touch') return;
     const i = doorAt(e);
     dom.style.cursor = i >= 0 ? 'pointer' : '';
     if (i >= 0) select(i);
   });
   dom.addEventListener('click', (e) => {
-    if (!M.active || leaving) return;
+    if (!M.active || M.walking || leaving) return;
     const i = doorAt(e);
     if (i < 0) return;
     e.stopPropagation();
@@ -227,13 +254,27 @@ export function createMenuLevel(opts) {
     else used = false;
     if (used) e.preventDefault();
     // Échap (menu) et les touches de fonction passent ; le reste s'arrête ici.
-    if (used || !(e.code === 'Escape' || /^F\d+$/.test(e.code))) e.stopImmediatePropagation();
+    if (used || !(e.code === 'Escape' || e.code === 'KeyT' || /^F\d+$/.test(e.code))) e.stopImmediatePropagation();
   }, true);
 
   // ---- Animation : une caméra sur rail, une lueur par porte ----
   const _look = new THREE.Vector3();
   function update(dt, t) {
     if (!M.active) return;
+    if (M.walking) {
+      for (const o of doors) if (o.k !== 1) { o.k = 1; o.glow.material.color.copy(glowOn); o.pool.material.opacity = 0.5; o.pool.visible = true; }
+      // Dans une salle : on propose d'entrer ; au contact de la lumière, on entre.
+      near = null;
+      const lz = camera.position.z - at.z, lx = camera.position.x - at.x;
+      if (lz < DOOR_Z - PD / 2 + 0.4) for (let i = 0; i < doors.length; i++) {
+        if (Math.abs(lx - doors[i].x) > GAP / 2) continue;
+        near = { type: 'door', id: flat[i].id, name: flat[i].name };
+        if (sel !== i) { sel = i; camX = doors[i].x; }
+        if (lz < DOOR_Z - PD / 2 - ROOM_D + 1.0) { const id = flat[i].id; near = null; opts.onPick(id); }
+        break;
+      }
+      return;
+    }
     const d = doors[sel];
     if (!d) return;
     camX += (d.x - camX) * (1 - Math.exp(-dt * 3.2));

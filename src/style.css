@@ -348,3 +348,9 @@ ul.can li em{font-style:normal;font-size:10.5px;color:var(--bois);text-align:rig
   .ml-hint{left:14px}
 }
 @media(max-height:560px){.ml-card ul{display:none}.ml-card{bottom:92px}}
+/* Menu à pied (T) : le cartel s'efface, il reste le bouton pour revenir. */
+.ml-walk{position:absolute;right:max(28px,env(safe-area-inset-right));bottom:44px;border:0;border-radius:0;border-top:4px solid var(--mousse);background:var(--ombre);color:var(--lumiere);padding:9px 14px 10px;font:800 11px Inter,'DM Sans',sans-serif;letter-spacing:.12em;cursor:pointer;pointer-events:auto;white-space:nowrap}
+.ml-walk:hover{background:#1f2321}
+.ml.walking .ml-card,.ml.walking .ml-index,.ml.walking .ml-hint{display:none}
+.ml.leaving .ml-walk{opacity:0;pointer-events:none}
+@media(max-width:600px){.ml-walk{right:14px;bottom:auto;top:70px}}
