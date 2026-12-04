@@ -83,6 +83,11 @@ export function makeWorld(opts) {
       props.load(doc.props || []);
       if (opts.atmos && doc.atmos) opts.atmos.set(doc.atmos);
     },
+    async loadAsync(doc, pause) {
+      await isles.loadAsync(doc.isles || { islands: doc.islands || [], links: doc.links || [], env: doc.env || {} }, pause);
+      props.load(doc.props || []);
+      if (opts.atmos && doc.atmos) opts.atmos.set(doc.atmos);
+    },
     list() {
       const out = [{ kind: 'env', id: 'env', label: 'Environnement', group: 'Réglages', icon: '☼' }];
       const isl = [...isles.items.values()].sort((a, b) => (a.P.kind === 'gallery' ? -1 : b.P.kind === 'gallery' ? 1 : (a.def.name || '').localeCompare(b.def.name || '')));

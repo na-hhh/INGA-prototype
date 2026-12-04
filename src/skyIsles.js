@@ -1506,9 +1506,33 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       c.position.z = m.base.z + Math.cos(t * m.sp * 0.8 + m.ph) * 4;
     }
   }
+  // Même chose que load, une île à la fois, en rendant la main entre deux
+  // (pause : fonction async) — le démarrage de la page reste fluide.
+  async function loadAsync(d, pause) {
+    for (const id of [...links.keys()]) setLink(id, null, true);
+    for (const id of [...items.keys()]) { const it = items.get(id); root.remove(it.group); disposeGroup(it.group); items.delete(id); }
+    env = { ...ENV_DEFAULTS, ...(d.env || {}) };
+    for (const def of d.islands || []) {
+      const it = buildIsland(def);
+      it.def = { ...def };
+      items.set(def.id, it);
+      root.add(it.group);
+      await pause();
+    }
+    for (const def of d.links || []) {
+      const l = buildLink(def);
+      l.def = { ...def };
+      links.set(def.id, l);
+      root.add(l.group);
+      await pause();
+    }
+    computeBob();
+    applyEnv();
+    buildFragments();
+  }
   if (doc) load(doc);
   return {
-    root, groundAt, update, load, getDoc, setIsland, setLink, setEnv, syncTransform,
+    root, groundAt, update, load, loadAsync, getDoc, setIsland, setLink, setEnv, syncTransform,
     get env() { return env; },
     items, links, kit,
     // Island ids reached by lianas from a given island.

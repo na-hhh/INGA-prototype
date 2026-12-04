@@ -146,12 +146,21 @@ app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉA
 // s'affiche et répond tout de suite, et la construction avance par tranches
 // de ~35 ms entre lesquelles le navigateur respire (bootYield, aux en-têtes de
 // section). Si l'on glisse la flèche avant la fin, l'ouverture attend (enter).
-let bootDone = false, bootLast = performance.now();
+let bootDone = false, bootLast = performance.now(), loopOn = false, warmed = false;
+
 const bootWaiters = [];
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+// Rendre la main sans attendre une image entière : le navigateur dessine
+// l'accueil et traite le pointeur s'il en a besoin, puis on reprend aussitôt.
+const bootCh = new MessageChannel(), bootQ = [];
+bootCh.port1.onmessage = () => bootQ.shift()?.();
+const yieldTask = () => new Promise((r) => { bootQ.push(r); bootCh.port2.postMessage(0); });
+let bootFrameAt = performance.now();
+requestAnimationFrame(function bootTick(t) { bootFrameAt = performance.now(); if (!bootDone) requestAnimationFrame(bootTick); });
 async function bootYield() {
-  if (performance.now() - bootLast < 35) return;
-  await nextFrame();
+  if (performance.now() - bootLast < 10) return;
+  // Une image n'a pas pu être dessinée depuis longtemps : on lui laisse sa place.
+  if (performance.now() - bootFrameAt > 40) await nextFrame(); else await yieldTask();
   bootLast = performance.now();
 }
 // Pendant la construction, les sons de l'accueil peuvent ne pas exister encore.
@@ -467,6 +476,7 @@ function bootSafe(f) { try { f(); } catch (e) { if (bootDone) throw e; } }
 await nextFrame(); // l'accueil s'affiche avant la suite
 bootLast = performance.now();
 
+await bootYield();
 const scene = new THREE.Scene();
 await bootYield();
 // ---- Instances découpées par zones (optimisation sans perte) ----------------
@@ -527,6 +537,7 @@ function cullByZone(mesh, cell, pad = 0) {
 scene.background = new THREE.Color('#dde6ec');
 scene.fog = new THREE.FogExp2('#393834', LITE ? 0.0075 : 0.0042);
 
+await bootYield();
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(renderScale);
 renderer.setSize(innerWidth, innerHeight);
@@ -540,10 +551,12 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.22;
 app.prepend(renderer.domElement);
 
+await bootYield();
 const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.08, 450);
 // Vue POV : 100° de champ horizontal (comme dans les jeux). Three.js règle le
 // champ vertical, recalculé ici selon le format de la fenêtre et plafonné à
 // 100° (téléphone en portrait : sinon effet fisheye). Le bac à fumée garde 68°.
+await bootYield();
 const POV_HFOV = 100;
 function updateCamFov(lv = 'hall') {
   const aspect = innerWidth / innerHeight;
@@ -556,17 +569,24 @@ updateCamFov();
 camera.position.set(-0.4, 1.58, -16.3); // in the threshold (ENTRY.z0 + 1.3)
 camera.rotation.order = 'YXZ';
 
+await bootYield();
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
+  await bootYield();
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  await bootYield();
   scene.environmentIntensity = 0.08;
+  await bootYield();
   pmrem.dispose();
 }
 
+await bootYield();
 const composer = new EffectComposer(renderer);
 // SSR = screen-space ray tracing of reflections; replaces the plain RenderPass
 // on desktop. The reflective meshes are registered in ssrSelects after creation.
+await bootYield();
 const ssrSelects = [];
+await bootYield();
 let ssrPass = null;
 if (!LITE) {
   ssrPass = new SSRPass({
@@ -621,8 +641,10 @@ if (!LITE) {
 }
 // Peinture projetée sur la géométrie (voir paintDecals.js) : juste après le
 // rendu de la scène, avant l'occlusion ambiante qui l'assombrira comme le reste.
+await bootYield();
 const paintDecals = ssrPass ? createPaintDecals({ camera, depthTexture: () => ssrPass.beautyRenderTarget.depthTexture }) : null;
 if (paintDecals) composer.addPass(paintDecals.pass);
+await bootYield();
 let gtaoPass = null;
 if (!LITE) {
   // Profondeur et normales : celles que le SSR vient de calculer (sinon le
@@ -642,20 +664,25 @@ await bootYield();
 // glass-bay side (+z), slightly from the west. It rakes in through the bay
 // down the centre of the gallery and through the ceiling slots. Everything
 // that follows the sun (shadows, god rays, dust, light blades) reads this.
+await bootYield();
 const SUN_DIR = new THREE.Vector3(-0.16, 0.68, 0.72).normalize(); // ~43° high
 const SUN_COLOR = '#ffd6a8';
 // Pentes des rayons (poussière, lames de lumière) : suivent le soleil.
+await bootYield();
 let SUN_SLOPE_X = SUN_DIR.x / SUN_DIR.y;
+await bootYield();
 let SUN_SLOPE_Z = SUN_DIR.z / SUN_DIR.y;
 // Paintable fog density: a coarse 3D volume over the whole walkable world.
 // The brush is the only source of fog: 0 (default) = clear air,
 // 128 = the reference procedural density, 255 = double.
 // Painted with the in-game brush (F), persisted in localStorage.
+await bootYield();
 const FOG_VOL = {
   nx: 192, ny: 48, nz: 192,
   min: new THREE.Vector3(-170, -26, -100),
   max: new THREE.Vector3(170, 74, 210),
 };
+await bootYield();
 const fogVolData = new Uint8Array(FOG_VOL.nx * FOG_VOL.ny * FOG_VOL.nz);
 try {
   const sv = localStorage.getItem('ingaFogVol2');
@@ -664,6 +691,7 @@ try {
     if (b.length === fogVolData.length) for (let i = 0; i < b.length; i++) fogVolData[i] = b.charCodeAt(i);
   }
 } catch { /* quota/corrupt: keep neutral */ }
+await bootYield();
 const fogVolTex = new THREE.Data3DTexture(fogVolData, FOG_VOL.nx, FOG_VOL.ny, FOG_VOL.nz);
 fogVolTex.format = THREE.RedFormat;
 fogVolTex.minFilter = THREE.LinearFilter;
@@ -697,7 +725,9 @@ await bootYield();
 // The fog behaves like heavy smoke: it falls under gravity, and where the
 // fall is blocked (terrain, or a saturated cell below) it spreads sideways —
 // draining downhill and flattening into pools over local minima.
+await bootYield();
 const FOG_SIM = { gravity: 0.4, spread: 0.35, decay: 0 };
+await bootYield();
 let fogGround = null; // per xz-column: first air voxel above the terrain
 let fogSimSlice = 0;
 function fogGroundInit() {
@@ -792,6 +822,7 @@ function fogSimTick() {
 }
 // Raymarched volumetric fog: height fog + animated 3D noise + real god rays
 // shadow-mapped against the actual geometry, lit with a Henyey-Greenstein phase.
+await bootYield();
 let fogPass = null;
 if (!LITE) {
   const VolumetricFogShader = {
@@ -1040,31 +1071,41 @@ if (!LITE) {
 }
 composer.setPixelRatio(renderScale);
 composer.setSize(innerWidth, innerHeight);
+await bootYield();
 let bloomPass = null;
 if (Q.bloom) {
   bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.55, 0.82);
   composer.addPass(bloomPass);
 }
 composer.addPass(new OutputPass());
+await bootYield();
 let smaaPass = null;
 if (Q.smaa) { smaaPass = new SMAAPass(); composer.addPass(smaaPass); }
 
 await bootYield();
 // ---- Fog brush (F): paint fog density with a sphere, god mode (G) to fly ----
+await bootYield();
 const fogBrush = { open: false, radius: 12, strength: 4, dist: 18, btn: -1, dirty: false };
 // Panneau des sources de fumée (V) — déclaré ici pour les gardes du menu dev.
+await bootYield();
 const smokeSrcUI = { open: false };
+await bootYield();
 const fogBrushGizmo = new THREE.Mesh(
   new THREE.SphereGeometry(1, 28, 18),
   new THREE.MeshBasicMaterial({ color: 0x55c8ff, transparent: true, opacity: 0.16, depthWrite: false }));
 fogBrushGizmo.visible = false;
+await bootYield();
 scene.add(fogBrushGizmo);
 // Tout ce qui appartient à « la pièce » (galerie ou atelier) : repères, balles,
 // aspirateurs, constructions. Jamais masqué par le changement de niveau.
+await bootYield();
 const roomRoot = new THREE.Group();
+await bootYield();
 scene.add(roomRoot);
+await bootYield();
 const _fbDir = new THREE.Vector3();
 // Programmatic pointer-lock exits (panels) must not open the Échap dev menu.
+await bootYield();
 let devMenuSuppress = 0;
 function saveFogVol() {
   if (level === 'smoke') return; // bac experiments are ephemeral
@@ -1077,12 +1118,17 @@ function fillFogVol(v) {
   fogVolTex.needsUpdate = true;
   saveFogVol();
 }
+await bootYield();
 {
   const fp = document.createElement('div');
+  await bootYield();
   fp.style.cssText = 'position:fixed;top:118px;left:18px;width:250px;background:#10151299;color:#e4e8de;font:11px "DM Sans",sans-serif;padding:14px 16px;border:1px solid #ffffff2a;border-radius:10px;z-index:9;display:none;backdrop-filter:blur(12px)';
+  await bootYield();
   fp.innerHTML = '<div style="letter-spacing:.16em;font-size:10px;margin-bottom:4px">PINCEAU BROUILLARD</div>'
     + '<div style="opacity:.6;margin-bottom:10px">F pour fermer · G : vol libre (Espace/C : monter/descendre)<br>Clic gauche : ajouter · Clic droit : effacer<br>Échap libère la souris pour les réglages</div>';
+  await bootYield();
   document.body.appendChild(fp);
+  await bootYield();
   const addSlider = (label, min, max, step, value, on) => {
     const w = document.createElement('div');
     w.style.cssText = 'margin:8px 0 2px';
@@ -1102,6 +1148,7 @@ function fillFogVol(v) {
     w.append(lab, inp);
     fp.append(w);
   };
+  await bootYield();
   const addButton = (label, on) => {
     const b = document.createElement('button');
     b.textContent = label;
@@ -1109,14 +1156,23 @@ function fillFogVol(v) {
     b.addEventListener('click', on);
     fp.append(b);
   };
+  await bootYield();
   addSlider('Rayon', 1.5, 50, 0.5, fogBrush.radius, (v) => { fogBrush.radius = v; });
+  await bootYield();
   addSlider('Force', 0.1, 15, 0.1, fogBrush.strength, (v) => { fogBrush.strength = v; });
+  await bootYield();
   addSlider('Distance du pinceau', 2, 120, 1, fogBrush.dist, (v) => { fogBrush.dist = v; });
+  await bootYield();
   addSlider('Gravité (fumée)', 0, 3, 0.05, FOG_SIM.gravity, (v) => { FOG_SIM.gravity = v; });
+  await bootYield();
   addSlider('Étalement (fumée)', 0, 3, 0.05, FOG_SIM.spread, (v) => { FOG_SIM.spread = v; });
+  await bootYield();
   addSlider('Dissipation', 0, 1, 0.01, FOG_SIM.decay, (v) => { FOG_SIM.decay = v; });
+  await bootYield();
   addButton('Tout vider', () => fillFogVol(0));
+  await bootYield();
   addButton('Brouillard partout', () => fillFogVol(128));
+  await bootYield();
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'KeyF' || e.repeat || e.target instanceof HTMLInputElement) return;
     if (smokeSrcUI.open || builder.ui.open) return; // un seul outil au clic à la fois
@@ -1125,21 +1181,28 @@ function fillFogVol(v) {
     fogBrushGizmo.visible = fogBrush.open;
     if (fogBrush.open) { devMenuSuppress = performance.now(); document.exitPointerLock?.(); }
   });
+  await bootYield();
   window.addEventListener('mousedown', (e) => { if (fogBrush.open && e.target === renderer.domElement) fogBrush.btn = e.button; });
+  await bootYield();
   window.addEventListener('mouseup', () => {
     if (fogBrush.btn !== -1 && fogBrush.dirty) { saveFogVol(); fogBrush.dirty = false; }
     fogBrush.btn = -1;
   });
+  await bootYield();
   window.addEventListener('contextmenu', (e) => { if (fogBrush.open || smokeSrcUI.open || builder.ui.open || level === 'smoke' || level === 'beton') e.preventDefault(); });
 }
 
 // The only daylight enters through the ceiling holes: a faint sky remainder,
 // one hard sun blocked by the real ceiling/wall geometry, a whisper of bounce.
+await bootYield();
 const hemiFill = new THREE.HemisphereLight('#dfe8f2', '#4e4a44', 0.14);
+await bootYield();
 scene.add(hemiFill);
+await bootYield();
 const sun = new THREE.DirectionalLight(SUN_COLOR, 3.6);
 sun.target.position.set(0, 2, 9);
 sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 45);
+await bootYield();
 scene.add(sun.target);
 sun.castShadow = true;
 sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap);
@@ -1152,17 +1215,22 @@ sun.shadow.camera.far = 100;
 sun.shadow.bias = -0.00035;
 sun.shadow.normalBias = 0.045;
 sun.shadow.camera.updateProjectionMatrix();
+await bootYield();
 scene.add(sun);
 // Live reference: three updates this matrix whenever the shadow renders.
 if (fogPass) fogPass.uniforms.uShadowMatrix.value = sun.shadow.matrix;
+await bootYield();
 const bounce = new THREE.DirectionalLight('#e1eaf4', 0.09);
 bounce.position.set(5, 8, 9);
+await bootYield();
 scene.add(bounce);
 // Soft daylight spilling in through the glass bay: a cool-warm fill from the
 // valley side, no shadows (the bay is open to the whole sky).
+await bootYield();
 const bayFill = new THREE.DirectionalLight('#efe6da', 0.42);
 bayFill.position.set(0, 14, 40);
 bayFill.target.position.set(0, 1, 6);
+await bootYield();
 scene.add(bayFill, bayFill.target);
 
 function hash2(ix, iy, period) {
@@ -1205,6 +1273,7 @@ function fbmField(seed, size) {
   }
   return field;
 }
+await bootYield();
 let surfaceSeed = 0;
 function surface(base = '#bdbab1', variation = 16, bump = 1, NOISE_SIZE = 256) {
   const field = fbmField(surfaceSeed += 3, NOISE_SIZE);
@@ -1286,7 +1355,9 @@ function noiseTexture(base, variation) {
   return surface(base, variation).map;
 }
 
+await bootYield();
 const concreteSurf = surface('#b5b3ac', 26, 1.4);
+await bootYield();
 const concrete = new THREE.MeshStandardMaterial({
   map: concreteSurf.map,
   normalMap: concreteSurf.normalMap,
@@ -1294,9 +1365,13 @@ const concrete = new THREE.MeshStandardMaterial({
   roughnessMap: concreteSurf.roughnessMap,
   roughness: 1,
 });
+await bootYield();
 const wood = new THREE.MeshStandardMaterial({ color: '#655044', roughness: 0.86 });
+await bootYield();
 const linen = new THREE.MeshStandardMaterial({ color: '#bcb4a5', roughness: 1, side: THREE.DoubleSide });
+await bootYield();
 const moss = new THREE.MeshStandardMaterial({ color: '#51643b', roughness: 1 });
+await bootYield();
 const black = new THREE.MeshStandardMaterial({ color: '#292b29', roughness: 0.9 });
 
 // Polished marble floor: veined, glossy, reflective (SSR picks it up).
@@ -1304,6 +1379,7 @@ const black = new THREE.MeshStandardMaterial({ color: '#292b29', roughness: 0.9 
 // sol lisse à pores, murs en grandes plaques avec trous de banche.
 initBetonQuality(QUALITY); // LÉGER / MOYEN / COMPLET (réglable dans le domaine)
 const BETON = loadBeton();
+await bootYield();
 const hallFloorMat = new THREE.MeshPhysicalMaterial({
   normalScale: new THREE.Vector2(0.5, 0.5),
   roughness: 0.6,
@@ -1314,17 +1390,21 @@ const hallFloorMat = new THREE.MeshPhysicalMaterial({
   envMapIntensity: 0.9,
 });
 // 1024 px over a 1.25 m repeat (world UVs x2): the grain holds up close-to.
+await bootYield();
 const hallConcrete = new THREE.MeshStandardMaterial({ normalScale: new THREE.Vector2(0.7, 0.7), roughness: 1 });
 applyFloor(hallFloorMat, BETON.floor, renderer);
 applyWall([hallConcrete], BETON.wall, renderer);
 installFloor(hallFloorMat); // une seule coulée : marbrures, pores, ciré usé
 const bedTex = noiseTexture('#4b4c47', 26);
 bedTex.repeat.set(14, 14);
+await bootYield();
 const bedMat = new THREE.MeshStandardMaterial({ map: bedTex, color: '#6e675b', roughness: 1, side: THREE.DoubleSide });
 await bootYield();
 // ---- Ruisseau intérieur ----
+await bootYield();
 const CANAL_BED_Y = -0.6; // ~50 cm of water
 const CANAL_WATER_Y = -0.09;
+await bootYield();
 const DOOR_HALF_GUESS = 2.4; // centre bay half-width (the door is built later)
 // Light caustics dancing on anything under the water (bed, pebbles, walls'
 // feet): thin bright filaments from layered, warped sines — cheap, no maps.
@@ -1355,8 +1435,10 @@ function addCaustics(mat, strength = 0.45) {
 }
 addCaustics(bedMat, 0.12);
 // Light bounced off the canal surface, wavering on the foot of the walls.
+await bootYield();
 {
   const prev = hallConcrete.onBeforeCompile;
+  await bootYield();
   hallConcrete.onBeforeCompile = (sh, r) => {
     if (prev) prev.call(hallConcrete, sh, r);
     sh.uniforms.uShimmerTime = causticUniforms.uCausticTime;
@@ -1400,9 +1482,11 @@ addCaustics(bedMat, 0.12);
         '}',
       ].join('\n'));
   };
+  await bootYield();
   hallConcrete.customProgramCacheKey = () => 'inga-hall-concrete-shimmer';
 }
 installPanels(hallConcrete, 'wall');
+await bootYield();
 const bridgeMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#c3bfb5', 12), roughness: 0.7 });
 
 function softWaterEnv() {
@@ -1451,7 +1535,9 @@ function waterNormalTexture() {
   t.repeat.set(10, 14);
   return t;
 }
+await bootYield();
 const waterNormal = waterNormalTexture();
+await bootYield();
 const waterMat = new THREE.MeshPhysicalMaterial({
   color: '#7e918b',
   metalness: 0.02,
@@ -1470,6 +1556,7 @@ const waterMat = new THREE.MeshPhysicalMaterial({
 
 // World-space UVs: every box tiles its textures at the same density (tiles/metre),
 // so nothing stretches regardless of the box dimensions.
+await bootYield();
 const TEX_DENSITY = 0.4;
 function worldUVs(geo, w, h, d) {
   const uv = geo.attributes.uv;
@@ -1501,6 +1588,7 @@ function sphere(r, x, y, z, mat, seg = 16) {
 // Hall: ~27 m wide, ~23 m deep, ceiling at 7.4 m.
 // The narrow canal is a recess at the foot of the walls, following the whole
 // perimeter. It never crosses the floor.
+await bootYield();
 const HALL = {
   x: 13.5,
   doorZ: -4.85,
@@ -1510,6 +1598,7 @@ const HALL = {
   wallTop: 7.4,
   wallBottom: -0.8,
 };
+await bootYield();
 const CHANNEL = {
   x0: -HALL.x,
   x1: HALL.x,
@@ -1522,12 +1611,14 @@ const CHANNEL = {
 };
 // Two side corridors: narrow, very tall, leaving from the south-west and
 // south-east corners of the hall straight west and east (rooms later).
+await bootYield();
 const CORR = (() => {
   const w = 1.7, zc = HALL.doorZ + HALL.channel + 0.3 + w / 2;
   return { w, zc, z0: zc - w / 2, z1: zc + w / 2, len: 14, height: 11 };
 })();
 // Cross canal: the stream also runs straight across the middle of the
 // hall, joining the west and east canals (same width as the ring).
+await bootYield();
 const CROSS = (() => {
   const zc = (HALL.doorZ + HALL.north) / 2;
   return { zc, z0: zc - HALL.channel / 2, z1: zc + HALL.channel / 2 };
@@ -1537,20 +1628,28 @@ await bootYield();
 // A long, calm threshold before the hall: deposit (bench, linen, shoes),
 // a walk along a thin stream under light slots, then stepping slabs over
 // the canal through a curtain of vines.
+await bootYield();
 const ENTRY = { x0: -2.7, x1: 2.7, z0: -17.6, z1: HALL.doorZ - HALL.wallT, ceil: 4.2, chX0: 1.8, chX1: 2.55 };
 // Bridge decks: walking out of the water you can't pass through them.
+await bootYield();
 const BRIDGE_DECKS = [];
 // The small brutalist bridge over it on the central path.
+await bootYield();
 const MIDBRIDGE = { half: 1.3, z0: CROSS.z0 - 0.32, z1: CROSS.z1 + 0.32, top: 0.07 };
+await bootYield();
 const inCross = (x, z) => z > CROSS.z0 && z < CROSS.z1 && Math.abs(x) <= CHANNEL.ix1;
 // Covered terrace beyond the glass bay: depth, and how far its brutalist
 // roof oversails it. (Used by the bay dust before the terrace is built.)
+await bootYield();
 const TERRACE = { depth: 9, roofOver: 0.7, roofT: 0.35, edgeBeam: 0.55 };
+await bootYield();
 const TERRACE_ROOF_EDGE_Z = HALL.north + HALL.wallT + TERRACE.depth + TERRACE.roofOver;
 // Moss/rock islands either side of the central path. A marble walkway runs
 // all around each island (between it and the canal, and at both ends), so
 // visitors can circulate around the moss.
+await bootYield();
 const ISLAND_WALK = 1.8;
+await bootYield();
 const ISLAND = {
   x1: CHANNEL.ix1 - ISLAND_WALK,
   z0: CHANNEL.iz0 + 2.2,
@@ -1626,19 +1725,29 @@ waterMat.customProgramCacheKey = () => 'inga-still-water';
 
 await bootYield();
 // ---- Le seuil : architecture ----
+await bootYield();
 {
   const { x0, x1, z0, z1, ceil, chX0 } = ENTRY;
+  await bootYield();
   const L = z1 - z0, zm = (z0 + z1) / 2;
+  await bootYield();
   const wT = 0.3;
   // Floor (stops at the stream on the right).
+  await bootYield();
   box(chX0 - x0, 0.25, L, (x0 + chX0) / 2, -0.165, zm, hallFloorMat); // même béton que le hall
   // Left wall, end wall.
+  await bootYield();
   box(wT, ceil + 0.8, L + wT, x0 - wT / 2, (ceil - 0.8) / 2, zm - wT / 2, hallConcrete);
+  await bootYield();
   box(x1 - x0 + wT * 2, ceil + 0.8, wT, 0, (ceil - 0.8) / 2, z0 - wT / 2, hallConcrete);
   // Right wall above the stream, with three niches (vase + dry branch).
+  await bootYield();
   const niches = [-14.2, -11.0, -7.9];
+  await bootYield();
   const nW = 0.95, nB = 0.95, nT = 1.95, nD = 0.24;
+  await bootYield();
   let zc = z0;
+  await bootYield();
   for (const nz of niches) {
     box(wT, ceil + 0.8, nz - nW / 2 - zc, x1 + wT / 2, (ceil - 0.8) / 2, (zc + nz - nW / 2) / 2, hallConcrete);
     box(wT, nB + 0.8, nW, x1 + wT / 2, (nB - 0.8) / 2, nz, hallConcrete);
@@ -1646,13 +1755,20 @@ await bootYield();
     box(0.08, nT - nB, nW, x1 + nD + 0.04, (nB + nT) / 2, nz, hallConcrete);
     zc = nz + nW / 2;
   }
+  await bootYield();
   box(wT, ceil + 0.8, z1 - zc, x1 + wT / 2, (ceil - 0.8) / 2, (zc + z1) / 2, hallConcrete);
   // Vases and branches in the niches.
+  await bootYield();
   const vaseProf = [];
+  await bootYield();
   for (let i = 0; i <= 12; i++) { const u = i / 12; vaseProf.push(new THREE.Vector2(0.02 + 0.1 * Math.sin(Math.PI * Math.min(1, u * 1.15)) * (u < 0.85 ? 1 : 0.5) + (u > 0.85 ? 0.03 : 0), u * 0.42)); }
+  await bootYield();
   const vaseGeo = new THREE.LatheGeometry(vaseProf, 20);
+  await bootYield();
   const vaseTones = ['#cdbba0', '#b8a58a', '#dcd9cf'];
+  await bootYield();
   const branchMat = new THREE.MeshStandardMaterial({ color: '#5a4636', roughness: 0.9 });
+  await bootYield();
   niches.forEach((nz, i) => {
     const v = new THREE.Mesh(vaseGeo, new THREE.MeshStandardMaterial({ color: vaseTones[i], roughness: 0.85 }));
     v.scale.setScalar(0.85 + i * 0.12);
@@ -1673,8 +1789,11 @@ await bootYield();
     scene.add(new THREE.Mesh(mergeGeometries(tg), branchMat));
   });
   // Ceiling with fine transverse light slots (bands of dawn light).
+  await bootYield();
   const slab = 0.28;
+  await bootYield();
   let zs = z0;
+  await bootYield();
   for (let k = 0; k < 9; k++) {
     const sz0 = z0 + 1.4 + k * 1.28, sz1 = sz0 + 0.2;
     if (sz1 > z1 - 0.8) break;
@@ -1684,22 +1803,33 @@ await bootYield();
     box(0.5, slab, 0.2, x1 - 0.25, ceil + slab / 2, (sz0 + sz1) / 2, hallConcrete);
     zs = sz1;
   }
+  await bootYield();
   box(x1 - x0, slab, z1 - zs, 0, ceil + slab / 2, (zs + z1) / 2, hallConcrete);
   // Long low stone bench, linen draped over one end.
+  await bootYield();
   const stoneMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 12), color: '#ecebe2', roughness: 0.85 });
+  await bootYield();
   box(0.55, 0.42, 3.6, x0 + 0.42, 0.21, -12.4, stoneMat);
+  await bootYield();
   const drape = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1, 14, 16), linen);
+  await bootYield();
   { const dp = drape.geometry.attributes.position; for (let i = 0; i < dp.count; i++) { const x = dp.getX(i), y = dp.getY(i); dp.setZ(i, Math.sin(x * 11 + y * 7) * 0.025 + (y < -0.2 ? (y + 0.2) * 0.9 : 0)); } drape.geometry.computeVertexNormals(); }
+  await bootYield();
   drape.rotation.set(-Math.PI / 2 + 0.05, 0, 0.1);
+  await bootYield();
   drape.position.set(x0 + 0.44, 0.43, -13.6);
+  await bootYield();
   scene.add(drape);
   // Shoes left at the foot of the bench: you walk on in slippers.
+  await bootYield();
   const shoeMat = new THREE.MeshStandardMaterial({ color: '#3a3029', roughness: 0.73 });
+  await bootYield();
   for (const [sx, sz] of [[-1.88, -11.7], [-1.62, -11.62]]) {
     const sh = sphere(0.15, sx, 0.07, sz, shoeMat);
     sh.scale.set(0.62, 0.42, 1.55);
   }
   // Two tall hangings on the left wall: pale linen, then a dark one.
+  await bootYield();
   for (const [hz, col] of [[-15.6, '#ecebe2'], [-8.8, '#4f5550']]) {
     const g = new THREE.PlaneGeometry(1.3, 2.7, 16, 24);
     const hp = g.attributes.position;
@@ -1713,11 +1843,17 @@ await bootYield();
   }
   // A warm glow at the foot of the walls (fake light: emissive line + soft
   // additive wash up the wall — no real lights, light on the GPU).
-  const gc = document.createElement('canvas'); gc.width = 8; gc.height = 128;
+  await bootYield();
+  const gc = document.createElement('canvas'); await bootYield(); gc.width = 8; await bootYield(); gc.height = 128;
+  await bootYield();
   { const x = gc.getContext('2d'); const gr = x.createLinearGradient(0, 128, 0, 0); gr.addColorStop(0, 'rgba(255,214,160,0.9)'); gr.addColorStop(0.35, 'rgba(255,214,160,0.25)'); gr.addColorStop(1, 'rgba(255,214,160,0)'); x.fillStyle = gr; x.fillRect(0, 0, 8, 128); }
-  const glowTex = new THREE.CanvasTexture(gc); glowTex.colorSpace = THREE.SRGBColorSpace;
+  await bootYield();
+  const glowTex = new THREE.CanvasTexture(gc); await bootYield(); glowTex.colorSpace = THREE.SRGBColorSpace;
+  await bootYield();
   const glowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  await bootYield();
   const lineMat = new THREE.MeshBasicMaterial({ color: '#ffe2bd' });
+  await bootYield();
   const wash = (x, faceSign) => {
     const w = new THREE.Mesh(new THREE.PlaneGeometry(L - 0.6, 1.3), glowMat);
     w.rotation.y = faceSign * Math.PI / 2;
@@ -1725,17 +1861,27 @@ await bootYield();
     w.renderOrder = 2;
     scene.add(w);
   };
+  await bootYield();
   wash(x0 + 0.02, 1);
+  await bootYield();
   box(0.03, 0.02, L - 0.6, x0 + 0.03, 0.01, zm, lineMat, false);
 }
+await bootYield();
 const wallH = HALL.wallTop - HALL.wallBottom;
+await bootYield();
 const wallY = (HALL.wallTop + HALL.wallBottom) / 2;
+await bootYield();
 const sideZ0 = HALL.doorZ - HALL.wallT;
+await bootYield();
 const sideZ1 = HALL.north + HALL.wallT;
+await bootYield();
 const sideLen = sideZ1 - sideZ0;
+await bootYield();
 const sideCenter = (sideZ0 + sideZ1) / 2;
+await bootYield();
 const outerX = HALL.x + HALL.wallT / 2;
 // Side walls, opened near the south corners for the two corridors.
+await bootYield();
 for (const sx of [-1, 1]) {
   const za = sideZ0, zb = CORR.z0, zc2 = CORR.z1, zd = sideZ1;
   box(HALL.wallT, wallH, zb - za, sx * outerX, wallY, (za + zb) / 2, hallConcrete);
@@ -1747,6 +1893,7 @@ for (const sx of [-1, 1]) {
 }
 await bootYield();
 // ---- Couloirs : étroits, très hauts, une fente de lumière zénithale ----
+await bootYield();
 for (const sx of [-1, 1]) {
   const xa = outerX + HALL.wallT / 2, xb = xa + CORR.len; // |x| from the hall's outer face to the end
   const xm = sx * (xa + xb) / 2, L = xb - xa, wt = 0.3, Hc = CORR.height;
@@ -1770,62 +1917,92 @@ for (const sx of [-1, 1]) {
 // only the concrete sill below floor level remains.
 box(HALL.x * 2 + HALL.wallT, -0.02 - HALL.wallBottom, HALL.wallT, 0, (HALL.wallBottom - 0.02) / 2, HALL.north + HALL.wallT / 2, hallConcrete);
 
+await bootYield();
 const opening = ENTRY.x1;
+await bootYield();
 const southCenterZ = HALL.doorZ - HALL.wallT / 2;
+await bootYield();
 const jambW = outerX - opening;
 box(jambW, wallH, HALL.wallT, -(outerX + opening) / 2, wallY, southCenterZ, hallConcrete);
 box(jambW, wallH, HALL.wallT, (outerX + opening) / 2, wallY, southCenterZ, hallConcrete);
+await bootYield();
 const soffitH = HALL.wallTop - 3.6;
 box(opening * 2, soffitH, HALL.wallT, 0, 3.6 + soffitH / 2, southCenterZ, hallConcrete);
 
 // Formwork tie holes follow construction rules: aligned rows at pour heights,
 // a regular bay along each wall, identical on every panel.
+await bootYield();
 {
   const tieGeo = new THREE.CylinderGeometry(0.017, 0.017, 0.05, 10);
+  await bootYield();
   tieGeo.rotateZ(Math.PI / 2);
+  await bootYield();
   const tieMat = new THREE.MeshStandardMaterial({ color: '#39362f', roughness: 0.95 });
+  await bootYield();
   const tieRows = [0.86, 2.28, 3.7, 5.12, 6.54];
+  await bootYield();
   const tieBay = 1.76;
+  await bootYield();
   const tiePos = [];
+  await bootYield();
   for (const y of tieRows) {
     for (let z = HALL.doorZ + 0.9; z < HALL.north - 0.45; z += tieBay) {
       if (z > CORR.z0 - 0.1 && z < CORR.z1 + 0.1 && y < HALL.wallTop) continue; // l'ouverture du couloir : pas de mur
       tiePos.push([-HALL.x + 0.004, y, z, 0], [HALL.x - 0.004, y, z, 0]);
     }
   }
+  await bootYield();
   const tieMesh = new THREE.InstancedMesh(tieGeo, tieMat, tiePos.length);
+  await bootYield();
   const td2 = new THREE.Object3D();
+  await bootYield();
   let ti = 0;
+  await bootYield();
   for (const [x, y, z, rot] of tiePos) {
     td2.position.set(x, y, z);
     td2.rotation.set(0, rot ? Math.PI / 2 : 0, 0);
     td2.updateMatrix();
     tieMesh.setMatrixAt(ti++, td2.matrix);
   }
+  await bootYield();
   tieMesh.castShadow = false;
+  await bootYield();
   tieMesh.receiveShadow = true;
+  await bootYield();
   scene.add(tieMesh);
 }
 
+await bootYield();
 const floorW = CHANNEL.ix1 - CHANNEL.ix0;
+await bootYield();
 const floorD = CHANNEL.iz1 - CHANNEL.iz0;
+await bootYield();
 const floorCenterZ = (CHANNEL.iz0 + CHANNEL.iz1) / 2;
 
 // Marble tiles float over a river-stone gravel bed: dark substrate, tile grid
 // with open joints, and instanced round stones filling the joints.
+await bootYield();
 const gravelBedMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#4a4843', 14), roughness: 1 });
 box(floorW, 0.1, CROSS.z0 - CHANNEL.iz0, 0, -0.17, (CHANNEL.iz0 + CROSS.z0) / 2, gravelBedMat, false);
 box(floorW, 0.1, CHANNEL.iz1 - CROSS.z1, 0, -0.17, (CROSS.z1 + CHANNEL.iz1) / 2, gravelBedMat, false);
 
 // Sol de béton coulé d'un seul tenant : aucune dalle, aucun joint (une seule
 // pièce de part et d'autre du canal transversal).
+await bootYield();
 const TILE = 1000;
+await bootYield();
 const TILE_GAP = 0;
+await bootYield();
 const nTx = Math.max(1, Math.round(floorW / TILE));
+await bootYield();
 const nTz = Math.max(1, Math.round(floorD / TILE));
+await bootYield();
 const tileW = floorW / nTx;
+await bootYield();
 const tileD = floorD / nTz;
+await bootYield();
 const tileGeos = [];
+await bootYield();
 for (let i = 0; i < nTx; i++) {
   for (let j = 0; j < nTz; j++) {
     const x0 = CHANNEL.ix0 + i * tileW + (i === 0 ? 0 : TILE_GAP / 2);
@@ -1848,31 +2025,45 @@ for (let i = 0; i < nTx; i++) {
     }
   }
 }
+await bootYield();
 const tileMesh = new THREE.Mesh(mergeGeometries(tileGeos), hallFloorMat);
 tileMesh.receiveShadow = true;
+await bootYield();
 scene.add(tileMesh);
 ssrSelects.push(tileMesh);
 
 // River stones: instanced squashed ellipsoids, dry + wet (clearcoat) variants.
+await bootYield();
 const stoneGeo = LITE ? new THREE.SphereGeometry(1, 6, 4) : new THREE.SphereGeometry(1, 9, 7);
+await bootYield();
 const stoneDryMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
+await bootYield();
 const stoneWetMat = new THREE.MeshPhysicalMaterial({
   roughness: 0.13,
   clearcoat: QUALITY === 'low' ? 0 : 1,
   clearcoatRoughness: 0.1,
   envMapIntensity: 1.15,
 });
+await bootYield();
 const stonePalette = [
   [0.63, 0.61, 0.58], [0.55, 0.52, 0.48], [0.69, 0.67, 0.61],
   [0.47, 0.46, 0.45], [0.61, 0.55, 0.47], [0.52, 0.55, 0.52], [0.72, 0.7, 0.66],
 ];
+await bootYield();
 const dryXf = [];
+await bootYield();
 const dryCol = [];
+await bootYield();
 const wetXf = [];
+await bootYield();
 const wetCol = [];
+await bootYield();
 const stoneP = new THREE.Vector3();
+await bootYield();
 const stoneQ = new THREE.Quaternion();
+await bootYield();
 const stoneE = new THREE.Euler();
+await bootYield();
 const stoneS = new THREE.Vector3();
 function dropStone(x, groundY, z, rMin, rMax, wet) {
   const r = rMin + Math.random() * (rMax - rMin);
@@ -1891,10 +2082,12 @@ function dropStone(x, groundY, z, rMin, rMax, wet) {
   }
 }
 // Gravel in the tile joints; stones near the canal stay wet from the splash.
+await bootYield();
 const wetChance = (x, z) => {
   const dEdge = Math.min(x - CHANNEL.ix0, CHANNEL.ix1 - x, z - CHANNEL.iz0, CHANNEL.iz1 - z);
   return 0.1 + 0.65 * Math.exp(-dEdge / 2.2);
 };
+await bootYield();
 const GAP_STEP = LITE ? 0.13 : 0.06;
 if (TILE_GAP > 0.02) for (let i = 1; i < nTx; i++) {
   const gx = CHANNEL.ix0 + i * tileW;
@@ -1912,10 +2105,13 @@ if (TILE_GAP > 0.02) for (let j = 1; j < nTz; j++) {
     dropStone(x, -0.12, z, 0.016, 0.034, Math.random() < wetChance(x, z));
   }
 }
+await bootYield();
 const mossCapXf = [];
 // Canal bed: scattered pebbles (some, not too many), varied shapes and
 // sizes, colours from the gallery palette with slight variation.
+await bootYield();
 const BED_STEP = LITE ? 0.26 : 0.115;
+await bootYield();
 const bedStrips = [
   [CHANNEL.ix0, CHANNEL.ix1, CROSS.z0, CROSS.z1],
   [CHANNEL.x0, CHANNEL.ix0, CHANNEL.z0, CHANNEL.z1],
@@ -1923,11 +2119,16 @@ const bedStrips = [
   [CHANNEL.ix0, CHANNEL.ix1, CHANNEL.z0, CHANNEL.iz0],
   [CHANNEL.ix0, CHANNEL.ix1, CHANNEL.iz1, CHANNEL.z1],
 ];
+await bootYield();
 {
   const PEBBLE_TONES = ['#c8c9ca', '#dcd9cf', '#ecebe2', '#a9a59b', '#8d8a82', '#76604f', '#353b37', '#b9b3a6'];
+  await bootYield();
   const area = bedStrips.reduce((a, [x0, x1, z0, z1]) => a + (x1 - x0) * (z1 - z0), 0);
+  await bootYield();
   const count = LITE ? 380 : 900;
+  await bootYield();
   const c = new THREE.Color();
+  await bootYield();
   for (let k = 0; k < count; k++) {
     let pick = Math.random() * area, st = bedStrips[0];
     for (const b of bedStrips) { const w = (b[1] - b[0]) * (b[3] - b[2]); if (pick <= w) { st = b; break; } pick -= w; }
@@ -1978,7 +2179,9 @@ if (mossCapXf.length) {
 // terracing suggests layered volcanic flows, and moss grows only where the
 // surface is flat or concave — steep faces stay bare rock, with noise breaking
 // the border so it never reads as painted on.
+await bootYield();
 const PATH_HALF = 3.85;
+await bootYield();
 const rockHash = (ix, iz) => {
   const s = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453;
   return s - Math.floor(s);
@@ -2020,6 +2223,7 @@ await bootYield();
 // west hummocks): slight undulations only. It runs the length of the hall,
 // crosses the north canal on a thin slab, passes under the glass bay and
 // carries on across the terrace around the big column.
+await bootYield();
 const LOUNGE = { x0: -(13.5 - 0.88 - 1.8), x1: -3.85, z0: (-4.85 + 0.88) + 2.2, z1: 18.4 + 0.46 + 9 - 1.95 };
 function loungeFade(x, z) {
   const dW = x - (LOUNGE.x0 + 0.5 * Math.max(0, rockFbm(z * 0.27 + 61, 5.1) - 0.3));
@@ -2079,20 +2283,31 @@ function rockHeightBase(x, z) {
 // Gravity: a thermal-erosion pass over the base field. Material steeper than
 // the talus angle slides to lower neighbours; where it lands is recorded in a
 // deposition map (scree fans read as loose bare grit, not moss).
+await bootYield();
 const ERO_GX = LITE ? 130 : 260;
+await bootYield();
 const ERO_GZ = LITE ? 150 : 300;
+await bootYield();
 const ERO_X0 = -ISLAND.x1, ERO_X1 = ISLAND.x1;
+await bootYield();
 const ERO_Z0 = ISLAND.z0, ERO_Z1 = ISLAND.z1;
+await bootYield();
 const eroH = new Float32Array(ERO_GX * ERO_GZ);
+await bootYield();
 const eroDep = new Float32Array(ERO_GX * ERO_GZ);
+await bootYield();
 {
   const cellX = (ERO_X1 - ERO_X0) / (ERO_GX - 1);
+  await bootYield();
   for (let j = 0; j < ERO_GZ; j++)
     for (let i = 0; i < ERO_GX; i++)
       eroH[j * ERO_GX + i] = rockHeightBase(ERO_X0 + i * ((ERO_X1 - ERO_X0) / (ERO_GX - 1)), ERO_Z0 + j * ((ERO_Z1 - ERO_Z0) / (ERO_GZ - 1)));
+  await bootYield();
   const talus = cellX * 1.1;
   // Erosion off: moss cushions keep their rounded shape (no scree fans).
+  await bootYield();
   const iters = 0;
+  await bootYield();
   for (let it = 0; it < iters; it++) {
     for (let j = 1; j < ERO_GZ - 1; j++) {
       for (let i = 1; i < ERO_GX - 1; i++) {
@@ -2116,6 +2331,7 @@ const eroDep = new Float32Array(ERO_GX * ERO_GZ);
     }
   }
   // Re-apply the envelope so slid material never creeps onto path or canal.
+  await bootYield();
   if (iters > 0) for (let j = 0; j < ERO_GZ; j++)
     for (let i = 0; i < ERO_GX; i++) {
       const f = rockFade(ERO_X0 + i * ((ERO_X1 - ERO_X0) / (ERO_GX - 1)), ERO_Z0 + j * ((ERO_Z1 - ERO_Z0) / (ERO_GZ - 1)));
@@ -2132,8 +2348,11 @@ function eroSample(arr, x, z) {
   const c = arr[(j0 + 1) * ERO_GX + i0], d = arr[(j0 + 1) * ERO_GX + i0 + 1];
   return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
 }
+await bootYield();
 const rockHeight = (x, z) => eroSample(eroH, x, z);
+await bootYield();
 const rockDeposit = (x, z) => eroSample(eroDep, x, z);
+await bootYield();
 const ROCK_BASE_Y = -0.03;
 
 // Dense clumpy moss texture: soft patches, thousands of tiny blobs, bright
@@ -2177,12 +2396,18 @@ function mossTexture(size = 512) {
   t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return t;
 }
+await bootYield();
 {
   const segX = LITE ? 70 : 180;
+  await bootYield();
   const segZ = LITE ? 200 : 450;
+  await bootYield();
   const stripW = ISLAND.x1 - PATH_HALF;
+  await bootYield();
   const stripD = ISLAND.z1 - ISLAND.z0;
+  await bootYield();
   const mossTex = mossTexture();
+  await bootYield();
   const rockMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: noiseTexture('#b9b6b2', 26),
@@ -2192,11 +2417,17 @@ function mossTexture(size = 512) {
   // fragment shader. ingaTex() hides texture repetition: each texture is
   // sampled twice (second sample rotated/offset) and blended by low-frequency
   // noise, plus a macro luminance wash at ~60 m scale.
+  await bootYield();
   const mossUniform = { value: mossTex };
+  await bootYield();
   const rockScaleU = { value: 1.0 };
+  await bootYield();
   const mossScaleU = { value: 3.5 };
+  await bootYield();
   const dispUniform = { value: rockMat.map };
+  await bootYield();
   const dispAmtU = { value: LITE ? 0 : 0.12 };
+  await bootYield();
   rockMat.onBeforeCompile = (sh) => {
     sh.uniforms.mossMap = mossUniform;
     sh.uniforms.uRockScale = rockScaleU;
@@ -2286,10 +2517,12 @@ function mossTexture(size = 512) {
         'diffuseColor.rgb *= ingaMacro;',
       ].join('\n'));
   };
+  await bootYield();
   rockMat.customProgramCacheKey = () => 'inga-rock-antitile';
   // Photogrammetry upgrade: prefer user-dropped Megascans exports in
   // public/assets/megascans/, else pull scanned CC0 sets from Polyhaven's CDN,
   // else keep the procedural canvases already in place.
+  await bootYield();
   {
     const texLoader = new THREE.TextureLoader();
     const prep = (t, srgb) => {
@@ -2342,20 +2575,30 @@ function mossTexture(size = 512) {
     // Polyhaven's grass/rock scans read pale, almost white, at this scale.
     texLoader.load('/assets/megascans/moss_albedo.jpg', applyMoss, undefined, () => {});
   }
+  await bootYield();
   const rockBase = new THREE.Color(0.4, 0.395, 0.4);
+  await bootYield();
   const rockWarm = new THREE.Color(0.47, 0.44, 0.4);
   // The moss map carries the green; vertex color just modulates brightness.
+  await bootYield();
   const mossCool = new THREE.Color(0.46, 0.68, 0.38);
+  await bootYield();
   const mossWarm = new THREE.Color(0.78, 0.95, 0.46);
   // Hall moss cushions. The shared moss texture is dark (it also serves the
   // valley), so the hall brightens it through vertex colours (GAIN > 1).
   // Tuned toward the reference's olive / yellow-green, not lawn green.
   // Narrow range between the two tones: calm, even colour.
+  await bootYield();
   const HALL_MOSS_DEEP = new THREE.Color(1.35, 0.82, 0.48);
+  await bootYield();
   const HALL_MOSS_BRIGHT = new THREE.Color(2.2, 1.3, 0.75);
+  await bootYield();
   const HALL_MOSS_GAIN = 3.6;
+  await bootYield();
   const tmpA = new THREE.Color();
+  await bootYield();
   const tmpB = new THREE.Color();
+  await bootYield();
   for (const sideSign of [-1]) {
     const lounge = sideSign < 0;
     const hf = lounge ? loungeHeight : rockHeight;
@@ -2430,22 +2673,34 @@ function mossTexture(size = 512) {
   // Wind-rounded boulders half sunk into the moss; yaw-only rotation keeps
   // the vertex-painted moss on their up-facing side.
   // Welded vertices → smooth normals (the raw icosahedron shades faceted).
+  await bootYield();
   const bGeoRaw = new THREE.IcosahedronGeometry(1, LITE ? 3 : 4);
+  await bootYield();
   bGeoRaw.deleteAttribute('normal');
+  await bootYield();
   bGeoRaw.deleteAttribute('uv');
+  await bootYield();
   const bGeo = mergeVertices(bGeoRaw);
+  await bootYield();
   const bPos = bGeo.attributes.position;
+  await bootYield();
   const bV = new THREE.Vector3();
+  await bootYield();
   for (let i = 0; i < bPos.count; i++) {
     bV.set(bPos.getX(i), bPos.getY(i), bPos.getZ(i));
     bV.multiplyScalar(1 + (rockFbm(bV.x * 1.7 + 5, (bV.y + bV.z) * 1.7) - 0.5) * 0.52);
     bPos.setXYZ(i, bV.x, bV.y * 0.72, bV.z);
   }
+  await bootYield();
   bGeo.computeVertexNormals();
+  await bootYield();
   const bNor = bGeo.attributes.normal;
+  await bootYield();
   const bCol = new Float32Array(bPos.count * 3);
+  await bootYield();
   const bMoss = new Float32Array(bPos.count);
   // Small extra moss mounds sitting on the cushions (fully moss-covered).
+  await bootYield();
   for (let i = 0; i < bPos.count; i++) {
     const up = Math.max(0, bNor.getY(i));
     bMoss[i] = 1;
@@ -2455,12 +2710,18 @@ function mossTexture(size = 512) {
     bCol[i * 3 + 1] = tmpA.g;
     bCol[i * 3 + 2] = tmpA.b;
   }
+  await bootYield();
   bGeo.setAttribute('color', new THREE.BufferAttribute(bCol, 3));
+  await bootYield();
   bGeo.setAttribute('moss', new THREE.BufferAttribute(bMoss, 1));
   // Extra mounds removed: the flat moss bed reads calmer without them.
+  await bootYield();
   const N_B = 0;
+  await bootYield();
   const bMesh = new THREE.InstancedMesh(bGeo, rockMat, N_B);
+  await bootYield();
   const bDummy = new THREE.Object3D();
+  await bootYield();
   for (let i = 0; i < N_B; i++) {
     const sideSign = i % 2 ? 1 : -1;
     let x = 0, z = 0;
@@ -2477,15 +2738,21 @@ function mossTexture(size = 512) {
     bMesh.setMatrixAt(i, bDummy.matrix);
     bMesh.setColorAt(i, tmpA.setScalar(1.0 + Math.random() * 0.25));
   }
+  await bootYield();
   bMesh.castShadow = !LITE;
+  await bootYield();
   bMesh.receiveShadow = true;
+  await bootYield();
   scene.add(bMesh);
+  await bootYield();
   cullByZone(bMesh, 30);
 
   // Water flowing: rivulets traced by gradient descent over the eroded
   // field, widening as they drop, draining outward into the peripheral canal.
   // Off for now: water trickling over moss cushions read as wet rock.
+  await bootYield();
   const HALL_RIVULETS = false;
+  await bootYield();
   for (const sideSign of HALL_RIVULETS ? [-1, 1] : []) {
     for (let r = 0; r < 3; r++) {
       let sx = 0, sz = 0, sh = -1;
@@ -2557,19 +2824,27 @@ function mossTexture(size = 512) {
 // coffer grid and one large oculus, all cut into the slab with hard edges.
 // Straight 90° reveals; a slimmer slab (22 cm) so the low dawn sun still
 // gets through the slots.
+await bootYield();
 const ceilT = 0.22;
+await bootYield();
 const ceilZ0 = sideZ0;
+await bootYield();
 const ceilZ1 = sideZ1;
+await bootYield();
 const CH_NX = LITE ? 120 : 240;
+await bootYield();
 const CH_NZ = LITE ? 120 : 240;
 // Parallel bars of sky, all running east-west (parallel to the end walls),
 // with a little randomness in width, spacing and how far they reach.
 // Parallel bars of sky, all running east-west (parallel to the end walls),
 // with a little randomness in width, spacing and how far they reach — the
 // original INGA ceiling, stretched to the widened hall.
+await bootYield();
 const sunBars = [];
+await bootYield();
 {
   let zBar = -2.2;
+  await bootYield();
   while (zBar < 16.6) {
     const w = 0.5 + Math.random() * 0.5;
     // Kept 3.4 m+ off the side walls so the walls stay in shadow.
@@ -2579,6 +2854,7 @@ const sunBars = [];
     zBar += w + 1.1 + Math.random() * 1.4;
   }
 }
+await bootYield();
 const chField = (() => {
   const f = new Float32Array(CH_NX * CH_NZ).fill(1);
   const holes = sunBars;
@@ -2601,8 +2877,11 @@ const chField = (() => {
 
 // The Cahn-Hilliard field lives on as a small interactive window beside the
 // entrance: a backlit phase pattern visitors can disturb.
+await bootYield();
 const WIN_NX = 120;
+await bootYield();
 const WIN_NZ = 84;
+await bootYield();
 const CH = (() => {
   const n = WIN_NX * WIN_NZ;
   const c = new Float32Array(n);
@@ -2713,12 +2992,14 @@ const CH = (() => {
 // skirt walls between the interpolated contour points. Catmull-Rom upsampling
 // of the field before contouring is what gives the smooth high-res edges —
 // much cheaper than running the sim itself on a finer grid.
+await bootYield();
 const ceilingConcrete = hallConcrete.clone();
 ceilingConcrete.side = THREE.DoubleSide;
 installPanels(ceilingConcrete, 'ceil'); // plaques au plafond aussi
 const ceilMesh = new THREE.Mesh(new THREE.BufferGeometry(), ceilingConcrete);
 ceilMesh.castShadow = true;
 ceilMesh.receiveShadow = true;
+await bootYield();
 scene.add(ceilMesh);
 function rebuildCeiling(g) {
   const nx = CH_NX;
@@ -2794,7 +3075,9 @@ await bootYield();
 // Les touffes s'accrochent aux bords des fentes de lumière, au plafond du
 // couloir d'entrée et au bord du toit du balcon ; quelques jardinières de
 // béton pendent dans la galerie. Toutes sont construites en une fois, plus bas.
+await bootYield();
 const HANG_ANCHORS = [];
+await bootYield();
 for (const [x0, z0, x1, z1] of sunBars) {
   // Une touffe par long bord de fente (deux en ÉLEVÉ), placée au hasard.
   for (const z of [z0, z1]) {
@@ -2815,11 +3098,15 @@ for (const [x0, z0, x1, z1] of sunBars) {
 
 // Interactive phase window beside the entrance: the Cahn-Hilliard field reads
 // as light through a perforated pane; E injects strokes when standing close.
+await bootYield();
 const winCanvas = document.createElement('canvas');
 winCanvas.width = WIN_NX;
 winCanvas.height = WIN_NZ;
+await bootYield();
 const winCtx = winCanvas.getContext('2d');
+await bootYield();
 const winImg = winCtx.createImageData(WIN_NX, WIN_NZ);
+await bootYield();
 const winTex = new THREE.CanvasTexture(winCanvas);
 winTex.colorSpace = THREE.SRGBColorSpace;
 function drawWindow() {
@@ -2836,17 +3123,24 @@ function drawWindow() {
   winTex.needsUpdate = true;
 }
 drawWindow();
+await bootYield();
 const winMesh = new THREE.Mesh(
   new THREE.PlaneGeometry(1.15, 0.8),
   new THREE.MeshBasicMaterial({ map: winTex })
 );
 winMesh.position.set(3.55, 1.52, HALL.doorZ + 0.012);
+await bootYield();
 scene.add(winMesh);
+await bootYield();
 {
   const winFrameMat = new THREE.MeshStandardMaterial({ color: '#3a3833', roughness: 0.9 });
+  await bootYield();
   box(1.31, 0.07, 0.1, 3.55, 1.96, HALL.doorZ + 0.01, winFrameMat, false);
+  await bootYield();
   box(1.31, 0.07, 0.1, 3.55, 1.08, HALL.doorZ + 0.01, winFrameMat, false);
+  await bootYield();
   box(0.07, 0.82, 0.1, 2.94, 1.52, HALL.doorZ + 0.01, winFrameMat, false);
+  await bootYield();
   box(0.07, 0.82, 0.1, 4.16, 1.52, HALL.doorZ + 0.01, winFrameMat, false);
 }
 
@@ -2876,6 +3170,7 @@ function shaftTexture() {
 }
 // Mobile fallback only: on desktop the raymarched fog pass renders real god rays.
 // Per-shaft opacity fades with distance so the additive blades never stack up.
+await bootYield();
 const shafts = [];
 if (LITE) {
   const shaftTex = shaftTexture();
@@ -2925,6 +3220,7 @@ if (LITE) {
 // noise and slowly relaxing toward a drifting noise target. Air moves from
 // high to low pressure; walking injects pressure at the player's cell, so
 // the wake of your own passage stirs the dust.
+await bootYield();
 const AIR = (() => {
   const nx = 18, ny = 8, nz = 24;
   const x0 = -HALL.x, y0 = 0, z0 = HALL.doorZ;
@@ -2978,13 +3274,16 @@ const AIR = (() => {
 // field (roaming a dark margin either side of their sky bar) and only light
 // up while inside the beam — appearing as they enter, vanishing as they
 // leave.
+await bootYield();
 const DUST_MARGIN = 0.8;
 // Ancienne poussière (posée le long des rayons d'origine, restait sur place
 // quand le soleil bougeait) : remplacée par la poussière des rayons, plus bas.
+await bootYield();
 const DUST_COUNT = 0;
 // With a low sun the beams slant far: a mote low in its beam would be
 // projected behind the walls. Each mote's height is floored so that its
 // projected position stays inside the hall.
+await bootYield();
 const DUST_BOUNDS = { zMin: HALL.doorZ + 0.4, zMax: HALL.north - 0.3, xMax: HALL.x - 0.3 };
 function dustMinY(lx, lz) {
   let maxDrop = HALL.wallTop - 0.45;
@@ -2994,11 +3293,17 @@ function dustMinY(lx, lz) {
   else if (SUN_SLOPE_X > 0) maxDrop = Math.min(maxDrop, (lx + DUST_BOUNDS.xMax) / SUN_SLOPE_X);
   return Math.max(0.25, HALL.wallTop - Math.max(0, maxDrop));
 }
+await bootYield();
 const dustPos = new Float32Array(DUST_COUNT * 3);
+await bootYield();
 const dustLoc = new Float32Array(DUST_COUNT * 3);
+await bootYield();
 const dustVel = new Float32Array(DUST_COUNT * 3);
+await bootYield();
 const dustBar = new Uint8Array(DUST_COUNT);
+await bootYield();
 const dustSeed = new Float32Array(DUST_COUNT);
+await bootYield();
 for (let i = 0; i < DUST_COUNT; i++) {
   // Pick a bar and spot, favouring places with a long visible beam.
   let b = 0, lx = 0, lz = 0, yMin = 0;
@@ -3023,12 +3328,17 @@ for (let i = 0; i < DUST_COUNT; i++) {
   dustPos[i * 3 + 1] = dustLoc[i * 3 + 1];
   dustPos[i * 3 + 2] = dustLoc[i * 3 + 2] - SUN_SLOPE_Z * drop;
 }
+await bootYield();
 const dustGeo = new THREE.BufferGeometry();
 dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+await bootYield();
 const dustFade = new Float32Array(DUST_COUNT);
 dustGeo.setAttribute('aFade', new THREE.BufferAttribute(dustFade, 1));
+await bootYield();
 const airV = { x: 0, y: 0, z: 0 };
+await bootYield();
 const _prevCam = new THREE.Vector3();
+await bootYield();
 const dustMat = new THREE.PointsMaterial({
   color: '#fff6e2',
   size: 0.026,
@@ -3048,15 +3358,19 @@ dustMat.onBeforeCompile = (sh) => {
     .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse, opacity * vDustFade );');
 };
 dustMat.customProgramCacheKey = () => 'inga-dust-fade';
+await bootYield();
 const dust = new THREE.Points(dustGeo, dustMat);
 dust.renderOrder = 3;
+await bootYield();
 scene.add(dust);
 
 // Dust in the sunlight pouring through the glass bay. Motes float in the
 // front half of the hall and drift slowly; all motion runs on the GPU. Each
 // one traces back toward the sun: it only lights up if that ray leaves
 // through the glass (under the canopy), so the swarm draws the real beam.
+await bootYield();
 const BAY_DUST_COUNT = LITE ? 220 : 550;
+await bootYield();
 const bayDust = (() => {
   const pos = new Float32Array(BAY_DUST_COUNT * 3);
   const seed = new Float32Array(BAY_DUST_COUNT);
@@ -3128,12 +3442,16 @@ const bayDust = (() => {
 // Canal water: clear when you look down into it, reflective at grazing
 // angles (Fresnel), deep-tinted, softly rippling — and every fish (and
 // your own feet) leaves rings of small waves on the surface.
+await bootYield();
 const RIPPLE_N = 38;
+await bootYield();
 const rippleData = Array.from({ length: RIPPLE_N }, () => new THREE.Vector4(0, 0, 0, 0));
+await bootYield();
 const canalNormal = waterNormal.clone();
 canalNormal.wrapS = canalNormal.wrapT = THREE.RepeatWrapping;
 canalNormal.repeat.set(1, 1);
 canalNormal.needsUpdate = true;
+await bootYield();
 const canalWaterMat = new THREE.MeshPhysicalMaterial({
   color: '#2b3a37',
   roughness: 0.03,
@@ -3228,35 +3546,51 @@ function canalStrips(segPerM = 1.2) {
   strip(CHANNEL.ix0, CHANNEL.ix1, CROSS.z0, CROSS.z1);
   return mergeGeometries(parts);
 }
+await bootYield();
 const water = new THREE.Mesh(canalStrips(), canalWaterMat);
 water.position.y = CANAL_WATER_Y;
 water.castShadow = false;
 water.receiveShadow = false;
 water.renderOrder = 1;
+await bootYield();
 scene.add(water);
 // Inner side wall of the canal, down to the bed.
+await bootYield();
 {
   const sd = 0.06, top = -0.04, h = top - (CANAL_BED_Y - 0.03);
+  await bootYield();
   const ym = top - h / 2;
+  await bootYield();
   const sideMat = hallConcrete.clone();
+  await bootYield();
   addCaustics(sideMat, 0.14);
+  await bootYield();
   box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CHANNEL.iz0 - sd / 2, sideMat, false);
+  await bootYield();
   box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CHANNEL.iz1 + sd / 2, sideMat, false);
+  await bootYield();
   for (const [za, zb] of [[CHANNEL.iz0, CROSS.z0], [CROSS.z1, CHANNEL.iz1]]) {
     box(sd, h, zb - za, CHANNEL.ix0 - sd / 2, ym, (za + zb) / 2, sideMat, false);
     box(sd, h, zb - za, CHANNEL.ix1 + sd / 2, ym, (za + zb) / 2, sideMat, false);
   }
+  await bootYield();
   box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CROSS.z0 - sd / 2, sideMat, false);
+  await bootYield();
   box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CROSS.z1 + sd / 2, sideMat, false);
 }
+await bootYield();
 const bed = new THREE.Mesh(canalStrips(0.6), bedMat);
 bed.position.y = CANAL_BED_Y;
+await bootYield();
 const canalLifeUniforms = { uTime: { value: 0 } };
 // The threshold's stream: a thin channel along the right wall of the entry,
 // flowing toward the hall and into the south canal. Same water and bed.
+await bootYield();
 {
   const { chX0, chX1, z0 } = ENTRY;
+  await bootYield();
   const zEnd = HALL.doorZ + 0.02, len = zEnd - z0, zm = (z0 + zEnd) / 2, w = chX1 - chX0 + 0.15;
+  await bootYield();
   const mk = (mat, y, seg) => {
     const g = new THREE.PlaneGeometry(w, len, 2, Math.round(len * seg));
     g.rotateX(-Math.PI / 2); g.translate((chX0 + chX1 + 0.15) / 2, 0, zm);
@@ -3264,20 +3598,33 @@ const canalLifeUniforms = { uTime: { value: 0 } };
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) * 0.08, p.getZ(i) * 0.08);
     const m = new THREE.Mesh(g, mat); m.position.y = y; return m;
   };
-  const ew = mk(canalWaterMat, CANAL_WATER_Y, 1.2); ew.renderOrder = 1; scene.add(ew);
-  const eb = mk(bedMat, CANAL_BED_Y, 0.6); eb.receiveShadow = true; scene.add(eb);
+  await bootYield();
+  const ew = mk(canalWaterMat, CANAL_WATER_Y, 1.2); await bootYield(); ew.renderOrder = 1; await bootYield(); scene.add(ew);
+  await bootYield();
+  const eb = mk(bedMat, CANAL_BED_Y, 0.6); await bootYield(); eb.receiveShadow = true; await bootYield(); scene.add(eb);
   // Inner side wall, coping with its overflow slot.
-  const sideMat = hallConcrete.clone(); addCaustics(sideMat, 0.14);
+  await bootYield();
+  const sideMat = hallConcrete.clone(); await bootYield(); addCaustics(sideMat, 0.14);
+  await bootYield();
   const h = -0.04 - (CANAL_BED_Y - 0.03);
+  await bootYield();
   box(0.06, h, len, chX0 - 0.03, -0.04 - h / 2, zm, sideMat, false);
+  await bootYield();
   const copeMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 10), color: '#ecebe2', roughness: 0.75 });
+  await bootYield();
   box(0.14, 0.03, len - 0.3, chX0 - 0.07, -0.043, zm - 0.15, copeMat, false);
+  await bootYield();
   box(0.012, 0.004, len - 0.4, chX0 - 0.035, -0.028, zm - 0.15, new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 }), false);
   // A few pebbles on its bed.
+  await bootYield();
   const n = LITE ? 45 : 90;
+  await bootYield();
   const pm = new THREE.InstancedMesh(stoneGeo, stoneWetMat, n);
+  await bootYield();
   const d = new THREE.Object3D(), c = new THREE.Color();
+  await bootYield();
   const tones = ['#c8c9ca', '#dcd9cf', '#ecebe2', '#8d8a82', '#76604f', '#a9a59b'];
+  await bootYield();
   for (let i = 0; i < n; i++) {
     const r = 0.025 + Math.pow(Math.random(), 1.5) * 0.08;
     d.position.set(chX0 + 0.08 + Math.random() * (chX1 - chX0 - 0.1), CANAL_BED_Y + r * 0.25, z0 + 0.2 + Math.random() * (len - 0.4));
@@ -3286,7 +3633,9 @@ const canalLifeUniforms = { uTime: { value: 0 } };
     d.updateMatrix(); pm.setMatrixAt(i, d.matrix);
     c.set(tones[i % tones.length]).multiplyScalar(0.82); pm.setColorAt(i, c);
   }
+  await bootYield();
   scene.add(pm);
+  await bootYield();
   cullByZone(pm, 4, 0.8);
 }
 // One family of bridges: a thin board-formed concrete deck floating just
@@ -3335,45 +3684,69 @@ twinBridge({ x0: -MIDBRIDGE.half, x1: MIDBRIDGE.half, z0: MIDBRIDGE.z0, z1: MIDB
 // Stone coping between the marble floor and the water: a thin, slightly
 // raised band of warm stone with a fine overflow slot running along it
 // (it catches the water before it can spill onto the floor).
+await bootYield();
 {
   const copeMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 10), color: '#ecebe2', roughness: 0.75 });
+  await bootYield();
   const slotMat = new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 });
+  await bootYield();
   const W = 0.14, H = 0.03, top = -0.04 + 0.012, SLOT = 0.012;
+  await bootYield();
   const yC = top - H / 2;
+  await bootYield();
   const geos = [], slots = [];
+  await bootYield();
   const band = (x0, x1, z0, z1) => {
     const g = worldUVs(new THREE.BoxGeometry(x1 - x0, H, z1 - z0), x1 - x0, H, z1 - z0);
     g.translate((x0 + x1) / 2, yC, (z0 + z1) / 2);
     geos.push(g);
   };
+  await bootYield();
   const slot = (x0, x1, z0, z1) => {
     const g = new THREE.BoxGeometry(x1 - x0, 0.004, z1 - z0);
     g.translate((x0 + x1) / 2, top + 0.0005, (z0 + z1) / 2);
     slots.push(g);
   };
+  await bootYield();
   const { ix0, ix1, iz0, iz1 } = CHANNEL;
   // Band sits on the floor side of the edge; slot 3.5 cm in from the water.
+  await bootYield();
   const { z0: cz0, z1: cz1 } = CROSS;
-  band(ix0, ix1, iz0, iz0 + W); band(ix0, ix1, iz1 - W, iz1);
-  band(ix0, ix1, cz0 - W, cz0); band(ix0, ix1, cz1, cz1 + W);
+  await bootYield();
+  band(ix0, ix1, iz0, iz0 + W); await bootYield(); band(ix0, ix1, iz1 - W, iz1);
+  await bootYield();
+  band(ix0, ix1, cz0 - W, cz0); await bootYield(); band(ix0, ix1, cz1, cz1 + W);
+  await bootYield();
   for (const [za, zb] of [[iz0 + W, cz0 - W], [cz1 + W, iz1 - W]]) { band(ix0, ix0 + W, za, zb); band(ix1 - W, ix1, za, zb); }
+  await bootYield();
   const o = 0.035;
-  slot(ix0 + o, ix1 - o, iz0 + o, iz0 + o + SLOT); slot(ix0 + o, ix1 - o, iz1 - o - SLOT, iz1 - o);
-  slot(ix0 + o, ix1 - o, cz0 - o - SLOT, cz0 - o); slot(ix0 + o, ix1 - o, cz1 + o, cz1 + o + SLOT);
+  await bootYield();
+  slot(ix0 + o, ix1 - o, iz0 + o, iz0 + o + SLOT); await bootYield(); slot(ix0 + o, ix1 - o, iz1 - o - SLOT, iz1 - o);
+  await bootYield();
+  slot(ix0 + o, ix1 - o, cz0 - o - SLOT, cz0 - o); await bootYield(); slot(ix0 + o, ix1 - o, cz1 + o, cz1 + o + SLOT);
+  await bootYield();
   for (const [za, zb] of [[iz0 + o, cz0 - o], [cz1 + o, iz1 - o]]) { slot(ix0 + o, ix0 + o + SLOT, za, zb); slot(ix1 - o - SLOT, ix1 - o, za, zb); }
+  await bootYield();
   const coping = new THREE.Mesh(mergeGeometries(geos), copeMat);
+  await bootYield();
   coping.receiveShadow = true;
+  await bootYield();
   coping.castShadow = false;
+  await bootYield();
   scene.add(coping);
+  await bootYield();
   scene.add(new THREE.Mesh(mergeGeometries(slots), slotMat));
 }
+await bootYield();
 {
   // Moss spilling over the inner edge of the canal, here and there.
   const mossGeos = [];
+  await bootYield();
   const edges = [
     [CHANNEL.ix0, CHANNEL.iz0, CHANNEL.ix0, CHANNEL.iz1, -1, 0], [CHANNEL.ix1, CHANNEL.iz0, CHANNEL.ix1, CHANNEL.iz1, 1, 0],
     [CHANNEL.ix0, CHANNEL.iz0, CHANNEL.ix1, CHANNEL.iz0, 0, -1], [CHANNEL.ix0, CHANNEL.iz1, CHANNEL.ix1, CHANNEL.iz1, 0, 1],
   ];
+  await bootYield();
   for (const [ax, az, bx, bz, ox, oz] of []) {
     const L = Math.hypot(bx - ax, bz - az);
     const patches = Math.round(L / 5);
@@ -3407,6 +3780,7 @@ twinBridge({ x0: -MIDBRIDGE.half, x1: MIDBRIDGE.half, z0: MIDBRIDGE.z0, z1: MIDB
       }
     }
   }
+  await bootYield();
   if (false && mossGeos.length) { // moss spilling over the edge: removed (not wanted)
     const mtex = mossTexture(256);
     mtex.repeat.set(3, 3);
@@ -3420,9 +3794,13 @@ twinBridge({ x0: -MIDBRIDGE.half, x1: MIDBRIDGE.half, z0: MIDBRIDGE.z0, z1: MIDB
     scene.add(mm);
   }
   // Water weeds: thin ribbons rooted in the bed, swaying in the current.
+  await bootYield();
   const blade = new THREE.PlaneGeometry(0.035, 1, 1, 6);
+  await bootYield();
   blade.translate(0, 0.5, 0);
+  await bootYield();
   const weedMat = new THREE.MeshStandardMaterial({ color: '#3f5b2f', roughness: 0.8, side: THREE.DoubleSide });
+  await bootYield();
   weedMat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = canalLifeUniforms.uTime;
     sh.vertexShader = sh.vertexShader
@@ -3435,12 +3813,19 @@ twinBridge({ x0: -MIDBRIDGE.half, x1: MIDBRIDGE.half, z0: MIDBRIDGE.z0, z1: MIDB
         'transformed.z += cos( uTime * 0.7 + ph * 1.3 ) * 0.2 * k;',
       ].join('\n'));
   };
+  await bootYield();
   weedMat.customProgramCacheKey = () => 'inga-weed';
+  await bootYield();
   const WEEDS = LITE ? 70 : 160;
+  await bootYield();
   const weeds = new THREE.InstancedMesh(blade, weedMat, WEEDS);
+  await bootYield();
   const d = new THREE.Object3D();
+  await bootYield();
   const strips = [[CHANNEL.x0, CHANNEL.ix0, CHANNEL.z0, CHANNEL.z1], [CHANNEL.ix1, CHANNEL.x1, CHANNEL.z0, CHANNEL.z1], [CHANNEL.ix0, CHANNEL.ix1, CHANNEL.z0, CHANNEL.iz0], [CHANNEL.ix0, CHANNEL.ix1, CROSS.z0, CROSS.z1]];
+  await bootYield();
   let n = 0;
+  await bootYield();
   while (n < WEEDS) {
     // Clumps of 4–9 blades.
     const st = strips[(Math.random() * strips.length) | 0];
@@ -3456,17 +3841,26 @@ twinBridge({ x0: -MIDBRIDGE.half, x1: MIDBRIDGE.half, z0: MIDBRIDGE.z0, z1: MIDB
       weeds.setMatrixAt(n, d.matrix);
     }
   }
+  await bootYield();
   scene.add(weeds);
+  await bootYield();
   cullByZone(weeds, 4, 0.8);
 }
 // A few dead leaves floating on the surface, drifting and slowly turning.
+await bootYield();
 const floatLeaves = [];
+await bootYield();
 {
   const sh = new THREE.Shape();
-  sh.moveTo(0, -0.5); sh.bezierCurveTo(0.35, -0.3, 0.32, 0.25, 0, 0.5); sh.bezierCurveTo(-0.32, 0.25, -0.35, -0.3, 0, -0.5);
+  await bootYield();
+  sh.moveTo(0, -0.5); await bootYield(); sh.bezierCurveTo(0.35, -0.3, 0.32, 0.25, 0, 0.5); await bootYield(); sh.bezierCurveTo(-0.32, 0.25, -0.35, -0.3, 0, -0.5);
+  await bootYield();
   const g = new THREE.ShapeGeometry(sh, 6);
+  await bootYield();
   g.rotateX(-Math.PI / 2);
+  await bootYield();
   const tones = ['#c9a24a', '#8a6b3e', '#b8893f', '#a07a40', '#d1ae5c'];
+  await bootYield();
   for (let i = 0; i < (LITE ? 9 : 16); i++) {
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: tones[i % tones.length], roughness: 0.7, side: THREE.DoubleSide }));
     m.scale.setScalar(0.06 + Math.random() * 0.05);
@@ -3477,9 +3871,11 @@ const floatLeaves = [];
 }
 bed.receiveShadow = true;
 bed.castShadow = false;
+await bootYield();
 scene.add(bed);
 
 // Bridges over the side canals into the corridors.
+await bootYield();
 for (const sx of [-1, 1]) {
   const xa = sx * (HALL.x + 0.02), xb = sx * (CHANNEL.ix1 - 0.15);
   twinBridge({ x0: Math.min(xa, xb), x1: Math.max(xa, xb), z0: CORR.z0 + 0.05, z1: CORR.z1 - 0.05, walk: 'x',
@@ -3490,13 +3886,17 @@ for (const sx of [-1, 1]) {
 brutalBridge({ x0: -1.4, x1: -0.03, z0: -5.85, z1: -3.72, legXs: [-1.2, -0.25], legZs: [HALL.doorZ + 0.12, CHANNEL.iz0 - 0.12], beams: 'z' });
 brutalBridge({ x0: 0.03, x1: 1.4, z0: -5.6, z1: -3.55, legXs: [0.25, 1.2], legZs: [HALL.doorZ + 0.12, CHANNEL.iz0 - 0.12], beams: 'z' });
 
+await bootYield();
 const fish = [];
+await bootYield();
 const fishGeo = new THREE.SphereGeometry(0.12, 12, 8);
+await bootYield();
 const tailGeo = new THREE.ConeGeometry(0.05, 0.13, 4);
 // Swim routes along the true centre lines of the canals, with rounded
 // corners so fish turn smoothly. Two loops, both counter-clockwise like the
 // current: the full ring, and the southern loop that cuts back west through
 // the cross canal.
+await bootYield();
 const FISH_LINE = {
   x: (CHANNEL.x1 + CHANNEL.ix1) / 2,
   zS: (CHANNEL.z0 + CHANNEL.iz0) / 2,
@@ -3533,10 +3933,15 @@ function buildLoop(pts, r) {
   }
   return { segs, len, r };
 }
+await bootYield();
 const LOOP_RING = buildLoop([[-FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, FISH_LINE.zN], [-FISH_LINE.x, FISH_LINE.zN]], FISH_LINE.r);
+await bootYield();
 const LOOP_SOUTH = buildLoop([[-FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, CROSS.zc], [-FISH_LINE.x, CROSS.zc]], FISH_LINE.r);
+await bootYield();
 const LOOP_ENTRY = buildLoop([[ENTRY.chX0 + 0.2, ENTRY.z0 + 0.5], [ENTRY.chX1 - 0.12, ENTRY.z0 + 0.5], [ENTRY.chX1 - 0.12, HALL.doorZ - 0.4], [ENTRY.chX0 + 0.2, HALL.doorZ - 0.4]], 0.11);
+await bootYield();
 const fishLoop = LOOP_RING.len;
+await bootYield();
 const _loopDir = new THREE.Vector3();
 function sampleLoop(distance, out, loop = LOOP_RING) {
   let d = distance % loop.len;
@@ -3567,6 +3972,7 @@ await bootYield();
 // barbels. Each fish has its own painted coat (vertex colours): kohaku-like
 // patches, golden yamabuki, mottled brown catfish — darker backs, pale
 // bellies. The body undulates in the vertex shader, more toward the tail.
+await bootYield();
 const FISH_TYPES = [
   // [count, palette, kind, length range]
   [10, ['#e8892f', '#e07a2a', '#f08c34', '#d9822f', '#ef9a3e'], 'koi', [0.42, 0.72]],
@@ -3574,6 +3980,7 @@ const FISH_TYPES = [
   [5, ['#ef9a3e', '#f4b850', '#e88a33'], 'koi', [0.22, 0.32]],
   [9, ['#6b5240', '#7d6250', '#5a4636', '#8a6e55', '#4d3d31', '#76604f'], 'cat', [0.5, 0.86]],
 ];
+await bootYield();
 const fishSwimShared = { uTime: { value: 0 } };
 function fishGeometry(cat) {
   const prof = [];
@@ -3628,6 +4035,7 @@ function fishGeometry(cat) {
   merged.computeVertexNormals();
   return merged;
 }
+await bootYield();
 const fishGeoCarp = fishGeometry(false), fishGeoCat = fishGeometry(true);
 // Paint one fish's coat into a vertex-colour copy of its geometry.
 function paintFish(base, kind, palette, seed) {
@@ -3675,13 +4083,17 @@ function fishMaterial(cat, freq, amp, phase) {
   m.customProgramCacheKey = () => 'inga-fish-swim';
   return m;
 }
+await bootYield();
 const fishSpecs = [];
+await bootYield();
 for (const [count, palette, kind, [l0, l1]] of FISH_TYPES) {
   for (let i = 0; i < count; i++) fishSpecs.push({ color: palette[i % palette.length], kind, cat: kind === 'cat', len: l0 + Math.random() * (l1 - l0) });
 }
 // Shuffle so kinds are mixed along the canal.
+await bootYield();
 for (let i = fishSpecs.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [fishSpecs[i], fishSpecs[j]] = [fishSpecs[j], fishSpecs[i]]; }
 // Three small fish of the threshold's stream.
+await bootYield();
 for (const color of ['#ef9a3e', '#f2c14a', '#e88a33']) fishSpecs.push({ color, kind: 'koi', cat: false, len: 0.2 + Math.random() * 0.08, entry: true });
 fishSpecs.forEach((spec, i) => {
   const freq = spec.cat ? 4 + Math.random() * 1.5 : 7 + Math.random() * 3;
@@ -3708,11 +4120,16 @@ fishSpecs.forEach((spec, i) => {
 });
 
 // Splash rings on the canal surface (a small reusable pool).
+await bootYield();
 let fishJumpTimer = 5;
+await bootYield();
 const splashRings = [];
+await bootYield();
 {
   const g = new THREE.RingGeometry(0.16, 0.2, 32);
+  await bootYield();
   g.rotateX(-Math.PI / 2);
+  await bootYield();
   for (let i = 0; i < 6; i++) {
     const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#f3f2ec', transparent: true, opacity: 0, depthWrite: false }));
     m.visible = false;
@@ -3721,14 +4138,21 @@ const splashRings = [];
     splashRings.push({ mesh: m, t0: 0 });
   }
 }
+await bootYield();
 const DROPS = 60;
+await bootYield();
 const dropMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial({ color: '#e9eeec', roughness: 0.1, transparent: true, opacity: 0.75 }), DROPS);
 dropMesh.frustumCulled = false;
 dropMesh.renderOrder = 3;
+await bootYield();
 scene.add(dropMesh);
+await bootYield();
 const drops = Array.from({ length: DROPS }, () => ({ live: false, p: new THREE.Vector3(), v: new THREE.Vector3(), r: 0.01 }));
+await bootYield();
 const _dropM = new THREE.Matrix4();
+await bootYield();
 const _dropHide = new THREE.Matrix4().makeScale(0, 0, 0);
+await bootYield();
 for (let i = 0; i < DROPS; i++) dropMesh.setMatrixAt(i, _dropHide);
 function flingDrops(pos, strength) {
   const n = 4 + Math.round(strength * 10);
@@ -3771,18 +4195,23 @@ function splashAt(pos, strength, silent = false) {
 // The hall, furnished like the threshold: a long low stone bench with a
 // folded linen, stone pedestals with vases and dry branches along the
 // walkways, and a warm glow at the foot of the walls.
+await bootYield();
 const hallStone = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 12), color: '#ecebe2', roughness: 0.85 });
+await bootYield();
 const HALL_OBSTACLES = [];
 await bootYield();
 // ---- Bancs où l'on s'assoit ----
 // Chaque banc enregistre son assise : E pour s'asseoir (vue à hauteur
 // d'assis, tournée vers ce que regarde le banc), E ou un pas pour se lever.
+await bootYield();
 const SEATS = [];
 function addSeat(x, z, len, alongX, top, face) {
   SEATS.push({ x, z, len, alongX, top, floor: top - 0.45, face: new THREE.Vector2(face[0], face[1]) });
 }
 // Béton brut des bancs : le béton des murs, sans les joints des plaques.
+await bootYield();
 let _benchMat = null;
+await bootYield();
 const benchMat = () => (_benchMat ??= new THREE.MeshStandardMaterial({ map: hallConcrete.map, normalMap: hallConcrete.normalMap, roughnessMap: hallConcrete.roughnessMap, color: hallConcrete.color.clone(), roughness: 1 }));
 // Un banc : un simple parallélépipède de béton (2,6 × 0,45 × 0,62 m).
 function concreteBench(x, y, z, len, alongX, face) {
@@ -3800,6 +4229,7 @@ addSeat(-2.95, 2.6, 3.4, false, 0.42, [1, 0]);
 // Extension du balcon, au milieu de l'avant : une avancée de béton ouverte
 // sur le ciel et les îles, où la boule du temps repose sur un autel. Le
 // bassin s'ouvre au milieu pour y mener.
+await bootYield();
 const BAL_EXT = (() => { const z1 = HALL.north + HALL.wallT + TERRACE.depth; return { x0: -1.7, x1: 1.7, z0: z1 - 0.02, z1: z1 + 2.8 }; })();
 await bootYield();
 // ---- Le temps : un socle et une boule, sur l'extension du balcon ----
@@ -3810,6 +4240,7 @@ await bootYield();
 // Maintenir E (ou le doigt) fait défiler le temps ; la boule suit.
 // En fin de journée, à droite, la boule tombe (deux petits rebonds), roule
 // vers la gauche en accélérant puis en ralentissant, se cale, et remonte.
+await bootYield();
 const timeDial = (() => {
   // Au bout de l'extension, face au vide : on la regarde vers +z, les îles
   // derrière. Elle repose sur un autel (voir plus bas).
@@ -3940,9 +4371,11 @@ const timeDial = (() => {
     },
   };
 })();
+await bootYield();
 {
   const fold = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.55), linen);
-  fold.position.set(-2.95, 0.45, 3.7); fold.rotation.y = 0.08; fold.castShadow = true; scene.add(fold);
+  await bootYield();
+  fold.position.set(-2.95, 0.45, 3.7); await bootYield(); fold.rotation.y = 0.08; await bootYield(); fold.castShadow = true; await bootYield(); scene.add(fold);
 }
 function vaseWithBranch(x, y, z, tone, sc) {
   const prof = [];
@@ -3963,18 +4396,27 @@ function vaseWithBranch(x, y, z, tone, sc) {
   }
   scene.add(new THREE.Mesh(mergeGeometries(tg), bm));
 }
+await bootYield();
 const PX = CHANNEL.ix1 - 0.9;
+await bootYield();
 {
   // Warm wash at the foot of the side walls, just above the water.
-  const gc = document.createElement('canvas'); gc.width = 8; gc.height = 128;
-  const x2 = gc.getContext('2d'); const gr = x2.createLinearGradient(0, 128, 0, 0);
-  gr.addColorStop(0, 'rgba(255,214,160,0.85)'); gr.addColorStop(0.35, 'rgba(255,214,160,0.22)'); gr.addColorStop(1, 'rgba(255,214,160,0)');
-  x2.fillStyle = gr; x2.fillRect(0, 0, 8, 128);
-  const tex = new THREE.CanvasTexture(gc); tex.colorSpace = THREE.SRGBColorSpace;
+  const gc = document.createElement('canvas'); await bootYield(); gc.width = 8; await bootYield(); gc.height = 128;
+  await bootYield();
+  const x2 = gc.getContext('2d'); await bootYield(); const gr = x2.createLinearGradient(0, 128, 0, 0);
+  await bootYield();
+  gr.addColorStop(0, 'rgba(255,214,160,0.85)'); await bootYield(); gr.addColorStop(0.35, 'rgba(255,214,160,0.22)'); await bootYield(); gr.addColorStop(1, 'rgba(255,214,160,0)');
+  await bootYield();
+  x2.fillStyle = gr; await bootYield(); x2.fillRect(0, 0, 8, 128);
+  await bootYield();
+  const tex = new THREE.CanvasTexture(gc); await bootYield(); tex.colorSpace = THREE.SRGBColorSpace;
+  await bootYield();
   const gm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   // Deux pans par mur, interrompus à l'ouverture des couloirs : d'un seul
   // tenant, le pan passait devant l'ouverture comme une vitre (traversable).
+  await bootYield();
   const za = HALL.doorZ + 0.4, zb = HALL.north - 0.4;
+  await bootYield();
   for (const sx of [-1, 1]) {
     for (const [z0, z1] of [[za, CORR.z0], [CORR.z1, zb]]) {
       if (z1 - z0 < 0.2) continue;
@@ -3986,6 +4428,7 @@ const PX = CHANNEL.ix1 - 0.9;
     }
   }
 }
+await bootYield();
 const stone = new THREE.MeshStandardMaterial({ color: '#97958b', roughness: 1 });
 
 // (Anciennes fissures en lignes vertes : remplacées par les fissures moussues
@@ -4063,6 +4506,7 @@ function leafGeometry() {
   geo.computeVertexNormals();
   return geo;
 }
+await bootYield();
 const leafMat = new THREE.MeshPhysicalMaterial({
   map: leafTexture(),
   color: '#cfd8c8',
@@ -4072,7 +4516,9 @@ const leafMat = new THREE.MeshPhysicalMaterial({
   envMapIntensity: 1.0,
   side: THREE.DoubleSide,
 });
+await bootYield();
 const plantSpots = [];
+await bootYield();
 for (let z = 0; z <= 14; z += 4.5) {
   plantSpots.push([-(CHANNEL.ix1 + 0.33), -0.16, z + (Math.random() - 0.5) * 1.4]);
   plantSpots.push([CHANNEL.ix1 + 0.33, -0.16, z + 2.2 + (Math.random() - 0.5) * 1.4]);
@@ -4082,13 +4528,19 @@ plantSpots.push(
   [1.65, -0.16, -4.3],
   [-4.6, ROCK_BASE_Y + loungeHeight(-4.6, 9.4), 9.4]
 );
+await bootYield();
 const LEAVES_PER_PLANT = 14;
+await bootYield();
 const leafMesh = new THREE.InstancedMesh(leafGeometry(), leafMat, plantSpots.length * LEAVES_PER_PLANT);
 leafMesh.castShadow = true;
 leafMesh.receiveShadow = true;
+await bootYield();
 const dummy = new THREE.Object3D();
+await bootYield();
 const tint = new THREE.Color();
+await bootYield();
 let li = 0;
+await bootYield();
 for (const [px, py, pz] of plantSpots) {
   for (let k = 0; k < LEAVES_PER_PLANT; k++) {
     dummy.position.set(px + (Math.random() - 0.5) * 0.3, py, pz + (Math.random() - 0.5) * 0.3);
@@ -4110,21 +4562,30 @@ cullByZone(leafMesh, 4, 0.8);
 // a few longer strands, swaying very slightly. Instanced heart leaves.
 // And the planted roof: a moss lip and leafy tufts along the top edge of
 // each well, seen in silhouette against the sky from inside.
+await bootYield();
 const vineUniforms = { uTime: { value: 0 } };
+await bootYield();
 let vineKit = null; // shared heart-leaf geometry + swaying material
 {
   const heart = new THREE.Shape();
+  await bootYield();
   heart.moveTo(0, 0);
+  await bootYield();
   heart.bezierCurveTo(0.55, 0.05, 0.62, -0.55, 0, -1.0);
+  await bootYield();
   heart.bezierCurveTo(-0.62, -0.55, -0.55, 0.05, 0, 0);
+  await bootYield();
   const heartGeo = new THREE.ShapeGeometry(heart, 6);
+  await bootYield();
   {
     // Slight cup along the midrib so the leaves catch light.
     const p = heartGeo.attributes.position;
     for (let i = 0; i < p.count; i++) p.setZ(i, Math.abs(p.getX(i)) * 0.25 - p.getY(i) * 0.08);
     heartGeo.computeVertexNormals();
   }
+  await bootYield();
   const vineMat = new THREE.MeshStandardMaterial({ color: '#6f9a48', roughness: 0.55, side: THREE.DoubleSide });
+  await bootYield();
   vineMat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = vineUniforms.uTime;
     sh.vertexShader = sh.vertexShader
@@ -4141,19 +4602,29 @@ let vineKit = null; // shared heart-leaf geometry + swaying material
         'gl_Position = projectionMatrix * mvPosition;',
       ].join('\n'));
   };
+  await bootYield();
   vineMat.customProgramCacheKey = () => 'inga-vine';
+  await bootYield();
   vineKit = { heartGeo, vineMat };
+  await bootYield();
   const mats = [];
+  await bootYield();
   const vine = [];
+  await bootYield();
   const col = [];
+  await bootYield();
   const d = new THREE.Object3D();
 
   // (Les anciennes lianes des fentes sont remplacées par les plantes
   // suspendues qui poussent : voir HANG_ANCHORS.)
   // Roof planting: tufts of upright leaves along each well's top edges.
+  await bootYield();
   const roofY = HALL.wallTop + ceilT;
+  await bootYield();
   const roofDX = 0, roofDZ = 0; // reveals are vertical: top edge sits right above the bottom one
+  await bootYield();
   const lipGeos = [];
+  await bootYield();
   for (const [bx0, bz0, bx1, bz1] of sunBars) {
     // Four edges: [start x, start z, end x, end z, outward x, outward z]
     const edges = [
@@ -4194,25 +4665,40 @@ let vineKit = null; // shared heart-leaf geometry + swaying material
       }
     }
   }
+  await bootYield();
   const lipMesh = new THREE.Mesh(mergeGeometries(lipGeos), new THREE.MeshStandardMaterial({ color: '#4f6a31', roughness: 1 }));
+  await bootYield();
   lipMesh.castShadow = true;
+  await bootYield();
   lipMesh.receiveShadow = true;
+  await bootYield();
   scene.add(lipMesh);
+  await bootYield();
   const im = new THREE.InstancedMesh(heartGeo, vineMat, mats.length);
+  await bootYield();
   const tmp = new THREE.Color();
+  await bootYield();
   for (let i = 0; i < mats.length; i++) {
     im.setMatrixAt(i, mats[i]);
     im.setColorAt(i, tmp.setScalar(col[i]));
   }
+  await bootYield();
   im.geometry = heartGeo.clone();
+  await bootYield();
   im.geometry.setAttribute('aVine', new THREE.InstancedBufferAttribute(new Float32Array(vine), 2));
+  await bootYield();
   im.castShadow = !LITE;
+  await bootYield();
   im.receiveShadow = true;
+  await bootYield();
   im.frustumCulled = false;
+  await bootYield();
   scene.add(im);
+  await bootYield();
   cullByZone(im, 4, 0.8);
 }
 
+await bootYield();
 const dropletMat = new THREE.MeshPhysicalMaterial({
   color: '#eef4f2',
   roughness: 0.04,
@@ -4223,9 +4709,13 @@ const dropletMat = new THREE.MeshPhysicalMaterial({
   clearcoatRoughness: 0.03,
   envMapIntensity: 2.4,
 });
+await bootYield();
 const dropletGeo = new THREE.SphereGeometry(0.014, 8, 6);
+await bootYield();
 const dropletMesh = new THREE.InstancedMesh(dropletGeo, dropletMat, plantSpots.length * 7);
+await bootYield();
 let di = 0;
+await bootYield();
 for (const [px, py, pz] of plantSpots) {
   for (let k = 0; k < 7; k++) {
     const a = Math.random() * Math.PI * 2;
@@ -4237,6 +4727,7 @@ for (const [px, py, pz] of plantSpots) {
     dropletMesh.setMatrixAt(di++, dummy.matrix);
   }
 }
+await bootYield();
 scene.add(dropletMesh);
 
 // Fractal ferns: each frond is built recursively (rachis -> pinnae -> pinnules),
@@ -4317,7 +4808,9 @@ function fernGeometry(frondCount) {
   geo.setIndex(idx);
   return geo;
 }
+await bootYield();
 const fernUniforms = { uTime: { value: 0 } };
+await bootYield();
 const fernMat = new THREE.MeshPhysicalMaterial({
   color: '#2d5f35',
   roughness: 0.4,
@@ -4337,9 +4830,13 @@ fernMat.onBeforeCompile = (sh) => {
   )}`;
 };
 fernMat.customProgramCacheKey = () => 'inga-fern-wind';
+await bootYield();
 const fernVariants = [];
+await bootYield();
 const FERN_FRONDS = LITE ? 6 : 9;
+await bootYield();
 for (let i = 0; i < 4; i++) fernVariants.push(fernGeometry(FERN_FRONDS));
+await bootYield();
 const ferns = [];
 function fern(x, y, z, scale) {
   const mesh = new THREE.Mesh(fernVariants[Math.floor(Math.random() * fernVariants.length)], fernMat);
@@ -4351,6 +4848,7 @@ function fern(x, y, z, scale) {
   scene.add(mesh);
   ferns.push({ mesh, bx: 0, bz: 0, vx: 0, vz: 0, phase: Math.random() * 6, yaw: mesh.rotation.y });
 }
+await bootYield();
 const fernSpots = [
   [-2.3, 0, 3.1, 1.15], [3.0, 0, 5.3, 1.0], [2.2, 0, 4.6, 0.7],
   [-3.1, 0, 4.0, 0.85], [6.9, 0, 9.1, 1.25], [-6.8, 0, 15.6, 1.2],
@@ -4359,14 +4857,18 @@ const fernSpots = [
   [2.7, 0, 4.9, 1.3], [-(CHANNEL.ix1 + 0.23), -0.16, 13.0, 1.35], [CHANNEL.ix1 + 0.23, -0.16, 3.8, 1.3],
   [2.7, 0, 16.9, 1.2],
 ];
+await bootYield();
 for (const [x, y, z, s] of (LITE ? fernSpots.slice(0, 8) : fernSpots).filter(([fx, , fz]) => !(fz > HALL.doorZ && fx > 0.5) && !(fx < LOUNGE.x1 + 0.3 && fx > LOUNGE.x0 - 0.3 && fz > LOUNGE.z0 && fz < LOUNGE.z1))) {
   const onRocks = y === 0 && Math.abs(x) > PATH_HALF && Math.abs(x) < ISLAND.x1 && z > ISLAND.z0 && z < ISLAND.z1;
   fern(x, onRocks ? ROCK_BASE_Y + rockHeight(x, z) : y, z, s);
 }
 
 // Drips: a few droplets detach from canal-side plants and fall into the water.
+await bootYield();
 const drips = [];
+await bootYield();
 const dripGeo = new THREE.SphereGeometry(0.016, 8, 6);
+await bootYield();
 for (let i = 0; i < 6; i++) {
   const spot = plantSpots[Math.floor(Math.random() * (plantSpots.length - 4))];
   const m = new THREE.Mesh(dripGeo, dropletMat);
@@ -4382,6 +4884,7 @@ for (let i = 0; i < 6; i++) {
   });
 }
 
+await bootYield();
 const works = [];
 function artwork(name, desc, x, y, z, side, color1, color2) {
   const group = new THREE.Group();
@@ -4412,6 +4915,7 @@ function artwork(name, desc, x, y, z, side, color1, color2) {
   scene.add(group);
   works.push({ name, desc, pos: new THREE.Vector3(x, y, z) });
 }
+await bootYield();
 const ART_X = HALL.x - 0.3;
 artwork('Étude minérale', 'Une recherche sur la matière, la lumière et le temps.', -ART_X, 2.45, 3, -1, '#aca79a', '#5f6456');
 artwork('Surface intérieure', 'Une composition silencieuse entre forme et texture.', ART_X, 2.45, 9.5, 1, '#c7b6a0', '#77766a');
@@ -4423,6 +4927,7 @@ await bootYield();
 // de quelques centimètres (ombre portée nette sous les spots). Image provisoire
 // peinte ici ; pour mettre une vraie œuvre : déposer public/assets/oeuvres/
 // grand-format.jpg (16:9), elle remplace l'image provisoire au chargement.
+await bootYield();
 const bigPainting = (() => {
   const Wp = 5.6, Hp = 3.15, Zc = 3.2, Yc = 3.25, Xc = HALL.x - 0.05;
   const c = document.createElement('canvas'); c.width = 2048; c.height = 1152;
@@ -4476,12 +4981,18 @@ await bootYield();
 // tableau et éclaire la toile sans tache ni bord dur, de jour comme de nuit.
 // Les matériaux des œuvres sont mats (rugosité ~0,9) : la lumière s'y pose
 // comme sur une vraie photo tirée sur papier ou une toile.
+await bootYield();
 const artLights = new THREE.Group();
+await bootYield();
 scene.add(artLights);
+await bootYield();
 const artSpots = [];
+await bootYield();
 {
   const housingMat = new THREE.MeshStandardMaterial({ color: '#1e1f1e', metalness: 0.7, roughness: 0.45 });
+  await bootYield();
   const housingGeo = new THREE.CylinderGeometry(0.06, 0.075, 0.2, 20).rotateX(Math.PI / 2);
+  await bootYield();
   const spot = (tx, ty, tz, side, halfSize) => {
     const from = new THREE.Vector3(tx - side * 2.6, HALL.wallTop - 0.45, tz);
     const target = new THREE.Vector3(tx, ty, tz);
@@ -4496,13 +5007,17 @@ const artSpots = [];
     artLights.add(housing);
     artSpots.push({ light: sp, base: 1 });
   };
+  await bootYield();
   for (const w of works) {
     if (w.name === 'Grand format') continue;
     spot(w.pos.x, w.pos.y, w.pos.z, Math.sign(w.pos.x), 1.7);
   }
+  await bootYield();
   const bp = bigPainting.pos;
+  await bootYield();
   if (LITE) spot(bp.x, bp.y, bp.z, 1, bigPainting.w * 0.55);
   else { spot(bp.x, bp.y, bp.z - bigPainting.w * 0.26, 1, bigPainting.w * 0.32); spot(bp.x, bp.y, bp.z + bigPainting.w * 0.26, 1, bigPainting.w * 0.32); }
+  await bootYield();
   if (LITE) for (const a of artSpots) a.base = 1.35; // moins de spots : un peu plus forts
 }
 
@@ -4514,6 +5029,7 @@ await bootYield();
 // onto a cantilevered concrete balcony with a glass balustrade, under a
 // concrete canopy. The gallery is bedded on top of a floating mountain
 // (see "Îles flottantes"); past the terrace there is nothing but sky.
+await bootYield();
 const BAL = {
   z0: HALL.north + HALL.wallT,
   z1: HALL.north + HALL.wallT + TERRACE.depth,
@@ -4526,22 +5042,33 @@ const BAL = {
 // A grand pivot door filling the whole centre bay (≈4.7 × 7.3 m), turning
 // a quarter turn on an off-centre pivot: the long side swings out onto the
 // terrace, the short side into the hall, leaving a wide passage.
+await bootYield();
 const DOOR_HALF = 2.4 - 0.03;
+await bootYield();
 const BAY_MULLIONS = (() => { const sb = (HALL.x - 2.4) / 2; return [-(2.4 + sb), -2.4, 2.4, 2.4 + sb]; })();
+await bootYield();
 const DOOR_H = HALL.wallTop - 0.08;
+await bootYield();
 const DOOR_LEAF_W = DOOR_HALF * 2 - 0.08;
+await bootYield();
 const DOOR_PIVOT_X = DOOR_HALF - 0.04 - DOOR_LEAF_W * 0.25;
+await bootYield();
 const DOOR_OPEN_ANGLE = Math.PI / 2;
 // Door state: E (or a tap on the prompt) toggles it; the leaf eases between
 // closed (0) and open. Closed, it blocks the doorway.
+await bootYield();
 const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3, HALL.north + 0.2) };
+await bootYield();
 {
   const glassZ = HALL.north + 0.2;
+  await bootYield();
   const glassMat = new THREE.MeshStandardMaterial({
     color: '#c4d0d4', transparent: true, opacity: 0.08, roughness: 0.04,
     depthWrite: false, side: THREE.DoubleSide,
   });
+  await bootYield();
   const steelMat = new THREE.MeshStandardMaterial({ color: '#2e3134', roughness: 0.4, metalness: 0.55 });
+  await bootYield();
   const pane = (w, h, x, y, z, parent = scene) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat);
     m.position.set(x, y, z);
@@ -4549,41 +5076,71 @@ const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3,
     parent.add(m);
     return m;
   };
+  await bootYield();
   const H = HALL.wallTop;
+  await bootYield();
   const MULL = 0.06, MULL_D = 0.16;
+  await bootYield();
   const TRANSOM_Y = 1.1, TRANSOM_H = 0.12, TRANSOM_D = 0.18;
   // Glass: left and right of the door full height, and above the door.
+  await bootYield();
   const sideW = HALL.x - DOOR_HALF;
+  await bootYield();
   pane(sideW, H, -(DOOR_HALF + sideW / 2), H / 2, glassZ);
+  await bootYield();
   pane(sideW, H, DOOR_HALF + sideW / 2, H / 2, glassZ);
+  await bootYield();
   const frameGeos = [];
+  await bootYield();
   const bar = (w, h, d, x, y, z) => frameGeos.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
   // Mullions between the five bays, plus the edge frames against the walls.
+  await bootYield();
   for (const x of BAY_MULLIONS) bar(MULL, H, MULL_D, x, H / 2, glassZ);
+  await bootYield();
   for (const s of [-1, 1]) bar(MULL, H, MULL_D, s * (HALL.x - MULL / 2), H / 2, glassZ);
+  await bootYield();
   bar(HALL.x * 2, 0.08, MULL_D, 0, H - 0.04, glassZ);
+  await bootYield();
   bar(HALL.x * 2, 0.05, MULL_D, 0, 0.0, glassZ);
   // Transom at rail height, interrupted by the door opening.
+  await bootYield();
   const tW = HALL.x - DOOR_HALF;
+  await bootYield();
   bar(tW, TRANSOM_H, TRANSOM_D, -(DOOR_HALF + tW / 2), TRANSOM_Y, glassZ);
+  await bootYield();
   bar(tW, TRANSOM_H, TRANSOM_D, DOOR_HALF + tW / 2, TRANSOM_Y, glassZ);
   // Door frame: jambs and head.
+  await bootYield();
   for (const s of [-1, 1]) bar(MULL, DOOR_H, MULL_D, s * DOOR_HALF, DOOR_H / 2, glassZ);
+  await bootYield();
   bar(DOOR_HALF * 2 + MULL, 0.08, MULL_D, 0, DOOR_H, glassZ);
+  await bootYield();
   const frame = new THREE.Mesh(mergeGeometries(frameGeos), steelMat);
+  await bootYield();
   frame.castShadow = true;
+  await bootYield();
   frame.receiveShadow = true;
+  await bootYield();
   scene.add(frame);
   // Pivot leaf: steel-framed glass, local x runs from its left edge (−) to
   // its right edge (+) around the pivot; a transom bar matches the bay's.
+  await bootYield();
   const leafW = DOOR_LEAF_W, lh = DOOR_H - 0.06;
+  await bootYield();
   const xl = -DOOR_HALF + 0.04 - DOOR_PIVOT_X, xr = DOOR_HALF - 0.04 - DOOR_PIVOT_X;
+  await bootYield();
   const leaf = new THREE.Group();
+  await bootYield();
   leaf.position.set(DOOR_PIVOT_X, 0, glassZ + 0.04);
+  await bootYield();
   leaf.rotation.y = 0;
+  await bootYield();
   door.leaf = leaf;
+  await bootYield();
   pane(leafW, lh, (xl + xr) / 2, lh / 2, 0, leaf);
+  await bootYield();
   const fw = 0.07;
+  await bootYield();
   const leafGeos = [
     new THREE.BoxGeometry(fw, lh, 0.08).translate(xl + fw / 2, lh / 2, 0),
     new THREE.BoxGeometry(fw, lh, 0.08).translate(xr - fw / 2, lh / 2, 0),
@@ -4594,22 +5151,33 @@ const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3,
     new THREE.BoxGeometry(0.04, 1.8, 0.04).translate(xl + 0.22, 1.25, 0.09),
     new THREE.BoxGeometry(0.04, 1.8, 0.04).translate(xl + 0.22, 1.25, -0.09),
   ];
+  await bootYield();
   const leafFrame = new THREE.Mesh(mergeGeometries(leafGeos), steelMat);
+  await bootYield();
   leafFrame.castShadow = true;
+  await bootYield();
   leaf.add(leafFrame);
+  await bootYield();
   scene.add(leaf);
 
   // Threshold bridge over the canal, in front of the door.
+  await bootYield();
   const thZ0 = CHANNEL.iz1 - 0.2;
+  await bootYield();
   const thZ1 = HALL.north + 0.05;
+  await bootYield();
   twinBridge({ x0: -DOOR_HALF + 0.1, x1: DOOR_HALF - 0.1, z0: thZ0, z1: thZ1, walk: 'z', supports: [CHANNEL.iz1 + 0.12, HALL.north - 0.12], shift: 0.1 });
 
   // Balcony slab, top flush with the gallery floor.
+  await bootYield();
   const balD = BAL.z1 - BAL.z0;
+  await bootYield();
   box(BAL.halfW * 2, 0.5, balD, 0, -0.27, BAL.z0 + balD / 2, hallConcrete);
   // Frameless glass balustrade on a slim steel shoe.
+  await bootYield();
   const railH = 1.05;
   // Garde-corps avant, ouvert au milieu sur l'extension.
+  await bootYield();
   {
     const wSide = BAL.halfW - 0.06 + BAL_EXT.x0; // de -halfW à x0
     for (const sx of [-1, 1]) {
@@ -4618,6 +5186,7 @@ const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3,
     }
   }
   // Garde-corps latéraux ; à l'est, il s'ouvre sur l'extension.
+  await bootYield();
   const sideRail = (x, za, zb) => {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(zb - za, railH), glassMat);
     p.rotation.y = Math.PI / 2;
@@ -4626,8 +5195,10 @@ const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3,
     scene.add(p);
     box(0.06, 0.06, zb - za, x, 0.01, (za + zb) / 2, steelMat, false);
   };
+  await bootYield();
   for (const sx of [-1, 1]) sideRail(sx * (BAL.halfW - 0.06), BAL.z0 + 0.03, BAL.z1 - 0.03);
   // L'extension au milieu : la même dalle, prolongée, et son garde-corps.
+  await bootYield();
   {
     const { x0, x1, z0, z1 } = BAL_EXT, ed = z1 - z0;
     box(x1 - x0, 0.5, ed, (x0 + x1) / 2, -0.27, (z0 + z1) / 2, hallConcrete);
@@ -4642,45 +5213,74 @@ const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3,
   // it, with a deep edge beam. With the low dawn sun it cuts the daylight:
   // light only slides in under it, low and raking, across the terrace and
   // through the bay.
+  await bootYield();
   const roofW = outerX * 2 + TERRACE.roofOver * 2;
+  await bootYield();
   const roofZ0 = HALL.north, roofZ1 = TERRACE_ROOF_EDGE_Z;
+  await bootYield();
   const roofD = roofZ1 - roofZ0;
   // Solid board-formed slab; its underside is the terrace ceiling: deep
   // concrete beams running out from the facade, aligned with the bay
   // mullions, and one cross beam — a calm brutalist coffer.
+  await bootYield();
   const rT = TERRACE.roofT, rY = HALL.wallTop + rT / 2;
+  await bootYield();
   box(roofW, rT, roofD, 0, rY, roofZ0 + roofD / 2, hallConcrete);
+  await bootYield();
   const beamD = 0.42;
+  await bootYield();
   for (const x of BAY_MULLIONS) box(0.34, beamD, roofD - 0.5, x, HALL.wallTop - beamD / 2, roofZ0 + (roofD - 0.5) / 2, hallConcrete);
+  await bootYield();
   box(roofW - 1, beamD * 0.8, 0.34, 0, HALL.wallTop - beamD * 0.4, roofZ0 + roofD * 0.55, hallConcrete);
   // Downstand edge beams (front and both sides).
+  await bootYield();
   const eb = TERRACE.edgeBeam;
+  await bootYield();
   box(roofW, eb, 0.5, 0, HALL.wallTop - eb / 2, roofZ1 - 0.25, hallConcrete);
+  await bootYield();
   for (const sx of [-1, 1]) box(0.5, eb, roofD, sx * (roofW / 2 - 0.25), HALL.wallTop - eb / 2, roofZ0 + roofD / 2, hallConcrete);
 
   // One big round column: board-formed concrete, off-centre so the view
   // stays open, running from the island's rock up to the roof.
   // A massive drum, 3.2 m across: it claims the terrace.
+  await bootYield();
   const colR = 1.6;
+  await bootYield();
   const colX = -6.6, colZ = BAL.z1 - 3.6;
+  await bootYield();
   const colBot = -3, colTop = HALL.wallTop - eb;
+  await bootYield();
   const colGeo = new THREE.CylinderGeometry(colR, colR, colTop - colBot, 56, 1);
+  await bootYield();
   const colUv = colGeo.attributes.uv;
+  await bootYield();
   for (let i = 0; i < colUv.count; i++) colUv.setXY(i, colUv.getX(i) * 2 * Math.PI * colR * TEX_DENSITY, colUv.getY(i) * (colTop - colBot) * TEX_DENSITY);
+  await bootYield();
   const column = new THREE.Mesh(colGeo, hallConcrete);
+  await bootYield();
   column.position.set(colX, (colTop + colBot) / 2, colZ);
+  await bootYield();
   column.castShadow = true;
+  await bootYield();
   column.receiveShadow = true;
+  await bootYield();
   scene.add(column);
+  await bootYield();
   TERRACE.column = { x: colX, z: colZ, r: colR };
 
   // Long shallow reflecting basin along the terrace edge, low concrete curbs.
+  await bootYield();
   const basinZ0 = BAL.z1 - 1.55, basinZ1 = BAL.z1 - 0.2;
+  await bootYield();
   const basinW = BAL.halfW * 2 - 0.6;
+  await bootYield();
   const curbH = 0.16;
   // Deux bassins, de part et d'autre du passage vers l'extension.
+  await bootYield();
   const bedMatB = new THREE.MeshStandardMaterial({ color: '#2b2f2e', roughness: 0.9 });
+  await bootYield();
   const bzm = (basinZ0 + basinZ1) / 2, bd = basinZ1 - basinZ0;
+  await bootYield();
   for (const sx of [-1, 1]) {
     const xa = sx * BAL_EXT.x1, xb = sx * (basinW / 2); // bord intérieur, bord extérieur
     const w = Math.abs(xb - xa), xm = (xa + xb) / 2;
@@ -4693,15 +5293,21 @@ const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3,
     basin.renderOrder = 1;
     scene.add(basin);
   }
+  await bootYield();
   TERRACE.walkZMax = basinZ0 - 0.35;
 
   // Plantes qui retombent du bord du toit : longues et denses sur les côtés,
   // courtes et clairsemées au milieu pour garder la vue ; et un rideau à
   // l'entrée du couloir, ouvert au milieu (on passe dessous).
+  await bootYield();
   const edgeY = HALL.wallTop - eb;
+  await bootYield();
   const fz = roofZ1 - 0.15, sxE = roofW / 2 - 0.15;
+  await bootYield();
   for (const u of [-0.88, -0.62, 0.62, 0.88]) HANG_ANCHORS.push({ x: u * sxE, z: fz, y: edgeY, width: 2.0, len: 1.9, dens: 0.9 });
+  await bootYield();
   for (const u of [-0.25, 0.25]) HANG_ANCHORS.push({ x: u * sxE, z: fz, y: edgeY, width: 1.6, len: 0.6, dens: 0.5 });
+  await bootYield();
   for (const sx of [-sxE, sxE]) {
     for (const zz of [roofZ0 + 3.5, (roofZ0 + fz) / 2 + 1, fz - 1.4]) HANG_ANCHORS.push({ x: sx, z: zz, y: edgeY, rot: Math.PI / 2, width: 2.2, len: 2.0, dens: 0.9 });
   }
@@ -4711,6 +5317,7 @@ const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3,
   // et à la sortie du couloir un rideau ouvert au milieu, qui cadre le petit
   // pont et invite à passer. Déjà poussés : seules les plantes de la salle
   // poussent à l'arrivée.
+  await bootYield();
   {
     const eL = ENTRY.z1 - ENTRY.z0, ezm = (ENTRY.z0 + ENTRY.z1) / 2;
     // Réparties comme une végétation qui a pris toute seule : des nappes de
@@ -4743,7 +5350,9 @@ const door = { leaf: null, open: false, angle: 0, pos: new THREE.Vector3(0, 1.3,
   }
 
   // The building's underside, bedded on the island's rock.
+  await bootYield();
   const plinthZ0 = HALL.doorZ - HALL.wallT;
+  await bootYield();
   box(outerX * 2, 1.0, BAL.z0 - plinthZ0, 0, CANAL_BED_Y - 0.06 - 0.5, (plinthZ0 + BAL.z0) / 2, hallConcrete, false); // top below the canal bed
 }
 
@@ -4795,12 +5404,17 @@ function buildRoofPlants(rects, roofY) {
 
 await bootYield();
 // ---- Mobilier & sculptures : béton brut où la nature reprend ----
+await bootYield();
 {
   const mossTexF = mossTexture(256);
+  await bootYield();
   mossTexF.repeat.set(2, 2);
+  await bootYield();
   const mossMatF = new THREE.MeshStandardMaterial({ map: mossTexF, vertexColors: true, roughness: 1 });
+  await bootYield();
   const concreteF = new THREE.MeshStandardMaterial({ map: noiseTexture('#cfcbc2', 14), color: '#dedad2', roughness: 0.92 });
   // Lumpy moss cushions: welded noisy blobs, greens with lichen yellows.
+  await bootYield();
   const MOSS_TONES = ['#6f8f3a', '#86a548', '#5c7a32', '#a3b04a', '#c7c05a', '#9aa07c'];
   function mossLumps(cx, cy, cz, rx, rz, count, rMax, lichen = 0.25, normal = 'up') {
     const geos = [];
@@ -4836,6 +5450,7 @@ await bootYield();
     }
     return geos;
   }
+  await bootYield();
   const mossGeosAll = [];
   // 1. Flared concrete blocks with moss & lichen on top and in side hollows.
   function mossBlock(x, z, w, d, h, flare, rotY) {
@@ -4855,6 +5470,7 @@ await bootYield();
     HALL_OBSTACLES.push([x - r, x + r, z - r, z + r]);
   }
   // Moss climbing a little way up the terrace column, from the lounge.
+  await bootYield();
   {
     const col = TERRACE.column;
     const n = LITE ? 26 : 44;
@@ -4868,12 +5484,16 @@ await bootYield();
       for (const lg of lumps) { lg.applyMatrix4(tmp.matrix); mossGeosAll.push(lg); }
     }
   }
+  await bootYield();
   const mossMesh = new THREE.Mesh(mergeGeometries(mossGeosAll), mossMatF);
-  mossMesh.castShadow = !LITE; mossMesh.receiveShadow = true;
+  await bootYield();
+  mossMesh.castShadow = !LITE; await bootYield(); mossMesh.receiveShadow = true;
+  await bootYield();
   scene.add(mossMesh);
   // 4. (Le gros galet du milieu a été retiré.)
   // 5. Bancs de béton (à la place du canapé) : un sur le salon de mousse,
   //    tourné vers l'allée ; un face au grand tableau du mur est.
+  await bootYield();
   {
     const lx = -7.2, lz = 11.4, ly = ROCK_BASE_Y + loungeHeight(lx, lz);
     concreteBench(lx, ly, lz, 2.6, false, [1, 0]);
@@ -4887,6 +5507,7 @@ await bootYield();
 // short of the terrace's front edge: beyond the balustrade, only sky.
 // What lies outside is a document edited with the level editor (F2), saved
 // in src/data/world-hall.json (a draft stays in the browser until then).
+await bootYield();
 const isles = createSkyIsles({
   lite: LITE,
   sunDir: SUN_DIR,
@@ -4901,42 +5522,63 @@ const isles = createSkyIsles({
     ],
   },
 });
+await bootYield();
 scene.add(isles.root);
+await bootYield();
 const hallPropsRoot = new THREE.Group();
 hallPropsRoot.name = 'objets posés';
+await bootYield();
 scene.add(hallPropsRoot);
+await bootYield();
 const hallProps = createProps({ kit: isles.kit, root: hallPropsRoot });
 // Niveau ÎLES : l'atelier des îles, un petit monde à part montré seul.
+await bootYield();
 const labRoot = new THREE.Group();
 labRoot.name = 'atelier des îles';
 labRoot.visible = false;
+await bootYield();
 scene.add(labRoot);
+await bootYield();
 const labIsles = createSkyIsles({ lite: LITE, sunDir: SUN_DIR, lodCenter: false });
 labRoot.add(labIsles.root);
+await bootYield();
 const labPropsRoot = new THREE.Group();
 labRoot.add(labPropsRoot);
+await bootYield();
 const labProps = createProps({ kit: labIsles.kit, root: labPropsRoot });
+await bootYield();
 const islePresets = createPresetStore();
 
+await bootYield();
 let level = 'hall';
 // Marche avec l'avatar dans un domaine (T) : îles, fumée, béton.
+await bootYield();
 let walkMode = false;
+await bootYield();
 const WALK_LEVELS = ['isles', 'smoke', 'beton'];
 // La pièce où vivent fumée, outils et constructions : la galerie ou l'atelier
 // (même emprise, mêmes coordonnées).
+await bootYield();
 const inRoom = () => level === 'hall' || level === 'atelier';
 // La galerie expose les travaux finis : on y est en visite, X passe en mode
 // créatif (outils, fumée, construction, éditeur). Les domaines de travail
 // (atelier, ville…) sont toujours ouverts à la création.
 // EN PAUSE pour l'instant (plantes trop lourdes, on se recentre sur la
 // galerie) : la galerie reste en visite. Repasser à false pour rouvrir X.
+await bootYield();
 const CREATIVE_PAUSED = true;
+await bootYield();
 let creative = false;
 try { creative = !CREATIVE_PAUSED && localStorage.getItem('ingaCreative') === '1'; } catch { /* stockage indisponible */ }
+await bootYield();
 const canCreate = () => inRoom() && (level !== 'hall' || creative);
+await bootYield();
 let worldHidden = false;
+await bootYield();
 const skyHemi = new THREE.HemisphereLight('#eef2f0', '#5c5e53', 0);
+await bootYield();
 scene.add(skyHemi);
+await bootYield();
 const sunShadow0 = sun.castShadow;
 
 await bootYield();
@@ -4946,19 +5588,25 @@ await bootYield();
 // No player — just spawn smoke spheres and watch them settle.
 // open : les parois +x et +z (celles face à la caméra) sont retirées, la
 // fumée s'échappe et s'étale sur le sol autour du bac.
+await bootYield();
 const BAC = { cx: 0, cz: 9, half: 14, wallT: 2, wallH: 4.5, open: true };
 try { if (localStorage.getItem('ingaBacOpen') === '0') BAC.open = false; } catch { /* stockage indisponible */ }
 // Une cellule (x, z) est-elle dans une paroi du bac ? Les parois −x et −z
 // vont jusqu'au bord du domaine ; +x et +z n'existent que bac fermé.
+await bootYield();
 const bacWall = (wx, wz) => {
   const dx = wx - BAC.cx, dz = wz - BAC.cz, H = BAC.half, T = BAC.wallT;
   return dx < -H || dz < -H || (!BAC.open && ((dx > H && dx < H + T && dz < H + T) || (dz > H && dz < H + T && dx < H + T)));
 };
+await bootYield();
 const sandboxRoot = new THREE.Group();
 sandboxRoot.visible = false;
+await bootYield();
 {
   const conc = new THREE.MeshStandardMaterial({ color: '#3a3936', roughness: 0.95 });
+  await bootYield();
   const dark = new THREE.MeshStandardMaterial({ color: '#232220', roughness: 0.97 });
+  await bootYield();
   const add = (w, h, d, x, y, z, mat = conc) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
@@ -4967,30 +5615,44 @@ sandboxRoot.visible = false;
     sandboxRoot.add(m);
     return m;
   };
+  await bootYield();
   const span = BAC.half * 2 + BAC.wallT * 2;
+  await bootYield();
   const floor = add(span + 8, 0.5, span + 8, BAC.cx, -0.25, BAC.cz, dark);
+  await bootYield();
   floor.castShadow = false;
+  await bootYield();
   add(span, BAC.wallH, BAC.wallT, BAC.cx, BAC.wallH / 2, BAC.cz - BAC.half - BAC.wallT / 2);
+  await bootYield();
   add(span, BAC.wallH, BAC.wallT, BAC.cx, BAC.wallH / 2, BAC.cz + BAC.half + BAC.wallT / 2);
+  await bootYield();
   add(BAC.wallT, BAC.wallH, BAC.half * 2, BAC.cx - BAC.half - BAC.wallT / 2, BAC.wallH / 2, BAC.cz);
+  await bootYield();
   add(BAC.wallT, BAC.wallH, BAC.half * 2, BAC.cx + BAC.half + BAC.wallT / 2, BAC.wallH / 2, BAC.cz);
   // Bac invisible : seuls comptent ses contours dans le fluide (masques de
   // vitesse et cellules solides) — la fumée semble se heurter à des parois
   // absentes. Les mailles restent là pour les réafficher au besoin.
+  await bootYield();
   for (const m of sandboxRoot.children) { m.visible = false; m.castShadow = false; }
 }
+await bootYield();
 scene.add(sandboxRoot);
 // Bac 2D : coupe verticale simulée sur GPU (voir smoke2d.js).
+await bootYield();
 const smoke2d = createSmoke2D(renderer, { cx: BAC.cx, cz: BAC.cz, half: BAC.half, wallT: BAC.wallT, wallH: BAC.wallH, open: BAC.open });
 sandboxRoot.add(smoke2d.mesh);
+await bootYield();
 const bac2d = { on: false };
 // Volume vide : dans le bac, le brouillard peint du monde est débranché.
+await bootYield();
 const emptyFogTex = new THREE.Data3DTexture(new Uint8Array(1), 1, 1, 1);
 emptyFogTex.format = THREE.RedFormat;
 emptyFogTex.needsUpdate = true;
+await bootYield();
 const smokeUI = document.createElement('div');
 smokeUI.id = 'smokeBar';
 smokeUI.style.display = 'none';
+await bootYield();
 {
   const mk = (label, on) => {
     const b = document.createElement('button');
@@ -5000,10 +5662,15 @@ smokeUI.style.display = 'none';
     smokeUI.append(b);
   };
   // Aussi au clavier (Espace, R) : voir les touches des stations.
+  await bootYield();
   smokeUI.spawn = () => { if (bac2d.on) smoke2d.spawn(); else if (flAlgo.gpu) smoke3d.spawn(); else bacSpawn(); };
+  await bootYield();
   smokeUI.clear = () => { if (bac2d.on) smoke2d.clear(); else if (flAlgo.gpu) smoke3d.clear(); else bacClear(); };
+  await bootYield();
   mk('LÂCHER UNE BOUFFÉE <kbd>Espace</kbd>', () => smokeUI.spawn());
+  await bootYield();
   mk('VIDER LE BAC <kbd>R</kbd>', () => smokeUI.clear());
+  await bootYield();
   document.body.append(smokeUI);
 }
 await bootYield();
@@ -5017,6 +5684,7 @@ await bootYield();
 // habituel dont setLevel détourne les uniforms. La FFT impose des bords
 // périodiques : un masque amortit la vitesse aux limites du domaine et
 // annule la composante normale contre les parois (glissement libre).
+await bootYield();
 const FL = {
   n: 32,                      // grille de vitesse (puissance de 2 pour la FFT)
   dn: { x: 64, y: 48, z: 64 },// grille de densité (texture du bac)
@@ -5033,42 +5701,61 @@ FL.h = new THREE.Vector3(FL.size.x / FL.n, FL.size.y / FL.n, FL.size.z / FL.n);
 // Le hall est une boîte fermée (sol, plafond, quatre murs) ; les bandes
 // d'amortissement périodique du domaine tombent dans l'épaisseur des murs.
 // Réglages de la fumée de la galerie (panneau V), conservés entre séances.
+await bootYield();
 const smokeSaved = (() => {
   try { return JSON.parse(localStorage.getItem('ingaSmoke')) || {}; } catch { return {}; }
 })();
+await bootYield();
 const smokeNums = (defaults, saved) => {
   const o = { ...defaults };
   if (saved && typeof saved === 'object') for (const k in defaults) if (typeof defaults[k] === 'number' && Number.isFinite(saved[k])) o[k] = saved[k];
   return o;
 };
+await bootYield();
 const SMOKE_SIM = smokeNums({ visc: 0.05, dissip: 0.08, weight: 3, swirl: 3 }, smokeSaved.sim);
+await bootYield();
 const FL_DOMAINS = {
   bac: { dn: { x: 80, y: 48, z: 80 }, min: [BAC.cx - 16, -1, BAC.cz - 16], size: [40, 22, 40], sim: { visc: FL.visc, dissip: FL.dissip, weight: FL.weight, swirl: FL.swirl } },
   // Hall : mailles de 25 cm (le bac en a de 50) — les volutes se lisent de près.
   hall: { dn: { x: 112, y: 40, z: 112 }, min: [-14, -1, (HALL.doorZ + HALL.north) / 2 - 14], size: [28, 10, 28], sim: SMOKE_SIM },
 };
+await bootYield();
 let flDomain = '';
+await bootYield();
 const WORLD_FOG_INV = new THREE.Vector3(
   1 / (FOG_VOL.max.x - FOG_VOL.min.x),
   1 / (FOG_VOL.max.y - FOG_VOL.min.y),
   1 / (FOG_VOL.max.z - FOG_VOL.min.z));
+await bootYield();
 const BAC_FOG_INV = new THREE.Vector3(1 / FL.size.x, 1 / FL.size.y, 1 / FL.size.z);
+await bootYield();
 const flN3 = FL.n * FL.n * FL.n;
+await bootYield();
 const flU = new Float32Array(flN3), flV = new Float32Array(flN3), flW = new Float32Array(flN3);
+await bootYield();
 const flUr = new Float32Array(flN3), flUi = new Float32Array(flN3);
+await bootYield();
 const flVr = new Float32Array(flN3), flVi = new Float32Array(flN3);
+await bootYield();
 const flWr = new Float32Array(flN3), flWi = new Float32Array(flN3);
+await bootYield();
 const flCx = new Float32Array(flN3), flCy = new Float32Array(flN3);
+await bootYield();
 const flCz = new Float32Array(flN3), flCm = new Float32Array(flN3);
+await bootYield();
 const flMu = new Float32Array(flN3), flMv = new Float32Array(flN3), flMw = new Float32Array(flN3);
+await bootYield();
 const flKx = new Float32Array(FL.n), flKy = new Float32Array(FL.n), flKz = new Float32Array(FL.n);
+await bootYield();
 const flWxA = new Float32Array(FL.n), flWyA = new Float32Array(FL.n), flWzA = new Float32Array(FL.n);
 // Grille de densité, allouée par flConfigure à la résolution du domaine.
+await bootYield();
 let bacScr = null; // tampons MacCormack de la densité, alloués à la demande
 let bacD0, bacD1, bacTexData, bacSolid, bacFogTex; // bacSolid : 1 = mur, sol ou coquille vide du bord
 // Boîtes englobantes [x0,x1,y0,y1,z0,z1] du contenu non nul de bacD0/bacD1 :
 // l'advection ne parcourt que la zone enfumée (plus une marge de transport).
 const bbD0 = [1, 0, 1, 0, 1, 0], bbD1 = [1, 0, 1, 0, 1, 0];
+await bootYield();
 const bbAdd = (b, x0, x1, y0, y1, z0, z1) => {
   if (b[1] < b[0]) { b[0] = x0; b[1] = x1; b[2] = y0; b[3] = y1; b[4] = z0; b[5] = z1; return; }
   if (x0 < b[0]) b[0] = x0; if (x1 > b[1]) b[1] = x1;
@@ -5077,8 +5764,11 @@ const bbAdd = (b, x0, x1, y0, y1, z0, z1) => {
 };
 // Tables par axe : centres monde et coordonnées (grille vitesse) des cellules
 // de densité, et cellule de densité la plus proche de chaque cellule vitesse.
+await bootYield();
 let dWx, dWy, dWz, dGx, dGy, dGz;
+await bootYield();
 const velDx = new Int32Array(FL.n), velDy = new Int32Array(FL.n), velDz = new Int32Array(FL.n);
+await bootYield();
 const flClamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 await bootYield();
 // ---- Algorithmes du bac ------------------------------------------------------
@@ -5087,6 +5777,7 @@ await bootYield();
 // (vitesse et densité), reflect = advection-réflexion, vortex = particules de
 // vorticité, particles = fumée portée par des particules, shade = détail
 // ajouté au rendu (0 brut, 1 bruit fixe, 2 bruit advecté).
+await bootYield();
 const BAC_ALGOS = {
   stam: { name: 'Stam (référence)', mac: false, reflect: false, vortex: false, particles: false, shade: 0,
     info: 'Semi-lagrangien + FFT. Stable et bon marché, mais chaque pas floute la fumée : c\'est la base de comparaison. — Stam, 1999/2001.' },
@@ -5113,11 +5804,17 @@ Object.assign(BAC_ALGOS, {
     info: 'Jusqu\'à un million de particules déplacées par le GPU dans la vitesse du solveur FFT (Worker) plus la turbulence sous-maille, éclairées par le volume de lumière.' },
 });
 // Boîtes construites dans la pièce (outil B) : obstacles pour le fluide.
+await bootYield();
 let roomBoxes = [];
+await bootYield();
 const inRoomBox = (x, y, z, mx = 0, my = 0, mz = 0) => roomBoxes.some((b) => Math.abs(x - b.x) < b.sx / 2 + mx && Math.abs(y - b.y) < b.sy / 2 + my && Math.abs(z - b.z) < b.sz / 2 + mz);
+await bootYield();
 const HALL_ALGO = { gpu: null, mac: false, reflect: false, vortex: false, particles: false, shade: 1 };
+await bootYield();
 let bacAlgoId = 'stam';
+await bootYield();
 const flAlgo = { ...HALL_ALGO };
+await bootYield();
 const BAC_VIEW = { gain: 1.8, lum: 0.3, detail: 1, particles: 40000 };
 function flConfigure(kind, force = false) {
   if (kind === flDomain && !force) return;
@@ -5252,6 +5949,7 @@ composer.insertPass(smoke3d.pass, fogPass ? composer.passes.indexOf(fogPass) + 1
 // hall, sources de fumée, soleil réel (carte d'ombres) dans le volume de
 // lumière, et grille resserrée autour du joueur. Elle a besoin de la
 // profondeur de la scène, donc de la qualité ÉLEVÉE.
+await bootYield();
 const smoke3dHall = ssrPass ? createSmoke3D(renderer, {
   domain: FL_DOMAINS.hall,
   solidGLSL: `float solidW(vec3 p) {
@@ -5269,6 +5967,7 @@ if (smoke3dHall) {
   composer.insertPass(smoke3dHall.pass, composer.passes.indexOf(smoke3d.pass) + 1);
 }
 // La fumée de la pièce où l'on se trouve.
+await bootYield();
 const roomSmoke = () => smoke3dHall;
 // Emprise où l'on peut poser sources, lampes, murs : la pièce.
 function setRoomBounds() {
@@ -5282,10 +5981,13 @@ function setSunRig() {
   sun.target.position.set(0, 2, 9);
   c.updateProjectionMatrix();
 }
+await bootYield();
 const sunDist = () => 45;
 // Sources et aspirateurs : un jeu pour la galerie et l'atelier (mêmes
 // coordonnées), un autre pour la ville.
+await bootYield();
 let srcKey = 'room';
+await bootYield();
 const srcSets = { room: null, brutal: null };
 function swapSources(key) {
   if (key === srcKey) return;
@@ -5302,7 +6004,9 @@ function swapSources(key) {
 }
 await bootYield();
 // ---- Mannequin de test animé ---------------------------------------------------
+await bootYield();
 const mannequin = createDummy({ parent: roomRoot });
+await bootYield();
 const _dumP = new THREE.Vector3(), _dumD = new THREE.Vector3();
 function placeDummy() {
   camera.getWorldDirection(_dumD);
@@ -5319,15 +6023,21 @@ await bootYield();
 // Toute la logique du jeu continue de raisonner avec la caméra aux yeux du
 // joueur. Juste avant le rendu, la caméra recule derrière un mannequin animé
 // posé à la place du joueur, puis revient à sa place juste après.
+await bootYield();
 const avatar = createDummy({ parent: roomRoot });
 // Par défaut on est en POV (première personne) ; T passe au mannequin vu de dos.
+await bootYield();
 let thirdPerson = false;
 try { const v = localStorage.getItem('ingaThirdPov'); if (v !== null) thirdPerson = v === '1'; } catch { /* stockage indisponible */ }
 // Geste en cours (tir, lancer…) : il prime un instant sur la marche.
+await bootYield();
 let tpAct = '', tpActUntil = 0;
+await bootYield();
 const TP_ACTS = { craftPlace: ['Interact', 0.9], craftRemove: ['Punch_Jab', 0.45], plant: ['Punch_Jab', 0.45], torn: ['Sword_Attack', 0.7], gum: ['Spell_Simple_Shoot', 0.6], ball: ['Punch_Cross', 0.55], air: ['Spell_Simple_Shoot', 0.6], paint: ['Punch_Jab', 0.45], pistol: ['Pistol_Shoot', 0.3], musket: ['Pistol_Shoot', 0.6], hado: ['Spell_Simple_Shoot', 0.8] };
 function avatarAct(toolId) { const a = TP_ACTS[toolId]; if (!a) return; tpAct = a[0]; tpActUntil = performance.now() + a[1] * 1000; tpAnim = ''; if (avatar.ready) avatar.play(tpAct); }
+await bootYield();
 const _tpEye = new THREE.Vector3(), _tpDir = new THREE.Vector3(), _tpFeet = new THREE.Vector3();
+await bootYield();
 let tpActive = false, tpAnim = '';
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyT' || e.repeat || e.target instanceof HTMLInputElement || !inRoom() || !started) return;
@@ -5374,6 +6084,7 @@ function tpEnd() {
   camera.position.copy(_tpEye);
   camera.updateMatrixWorld();
 }
+await bootYield();
 let hallGpuReady = false, fireLit = false;
 await bootYield();
 // ---- Mode global des paramètres ----------------------------------------------
@@ -5381,8 +6092,10 @@ await bootYield();
 // l'atelier (qui partagent déjà SMOKE_SIM / SMOKE_VIEW) et le bac, qui sinon
 // garde les siens. La référence commune est celle de la galerie ; régler un
 // curseur dans le bac la met à jour, et inversement à l'entrée dans le bac.
+await bootYield();
 let globalParams = false;
 try { globalParams = localStorage.getItem('ingaGlobal') === '1'; } catch { /* stockage indisponible */ }
+await bootYield();
 const GAIN_K = 0.123; // opacité galerie → opacité de la filière GPU
 function shareToBac() {
   for (const k of ['weight', 'swirl', 'dissip', 'visc']) { FL_DOMAINS.bac.sim[k] = SMOKE_SIM[k]; smoke3d.params[k] = SMOKE_SIM[k]; if (flDomain === 'bac') FL[k] = SMOKE_SIM[k]; }
@@ -5421,6 +6134,7 @@ function setGlobalParams(on) {
   if (on && level === 'smoke') shareFromBac();
   smokeSrcUI.refresh?.(); smokeUI.refresh?.();
 }
+await bootYield();
 const globalCheck = (parent, accent) => {
   const lab = document.createElement('label');
   lab.style.cssText = 'display:flex;align-items:center;gap:8px;margin:8px 0 2px;cursor:pointer;letter-spacing:.04em';
@@ -5435,22 +6149,35 @@ const globalCheck = (parent, accent) => {
 await bootYield();
 // ---- Atelier : niveau vierge à construire (outil B) ---------------------------
 // Même emprise que la galerie, monde masqué : une dalle, et ce que l'on pose.
+await bootYield();
 const ROOM_LO = new THREE.Vector3(-HALL.x + 0.2, 0.1, HALL.doorZ + 0.2);
+await bootYield();
 const ROOM_HI = new THREE.Vector3(HALL.x - 0.2, HALL.wallTop - 0.2, HALL.north - 0.2);
+await bootYield();
 const atelierRoot = new THREE.Group();
 atelierRoot.visible = false;
+await bootYield();
 const atelierFloor = { color: '#ecebe7', set: null };
+await bootYield();
 {
   const slab = new THREE.Mesh(new THREE.BoxGeometry(HALL.x * 2, 0.4, HALL.north - HALL.doorZ), new THREE.MeshStandardMaterial({ color: '#ecebe7', roughness: 0.95 }));
+  await bootYield();
   slab.position.set(0, -0.2, (HALL.north + HALL.doorZ) / 2);
+  await bootYield();
   slab.receiveShadow = true;
+  await bootYield();
   atelierRoot.add(slab);
+  await bootYield();
   const grid = new THREE.GridHelper(24, 24, 0xffffff, 0xffffff);
+  await bootYield();
   grid.position.set(0, 0.005, (HALL.north + HALL.doorZ) / 2);
+  await bootYield();
   grid.material.transparent = true;
+  await bootYield();
   atelierRoot.add(grid);
   // Couleur du sol, au choix (outil B) ; le quadrillage reste lisible : plus
   // sombre que le sol s'il est clair, plus clair s'il est sombre.
+  await bootYield();
   atelierFloor.set = (hex) => {
     atelierFloor.color = hex;
     slab.material.color.set(hex);
@@ -5459,16 +6186,26 @@ const atelierFloor = { color: '#ecebe7', set: null };
     grid.material.opacity = lum > 0.25 ? 0.16 : 0.12;
     try { localStorage.setItem('ingaAtelierFloor', hex); } catch { /* quota */ }
   };
+  await bootYield();
   let saved = null;
+  await bootYield();
   try { saved = localStorage.getItem('ingaAtelierFloor'); } catch { /* stockage indisponible */ }
+  await bootYield();
   atelierFloor.set(/^#[0-9a-f]{6}$/i.test(saved || '') ? saved : '#ecebe7');
 }
+await bootYield();
 scene.add(atelierRoot);
+await bootYield();
 const ATELIER_BG = new THREE.Color('#131517');
+await bootYield();
 const SUN_DIR0 = SUN_DIR.clone();
+await bootYield();
 const SUN_DEFAULTS = { color: SUN_COLOR, intensity: 3.6, az: (Math.atan2(SUN_DIR.x, SUN_DIR.z) * 180 / Math.PI + 360) % 360, el: Math.asin(SUN_DIR.y) * 180 / Math.PI };
+await bootYield();
 const _sunBase = new THREE.Color(SUN_COLOR), _sunC = new THREE.Color();
+await bootYield();
 let maskTimer = 0;
+await bootYield();
 let roomLamps = []; // lampes fixes de la pièce, déjà converties pour la fumée
 // Applique soleil, lampes et obstacles d'une construction à la scène et à la fumée.
 function applyBuild(data, geometry) {
@@ -5503,6 +6240,7 @@ function applyBuild(data, geometry) {
     maskTimer = setTimeout(() => { if (flDomain === 'hall') { flConfigure('hall', true); roomSmoke()?.reconfigure(true); } }, 350);
   }
 }
+await bootYield();
 const builder = createBuilder({
   root: roomRoot, camera, renderer, lo: ROOM_LO, hi: ROOM_HI, sunDefaults: SUN_DEFAULTS,
   canUse: () => canCreate() && started && !fogBrush.open && !smokeSrcUI.open,
@@ -5517,10 +6255,15 @@ await bootYield();
 // Clic gauche, souris capturée, aucun outil ouvert : une balle part dans
 // l'axe du regard, rebondit sur le sol, les murs et le plafond du hall, et
 // bouscule la fumée sur son passage.
+await bootYield();
 const BALL = { r: 0.16, max: 8, life: 14, speed: 15 };
+await bootYield();
 const balls = [];
+await bootYield();
 const ballGeo = new THREE.SphereGeometry(BALL.r, 20, 14);
+await bootYield();
 const ballMat = new THREE.MeshStandardMaterial({ color: '#d9cdb8', roughness: 0.55 });
+await bootYield();
 const _ballDir = new THREE.Vector3();
 function throwBall() {
   camera.getWorldDirection(_ballDir);
@@ -5537,6 +6280,7 @@ function throwBall() {
   b.mesh.visible = true;
   balls.push(b);
 }
+await bootYield();
 const _bp = new THREE.Vector3();
 function ballsStep(dt) {
   const r = BALL.r, xM = HALL.x - r, zLo = HALL.doorZ + r, zHi = HALL.north - r, yHi = HALL.wallTop - r;
@@ -5567,6 +6311,7 @@ function ballsStep(dt) {
 // Boule d'air : un souffle sans matière. Pas de gravité, elle file droit en
 // ralentissant, meurt contre un mur ou quand elle s'essouffle. Elle n'agit que
 // sur la fumée et reste invisible ; taille et vitesse se règlent dans le panneau V.
+await bootYield();
 const airBalls = [];
 function throwAir() {
   camera.getWorldDirection(_ballDir);
@@ -5620,10 +6365,14 @@ function airStep(dt) {
 // Pistolet à peinture : des gouttes colorées, soumises à la gravité, qui
 // s'écrasent en taches sur le sol, les murs et les constructions. Chaque tache
 // fraîche fume un peu, de sa couleur, pendant quelques secondes.
+await bootYield();
 const PAINT = { speed: 17, life: 7, max: 800, color: '#ff3b6b', random: true, smoke: 1, bubbles: 1, size: 1 };
 try { Object.assign(PAINT, JSON.parse(localStorage.getItem('ingaPaint')) || {}); } catch { /* réglages illisibles */ }
+await bootYield();
 const PAINT_PALETTE = ['#ff3b6b', '#ff9a1f', '#ffe21f', '#3ddc6a', '#22c8ff', '#7a5cff', '#ff5cf0'];
+await bootYield();
 const paintShots = [], paintSplats = [];
+await bootYield();
 const paintDropGeo = new THREE.SphereGeometry(0.34, 16, 12); // un énorme ballon ; ses éclaboussures sont réduites
 // Quelques formes de tache : un contour irrégulier et des éclaboussures.
 const paintGeos = [0, 1, 2, 3, 4].map(() => {
@@ -5643,6 +6392,7 @@ const paintGeos = [0, 1, 2, 3, 4].map(() => {
   }
   return mergeGeometries(parts.map((g) => g.toNonIndexed()));
 });
+await bootYield();
 const _pn = new THREE.Vector3(), _pz = new THREE.Vector3(0, 0, 1), _pc = new THREE.Color();
 function shootPaint() {
   camera.getWorldDirection(_ballDir);
@@ -5656,7 +6406,9 @@ function shootPaint() {
   v.x += (Math.random() - 0.5) * 0.6; v.y += (Math.random() - 0.5) * 0.6; v.z += (Math.random() - 0.5) * 0.6;
   paintShots.push({ mesh: m, p, v, prev: p.clone(), color, child: false });
 }
+await bootYield();
 const _pt1 = new THREE.Vector3(), _pt2 = new THREE.Vector3(), _pb = new THREE.Matrix4();
+await bootYield();
 const _ph = { point: new THREE.Vector3(), normal: new THREE.Vector3() }, _pa = new THREE.Vector3(), _pq = new THREE.Vector3();
 // Première surface entre a et b (ville : vraie géométrie ; pièce : sol, murs,
 // plafond, constructions). Remplit out.point / out.normal. « lost » : sorti
@@ -5726,13 +6478,17 @@ function paintBlob(pos, n, t, color, sx, sy, emit) {
 // touche — une petite tache étirée selon son propre angle d'arrivée — en
 // provoquant parfois une mini-explosion de gouttelettes. La forme finale
 // vient donc de la physique et du relief, jamais deux fois la même.
+await bootYield();
 const PP_MAX = 2400;
+await bootYield();
 const pp = [];
+await bootYield();
 const ppMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial(), PP_MAX);
 ppMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 ppMesh.count = 0;
 ppMesh.frustumCulled = false;
 roomRoot.add(ppMesh);
+await bootYield();
 const _ppM = new THREE.Matrix4(), _ppQ = new THREE.Quaternion(), _ppS = new THREE.Vector3(), _ppC = new THREE.Color(), _ppV = new THREE.Vector3();
 function ppSpawn(p, v, color, size, gen, life) {
   if (pp.length >= PP_MAX) return;
@@ -5878,14 +6634,18 @@ function paintStep(dt) {
 // Bulles : la peinture fraîche bout. Chaque tache porte quelques bulles qui
 // gonflent puis éclatent en boucle, de moins en moins à mesure qu'elle
 // refroidit. Une seule géométrie instanciée pour toutes.
+await bootYield();
 const BUBBLE_MAX = 2200, BUBBLES_PER = 26;
+await bootYield();
 const bubbleMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshStandardMaterial({ roughness: 0.18, metalness: 0.0 }), BUBBLE_MAX);
 bubbleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 bubbleMesh.count = 0;
 bubbleMesh.frustumCulled = false;
 bubbleMesh.renderOrder = 20; // après les taches
 roomRoot.add(bubbleMesh);
+await bootYield();
 const _bm = new THREE.Matrix4(), _bq = new THREE.Quaternion(), _bs = new THREE.Vector3(), _bo = new THREE.Vector3(), _bc = new THREE.Color();
+await bootYield();
 const bubHash = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
 function paintBubbles() {
   let n = 0;
@@ -5918,6 +6678,7 @@ function paintBubbles() {
   bubbleMesh.count = n;
   if (n) { bubbleMesh.instanceMatrix.needsUpdate = true; if (bubbleMesh.instanceColor) bubbleMesh.instanceColor.needsUpdate = true; }
 }
+await bootYield();
 const _white = new THREE.Color(1, 1, 1);
 function paintClear() {
   paintDecals?.clear();
@@ -5925,6 +6686,7 @@ function paintClear() {
   for (const sp of paintSplats) { roomRoot.remove(sp.mesh); sp.mesh.material.dispose(); }
   paintSplats.length = 0;
 }
+await bootYield();
 let paintHeld = false, paintTimer = 0, paintOrder = 0;
 await bootYield();
 // ---- Armes : pistolet, mousquet, hadoken ---------------------------------------
@@ -5934,6 +6696,7 @@ await bootYield();
 // pour le mousquet, une traînée noire derrière la boule de feu.
 // Fumée propre à chaque arme : quantité, densité maximale (opacité),
 // perturbation (force des rafales qui la brassent), durée, taille, couleur.
+await bootYield();
 const GUN = {
   speed: 1,
   pistol: { amount: 1, density: 1.33, turb: 1, life: 1, size: 1, color: '#d9d9d9' },
@@ -5945,13 +6708,19 @@ try {
   if (Number.isFinite(sv.speed)) GUN.speed = sv.speed;
   for (const k of ['pistol', 'musket', 'hado']) if (sv[k]) for (const f in GUN[k]) if (typeof sv[k][f] === typeof GUN[k][f]) GUN[k][f] = sv[k][f];
 } catch { /* réglages illisibles */ }
+await bootYield();
 const shots = [], puffs = [];
+await bootYield();
 let shotSeq = 5000, musketReady = 0, gunHeld = false, gunTimer = 0;
+await bootYield();
 const tracerGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 6).rotateX(Math.PI / 2);
+await bootYield();
 const fireGeo = new THREE.SphereGeometry(1, 20, 14);
 // Deux lampes en réserve pour les boules de feu (toujours présentes, éteintes
 // au repos : en ajouter à la volée ferait recompiler tous les matériaux).
+await bootYield();
 const fireLights = [0, 1].map(() => { const l = new THREE.PointLight('#ff8a2a', 0, 14, 2); roomRoot.add(l); return { light: l, used: false }; });
+await bootYield();
 const _gd = new THREE.Vector3(), _gr = new THREE.Vector3(), _gu = new THREE.Vector3(), _go = new THREE.Vector3();
 function muzzle() {
   camera.getWorldDirection(_gd);
@@ -6012,12 +6781,16 @@ function fireGun(kind) {
 // Étincelles : des points incandescents semés derrière la boule de feu (et
 // projetés à l'explosion). Ils ralentissent, retombent un peu, pâlissent du
 // blanc vers l'orange puis s'éteignent.
+await bootYield();
 const SPARK_MAX = 900;
+await bootYield();
 const sparks = { p: new Float32Array(SPARK_MAX * 3), v: new Float32Array(SPARK_MAX * 3), life: new Float32Array(SPARK_MAX * 2), n: 0 };
+await bootYield();
 const sparkGeo = new THREE.BufferGeometry();
 sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparks.p, 3).setUsage(THREE.DynamicDrawUsage));
 sparkGeo.setAttribute('aLife', new THREE.BufferAttribute(sparks.life, 2).setUsage(THREE.DynamicDrawUsage));
 sparkGeo.setDrawRange(0, 0);
+await bootYield();
 const sparkPoints = new THREE.Points(sparkGeo, new THREE.ShaderMaterial({
   uniforms: { uScale: { value: 600 } },
   vertexShader: `attribute vec2 aLife; uniform float uScale; varying float vT;
@@ -6180,12 +6953,16 @@ await bootYield();
 // file en accélérant puis se colle à ce qu'elle touche pendant quelques
 // secondes. Cette sphère est solide pour le joueur : on peut s'y accrocher,
 // grimper dessus et s'y tenir — en vol comme une fois collée.
+await bootYield();
 const GUM = { smoke: 1, density: 2.6, size: 1.2, speed: 9, stick: 60, color: '#ffffff' };
 // Silhouette de nuage : un corps et des bosses (base plate, dessus bombé),
 // en fractions du rayon. La fumée y est déposée bosse après bosse.
+await bootYield();
 const GUM_LOBES = [[0, 0, 0, 0.8], [0.8, -0.12, 0.1, 0.6], [-0.75, -0.15, -0.1, 0.62], [0.3, 0.42, 0.25, 0.6], [-0.35, 0.32, -0.3, 0.55], [0.05, -0.1, 0.7, 0.52], [-0.1, -0.08, -0.72, 0.5], [1.25, -0.25, -0.05, 0.4], [-1.2, -0.28, 0.15, 0.42]];
 try { const sv = JSON.parse(localStorage.getItem('ingaGum4')) || {}; for (const k in GUM) if (typeof sv[k] === typeof GUM[k]) GUM[k] = sv[k]; } catch { /* réglages illisibles */ }
+await bootYield();
 const gums = [];
+await bootYield();
 let gumRide = null; // la gomme sur laquelle le joueur se tient
 function throwGum() {
   camera.getWorldDirection(_ballDir);
@@ -6242,6 +7019,7 @@ function gumsStep(dt) {
 }
 // Prise à portée : la surface d'une gomme à moins d'un bras. Renvoie la
 // hauteur d'yeux quand on se tient debout sur son sommet.
+await bootYield();
 const _gumHold = { top: 0 };
 function gumHold() {
   let top = -Infinity;
@@ -6267,6 +7045,7 @@ function gumFloor(x, z, feet) {
   gumFloorOn = on;
   return best;
 }
+await bootYield();
 let gumFloorOn = null;
 function gumsClear() { gums.length = 0; gumRide = null; }
 await bootYield();
@@ -6274,8 +7053,10 @@ await bootYield();
 // Un tourbillon vertical de fumée blanche qui file droit devant en rasant le
 // sol : il enroule sa propre fumée en entonnoir, avale celle qu'il croise, et
 // laisse un sillage brassé. Il s'arrête contre un mur.
+await bootYield();
 const TORN = { size: 1.1, speed: 11, life: 2.2, swirl: 13, smoke: 1, height: 4.5, color: '#ffffff' };
 try { const sv = JSON.parse(localStorage.getItem('ingaTornado')) || {}; for (const k in TORN) if (typeof sv[k] === typeof TORN[k]) TORN[k] = sv[k]; } catch { /* réglages illisibles */ }
+await bootYield();
 const tornados = [];
 function throwTornado() {
   camera.getWorldDirection(_ballDir);
@@ -6287,6 +7068,7 @@ function throwTornado() {
   tornados.push({ p: new THREE.Vector3(camera.position.x, feet, camera.position.z).addScaledVector(_ballDir, 1.4 + TORN.size), dir: _ballDir.clone(), v: new THREE.Vector3(), age: 0, gust: 0, dying: 0 });
   bang(0.35, 0.9, 700);
 }
+await bootYield();
 const _tA = new THREE.Vector3(), _tB = new THREE.Vector3();
 function tornadosStep(dt) {
   for (let i = tornados.length - 1; i >= 0; i--) {
@@ -6333,9 +7115,13 @@ await bootYield();
 // l'on vise. Pendant VINE_STEER secondes sa pousse de tête suit le regard ;
 // ensuite elle pousse seule, vers la lumière. Elle sent le sol et les murs
 // de la galerie par une fonction distance (négative dans la matière).
+await bootYield();
 const VINE_STEER = 20, MAX_VINES = 6;
+await bootYield();
 const vines = [];
+await bootYield();
 let vineMods = null;
+await bootYield();
 const _vAim = new THREE.Vector3(), _vDir = new THREE.Vector3();
 function vineDistance(x, y, z) {
   let d = y - walkGround(x, z).y;
@@ -6357,6 +7143,7 @@ function vineAim(maxDist = 22) {
   }
   return null;
 }
+await bootYield();
 const vineHud = document.createElement('div');
 vineHud.style.cssText = 'position:fixed;bottom:58px;right:18px;z-index:8;display:none;font:10px "DM Sans",sans-serif;letter-spacing:.14em;color:#e4e8de;text-shadow:0 1px 3px #000a';
 document.body.append(vineHud);
@@ -6409,7 +7196,9 @@ function vinesStep(dt) {
 await bootYield();
 // ---- Outils du joueur : 1 à 9 ou la molette pour choisir, clic pour utiliser
 // Rangés par usage : créer (plante, peinture), fumée, jouer.
+await bootYield();
 const TOOL_GROUPS = ['CRÉER', 'FUMÉE', 'JOUER'];
+await bootYield();
 const TOOLS = [
   { id: 'plant', group: 'CRÉER', name: 'PLANTE', use: plantVine, desc: 'Vise le sol ou un mur, clic : une liane pousse et suit ton regard pendant 20 s' },
   { id: 'paint', group: 'CRÉER', name: 'PEINTURE', use: () => { shootPaint(); paintHeld = true; paintTimer = 0; }, desc: 'Clic maintenu : projeter de la peinture sur les murs et le sol' },
@@ -6422,8 +7211,10 @@ const TOOLS = [
   { id: 'hado', group: 'JOUER', name: 'HADOKEN', use: fireHadoken, desc: 'Clic : une boule d\'énergie' },
 ];
 window.addEventListener('mouseup', () => { paintHeld = false; gunHeld = false; });
+await bootYield();
 let toolIndex = 0;
 try { toolIndex = Math.max(0, TOOLS.findIndex((t) => t.id === localStorage.getItem('ingaTool'))); } catch { /* stockage indisponible */ }
+await bootYield();
 const toolHud = document.createElement('div');
 toolHud.className = 'hotbar';
 toolHud.style.display = 'none';
@@ -6457,6 +7248,7 @@ function setTool(i) {
   setTool.idle = setTimeout(() => toolHud.classList.add('idle'), 2600);
 }
 setTool(toolIndex);
+await bootYield();
 const toolsActive = () => canCreate() && started && !fogBrush.open && !smokeSrcUI.open && !builder.ui.open && document.pointerLockElement === renderer.domElement;
 renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 0 && toolsActive()) { TOOLS[toolIndex].use(); avatarAct(TOOLS[toolIndex].id); } });
 window.addEventListener('keydown', (e) => {
@@ -6465,6 +7257,7 @@ window.addEventListener('keydown', (e) => {
   if (k >= 0) setTool(k);
 });
 window.addEventListener('wheel', (e) => { if (toolsActive()) setTool(toolIndex + (e.deltaY > 0 ? 1 : -1)); });
+await bootYield();
 const _bodyPrev = new THREE.Vector3(), _bodyVel = new THREE.Vector3(), _bodySm = new THREE.Vector3();
 if (fogPass) {
   fogPass.uniforms.uSmokeVol.value = bacFogTex;
@@ -6473,6 +7266,7 @@ if (fogPass) {
 }
 // FFT 3D complexe radix-2, tables précalculées, lignes copiées dans un tampon
 // contigu (les accès à grand pas restent bon marché à n=32).
+await bootYield();
 const fft3 = (() => {
   const n = FL.n, bits = Math.round(Math.log2(n));
   const rev = new Uint16Array(n);
@@ -6506,15 +7300,23 @@ const fft3 = (() => {
 })();
 // Tampons de vitesse supplémentaires (demi-pas, pré-projection, MacCormack)
 // et densité vue par la grille de vitesse (grille fine ou particules).
+await bootYield();
 const flPa = new Float32Array(flN3), flPb = new Float32Array(flN3), flPc = new Float32Array(flN3);
+await bootYield();
 const flTa = new Float32Array(flN3), flTb = new Float32Array(flN3), flTc = new Float32Array(flN3);
+await bootYield();
 const flQa = new Float32Array(flN3), flQb = new Float32Array(flN3), flQc = new Float32Array(flN3);
+await bootYield();
 const flRho = new Float32Array(flN3);
 // -- Particules de vorticité (Selle et al. 2005) : chacune porte un vecteur
 // tourbillon ω, suit l'écoulement et fait tourner le fluide autour d'elle.
+await bootYield();
 const VP_MAX = 96;
+await bootYield();
 const vpPos = new Float32Array(VP_MAX * 3), vpW = new Float32Array(VP_MAX * 3);
+await bootYield();
 let vpCount = 0;
+await bootYield();
 const _fs = new Float32Array(3);
 // Vitesse (trilinéaire) en un point monde → _fs.
 function flSample(wx, wy, wz) {
@@ -6872,7 +7674,9 @@ function bacStepDensity(dt) {
 // de vitesse, où X est la position d'origine du fluide arrivé en x. Chacun
 // est remis à zéro tous les DET_T secondes, en opposition de phase ; le
 // shader lit le bruit en p + D et fond les deux lectures (Neyret 2003).
+await bootYield();
 const DET_T = 3.2;
+await bootYield();
 const det = { d: [null, null], t: [null, null], tex: [null, null], half: [null, null], age: [0, DET_T / 2], noise: null };
 function detInit() {
   if (det.noise) return;
@@ -6945,7 +7749,9 @@ function detStep(dt) {
 // la vitesse de la grille. Aucune interpolation de densité, donc aucune
 // diffusion numérique ; le poids vient d'un dépôt des particules sur la
 // grille de vitesse.
+await bootYield();
 const PT_MAX = 240000;
+await bootYield();
 const pt = { pos: null, alpha: null, count: 0, points: null };
 function ptInit() {
   if (pt.points) return;
@@ -6995,6 +7801,7 @@ function ptSpawn(px, py, pz, r, count) {
 }
 // Dépôt sur la grille de vitesse : flRho en unités de la densité grille
 // (≈ 260 au cœur d'une boule fraîche de `ptRef` particules de rayon r).
+await bootYield();
 let ptRhoK = 1;
 function ptStep(dt) {
   const n = FL.n, n2 = n * n, nc = n - 1.001;
@@ -7036,6 +7843,7 @@ function ptStep(dt) {
   geo.setDrawRange(0, pt.count);
   return pt.count;
 }
+await bootYield();
 let bacDirty = false, bacAcc = 0, bacMs = 0;
 // 30 Hz suffit à de la fumée et laisse le budget CPU au raymarcheur ; la
 // stabilité inconditionnelle du solveur tolère le dt double.
@@ -7076,13 +7884,19 @@ await bootYield();
 // pas, une boule de densité (débit) et un jet qui ramène la vitesse locale
 // vers direction × vitesse de sortie. La turbulence fait osciller l'axe et
 // pulser le jet — la projection FFT enroule le reste en volutes.
+await bootYield();
 const SMOKE_SRC_DEFAULTS = { on: true, rate: 4, speed: 2.5, radius: 0.6, el: 90, az: 0, turb: 0.35 };
+await bootYield();
 const smokeSources = [];
 // Aspirateurs : boules posées dans la galerie qui avalent l'air (et la fumée).
+await bootYield();
 const smokeVacs = [];
+await bootYield();
 const VAC_DEFAULTS = { q: 6, r: 0.45, range: 4 };
 // gpu / focus : 1 = activé (stockés en nombres, comme le reste).
+await bootYield();
 const SMOKE_VIEW = smokeNums({ gain: 20, lum: 0.6, dist: 4, gpu: 1, focus: 1, res: 128, turb: 1, body: 1, airSize: 0.8, airSpeed: 12, airSmoke: 1, airCloud: 0.85, airAccel: 0.35, full: 0, lightFull: 0, vel64: 0, simHz: 20, march: 1 }, smokeSaved.view);
+await bootYield();
 let smokeClock = 0;
 function smokeEmit(dt) {
   smokeClock += dt;
@@ -7199,17 +8013,26 @@ function bacSetAlgo(id) {
 // une source au repère, clic droit pour retirer celle qu'on vise. Les
 // curseurs règlent la source sélectionnée (et servent de modèle à la
 // suivante) ; le bas du panneau règle le fluide lui-même.
+await bootYield();
 {
   const MAX_SOURCES = 12;
+  await bootYield();
   const template = { ...SMOKE_SRC_DEFAULTS, color: '#ffffff' };
+  await bootYield();
   let sel = -1;
+  await bootYield();
   const cur = () => smokeSources[sel] || template;
   // Sélection multiple (Maj+clic sur les numéros) : les réglages s'appliquent
   // à toutes les sources sélectionnées ; les curseurs affichent la principale.
+  await bootYield();
   const multi = new Set();
+  await bootYield();
   const isSel = (o, i) => i === sel || multi.has(o);
+  await bootYield();
   const targets = () => { const t = smokeSources.filter(isSel); return t.length ? t : [template]; };
+  await bootYield();
   const LO = ROOM_LO, HI = ROOM_HI; // emprise de la pièce courante
+  await bootYield();
   const save = () => {
     try {
       localStorage.setItem('ingaSmoke', JSON.stringify({
@@ -7223,12 +8046,14 @@ function bacSetAlgo(id) {
       }));
     } catch { /* quota */ }
   };
+  await bootYield();
   const mkSource = (x, y, z, from) => ({
     ...smokeNums(SMOKE_SRC_DEFAULTS, from), on: from.on !== false,
     color: typeof from.color === 'string' ? from.color : '#ffffff',
     x: flClamp(x, LO.x, HI.x), y: flClamp(y, LO.y, HI.y), z: flClamp(z, LO.z, HI.z),
     phase: Math.random() * 60,
   });
+  await bootYield();
   if (Array.isArray(smokeSaved.sources)) {
     for (const o of smokeSaved.sources.slice(0, MAX_SOURCES)) {
       if (o && [o.x, o.y, o.z].every(Number.isFinite)) smokeSources.push(mkSource(o.x, o.y, o.z, o));
@@ -7236,15 +8061,23 @@ function bacSetAlgo(id) {
   }
 
   // Repères 3D : visibles seulement panneau ouvert, la galerie reste propre.
+  await bootYield();
   const markers = new THREE.Group();
+  await bootYield();
   markers.visible = false;
+  await bootYield();
   roomRoot.add(markers);
+  await bootYield();
   const dotGeo = new THREE.SphereGeometry(0.09, 14, 10);
+  await bootYield();
   const gizmo = new THREE.Mesh(
     new THREE.SphereGeometry(1, 16, 10),
     new THREE.MeshBasicMaterial({ color: 0xffb060, wireframe: true, transparent: true, opacity: 0.45, depthWrite: false, fog: false }));
+  await bootYield();
   gizmo.visible = false;
+  await bootYield();
   roomRoot.add(gizmo);
+  await bootYield();
   const srcDir = (o) => {
     const el = o.el * Math.PI / 180, az = o.az * Math.PI / 180;
     return new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
@@ -7266,13 +8099,19 @@ function bacSetAlgo(id) {
     });
   }
 
+  await bootYield();
   const fp = document.createElement('div');
+  await bootYield();
   fp.style.cssText = 'position:fixed;top:64px;right:18px;width:260px;max-height:calc(100vh - 90px);overflow:auto;background:#10151299;color:#e4e8de;font:11px "DM Sans",sans-serif;padding:14px 16px;border:1px solid #ffffff2a;border-radius:10px;z-index:9;display:none;backdrop-filter:blur(12px)';
+  await bootYield();
   fp.innerHTML = '<div style="letter-spacing:.16em;font-size:10px;margin-bottom:4px">SOURCES DE FUMÉE</div>'
     + '<div style="opacity:.6;margin-bottom:8px">V pour fermer · Clic gauche : poser une source au repère<br>Clic droit : retirer la source visée · Molette : distance<br>Échap libère la souris pour les réglages<br>Maj+clic sur un numéro : sélection multiple</div>'
     + (fogPass ? '' : '<div style="color:#ffb060;margin-bottom:8px">La fumée passe par le brouillard volumétrique, actif seulement en qualité ÉLEVÉE (menu Échap).</div>');
+  await bootYield();
   document.body.appendChild(fp);
+  await bootYield();
   const refreshers = [];
+  await bootYield();
   const heading = (txt) => {
     const d = document.createElement('div');
     d.style.cssText = 'letter-spacing:.16em;font-size:10px;opacity:.7;margin:14px 0 4px';
@@ -7280,6 +8119,7 @@ function bacSetAlgo(id) {
     fp.append(d);
     return d;
   };
+  await bootYield();
   const slider = (label, min, max, step, get, set) => {
     const w = document.createElement('div');
     w.style.cssText = 'margin:7px 0 2px';
@@ -7299,6 +8139,7 @@ function bacSetAlgo(id) {
     fp.append(w);
     refreshers.push(() => { inp.value = get(); valEl.textContent = (+get()).toFixed(2); });
   };
+  await bootYield();
   const button = (parent, label, on) => {
     const b = document.createElement('button');
     b.textContent = label;
@@ -7307,40 +8148,69 @@ function bacSetAlgo(id) {
     parent.append(b);
     return b;
   };
+  await bootYield();
   const srcSlider = (label, key, min, max, step) => slider(label, min, max, step, () => cur()[key], (v) => {
     for (const o of targets()) o[key] = v;
     template[key] = v;
     rebuildMarkers();
   });
 
+  await bootYield();
   const selTitle = heading('');
+  await bootYield();
   const list = document.createElement('div');
+  await bootYield();
   fp.append(list);
+  await bootYield();
   const onLab = document.createElement('label');
+  await bootYield();
   onLab.style.cssText = 'display:flex;align-items:center;gap:8px;margin:8px 0 2px;cursor:pointer;letter-spacing:.05em';
+  await bootYield();
   const onBox = document.createElement('input');
+  await bootYield();
   onBox.type = 'checkbox';
+  await bootYield();
   onBox.style.accentColor = '#ffb060';
+  await bootYield();
   onBox.addEventListener('change', () => { for (const o of targets()) o.on = onBox.checked; refresh(); save(); });
+  await bootYield();
   onLab.append(onBox, document.createTextNode('Émet de la fumée'));
+  await bootYield();
   fp.append(onLab);
   // Couleur de la fumée émise par cette source.
+  await bootYield();
   const colLab = document.createElement('label');
+  await bootYield();
   colLab.style.cssText = 'display:flex;align-items:center;gap:10px;margin:8px 0 2px;cursor:pointer;letter-spacing:.05em';
+  await bootYield();
   const colBox = document.createElement('input');
+  await bootYield();
   colBox.type = 'color';
+  await bootYield();
   colBox.style.cssText = 'width:42px;height:24px;border:1px solid #ffffff44;border-radius:4px;background:none;padding:0;cursor:pointer';
+  await bootYield();
   colBox.addEventListener('input', () => { for (const o of targets()) o.color = colBox.value; template.color = colBox.value; save(); });
+  await bootYield();
   colLab.append(colBox, document.createTextNode('Couleur de la fumée'));
+  await bootYield();
   fp.append(colLab);
+  await bootYield();
   srcSlider('Quantité (débit)', 'rate', 0, 10, 0.1);
+  await bootYield();
   srcSlider('Vitesse de sortie (m/s)', 'speed', 0, 12, 0.1);
+  await bootYield();
   srcSlider('Taille de la bouche (m)', 'radius', 0.3, 3, 0.05);
+  await bootYield();
   srcSlider('Élévation (90 = vers le haut)', 'el', -90, 90, 1);
+  await bootYield();
   srcSlider('Azimut', 'az', 0, 360, 1);
+  await bootYield();
   srcSlider('Turbulence', 'turb', 0, 1.5, 0.05);
+  await bootYield();
   const srcBtns = document.createElement('div');
+  await bootYield();
   fp.append(srcBtns);
+  await bootYield();
   button(srcBtns, 'Supprimer', () => {
     const gone = new Set(smokeSources.filter(isSel));
     if (!gone.size) return;
@@ -7348,37 +8218,62 @@ function bacSetAlgo(id) {
     multi.clear(); sel = -1;
     refresh(); save();
   });
+  await bootYield();
   button(srcBtns, 'Tout supprimer', () => { smokeSources.length = 0; multi.clear(); sel = -1; refresh(); save(); });
 
+  await bootYield();
   heading('FUMÉE (TOUTES LES SOURCES)');
+  await bootYield();
   refreshers.push(globalCheck(fp, '#ffb060'));
+  await bootYield();
   smokeSrcUI.save = save;
+  await bootYield();
   const simSlider = (label, key, min, max, step) => slider(label, min, max, step, () => SMOKE_SIM[key], (v) => {
     SMOKE_SIM[key] = v;
     if (flDomain === 'hall') FL[key] = v;
     if (roomSmoke()) { roomSmoke().params[key] = v; roomSmoke().setSim(); }
   });
+  await bootYield();
   simSlider('Poids (négatif = elle monte)', 'weight', -6, 10, 0.1);
+  await bootYield();
   simSlider('Dissipation', 'dissip', 0, 1.5, 0.01);
+  await bootYield();
   simSlider('Tourbillons', 'swirl', 0, 8, 0.1);
+  await bootYield();
   simSlider('Viscosité', 'visc', 0, 0.5, 0.01);
+  await bootYield();
   slider('Opacité', 0.5, 40, 0.5, () => SMOKE_VIEW.gain, (v) => { SMOKE_VIEW.gain = v; });
+  await bootYield();
   slider('Luminosité', 0.05, 1.5, 0.01, () => SMOKE_VIEW.lum, (v) => { SMOKE_VIEW.lum = v; });
+  await bootYield();
   slider('Distance du repère (m)', 0.5, 25, 0.1, () => SMOKE_VIEW.dist, (v) => { SMOKE_VIEW.dist = v; });
+  await bootYield();
   const simBtns = document.createElement('div');
+  await bootYield();
   fp.append(simBtns);
+  await bootYield();
   button(simBtns, 'Vider la fumée', () => { bacClear(); roomSmoke()?.clear(); });
   // ---- Aspirateurs
+  await bootYield();
   heading('ASPIRATEURS');
+  await bootYield();
   let placeVac = false, vacSel = -1;
+  await bootYield();
   const vacTemplate = { ...VAC_DEFAULTS };
+  await bootYield();
   const vacCur = () => smokeVacs[vacSel] || vacTemplate;
   // Sélection multiple (Maj+clic), comme pour les sources.
+  await bootYield();
   const vacMulti = new Set();
+  await bootYield();
   const vacIsSel = (o, i) => i === vacSel || vacMulti.has(o);
+  await bootYield();
   const vacTargets = () => { const t = smokeVacs.filter(vacIsSel); return t.length ? t : [vacTemplate]; };
+  await bootYield();
   const vacGroup = new THREE.Group();
+  await bootYield();
   roomRoot.add(vacGroup);
+  await bootYield();
   const vacGeo = new THREE.SphereGeometry(1, 24, 16);
   function rebuildVacs() {
     for (const c of [...vacGroup.children]) { vacGroup.remove(c); c.material.dispose(); }
@@ -7390,17 +8285,29 @@ function bacSetAlgo(id) {
       vacGroup.add(m);
     });
   }
+  await bootYield();
   const modeRow = document.createElement('div');
+  await bootYield();
   fp.append(modeRow);
+  await bootYield();
   const modeBtn = button(modeRow, '', () => { placeVac = !placeVac; refresh(); });
+  await bootYield();
   const vacList = document.createElement('div');
+  await bootYield();
   fp.append(vacList);
+  await bootYield();
   const vacSlider = (label, key, min, max, step) => slider(label, min, max, step, () => vacCur()[key], (v) => { for (const o of vacTargets()) o[key] = v; vacTemplate[key] = v; rebuildVacs(); });
+  await bootYield();
   vacSlider('Force d\'aspiration (m/s à la bouche)', 'q', 0, 25, 0.5);
+  await bootYield();
   vacSlider('Taille de la bouche (m)', 'r', 0.2, 1.5, 0.05);
+  await bootYield();
   vacSlider('Portée (m)', 'range', 1, 15, 0.25);
+  await bootYield();
   const vacBtns = document.createElement('div');
+  await bootYield();
   fp.append(vacBtns);
+  await bootYield();
   button(vacBtns, 'Supprimer', () => {
     const gone = new Set(smokeVacs.filter(vacIsSel));
     if (!gone.size) return;
@@ -7408,6 +8315,7 @@ function bacSetAlgo(id) {
     vacMulti.clear(); vacSel = -1;
     refresh(); save();
   });
+  await bootYield();
   button(vacBtns, 'Tout supprimer', () => { smokeVacs.length = 0; vacMulti.clear(); vacSel = -1; refresh(); save(); });
   function addVac(x, y, z, from = vacCur()) {
     if (smokeVacs.length >= 6) return;
@@ -7417,8 +8325,11 @@ function bacSetAlgo(id) {
     refresh();
     save();
   }
+  await bootYield();
   if (Array.isArray(smokeSaved.vacs)) for (const o of smokeSaved.vacs.slice(0, 6)) if (o && [o.x, o.y, o.z].every(Number.isFinite)) smokeVacs.push({ ...smokeNums(VAC_DEFAULTS, o), x: o.x, y: o.y, z: o.z });
+  await bootYield();
   rebuildVacs();
+  await bootYield();
   smokeSrcUI.refreshVacs = () => {
     modeBtn.textContent = placeVac ? 'Le clic pose : ASPIRATEUR' : 'Le clic pose : SOURCE';
     modeBtn.style.background = placeVac ? '#6fb8c540' : '#f5f0e916';
@@ -7438,7 +8349,9 @@ function bacSetAlgo(id) {
     });
     rebuildVacs();
   };
+  await bootYield();
   heading('MANNEQUIN DE TEST');
+  await bootYield();
   {
     const row = document.createElement('div');
     fp.append(row);
@@ -7459,7 +8372,9 @@ function bacSetAlgo(id) {
       button(quick, label, () => { if (!mannequin.placed) placeDummy().then(() => { fill(); mannequin.play(clip); sel2.value = clip; }); else { mannequin.play(clip); sel2.value = clip; } });
     }
   }
+  await bootYield();
   heading('TORNADE (OUTIL 8)');
+  await bootYield();
   {
     const saveT = () => { try { localStorage.setItem('ingaTornado', JSON.stringify(TORN)); } catch { /* quota */ } };
     const ts = (label, key, min, max, step) => slider(label, min, max, step, () => TORN[key], (v) => { TORN[key] = v; saveT(); });
@@ -7470,7 +8385,9 @@ function bacSetAlgo(id) {
     ts('Force du tourbillon', 'swirl', 2, 30, 0.5);
     ts('Quantité de fumée', 'smoke', 0, 4, 0.1);
   }
+  await bootYield();
   heading('GOMME DE FUMÉE (OUTIL 7)');
+  await bootYield();
   {
     const saveGum = () => { try { localStorage.setItem('ingaGum4', JSON.stringify(GUM)); } catch { /* quota */ } };
     const cl = document.createElement('label');
@@ -7491,7 +8408,9 @@ function bacSetAlgo(id) {
     fp.append(row);
     button(row, 'Retirer toutes les gommes', () => gumsClear());
   }
+  await bootYield();
   heading('FUMÉE DES ARMES (OUTILS 4 · 5 · 6)');
+  await bootYield();
   {
     const saveGun = () => { try { localStorage.setItem('ingaGun2', JSON.stringify(GUN)); } catch { /* quota */ } };
     // Une arme à la fois : les curseurs règlent la fumée de l'arme choisie.
@@ -7520,7 +8439,9 @@ function bacSetAlgo(id) {
     slider('Vitesse des balles', 0.2, 2, 0.05, () => GUN.speed, (v) => { GUN.speed = v; saveGun(); });
     refreshers.push(() => { for (const k in wbtn) wbtn[k].style.background = k === wsel ? '#ffb06066' : '#f5f0e916'; ci2.value = cur2().color; });
   }
+  await bootYield();
   heading('PISTOLET À PEINTURE (OUTIL 3)');
+  await bootYield();
   {
     const savePaint = () => { try { localStorage.setItem('ingaPaint', JSON.stringify({ color: PAINT.color, random: PAINT.random, life: PAINT.life, smoke: PAINT.smoke, bubbles: PAINT.bubbles, size: PAINT.size })); } catch { /* quota */ } };
     const lab = document.createElement('label');
@@ -7546,12 +8467,19 @@ function bacSetAlgo(id) {
     fp.append(row);
     button(row, 'Effacer la peinture', () => paintClear());
   }
+  await bootYield();
   heading('TIR DE NUAGE · BOULE D\'AIR (OUTIL 2)');
+  await bootYield();
   slider('Taille du tir (m)', 0.3, 4, 0.05, () => SMOKE_VIEW.airSize, (v) => { SMOKE_VIEW.airSize = v; });
+  await bootYield();
   slider('Vitesse du tir (m/s)', 2, 45, 0.5, () => SMOKE_VIEW.airSpeed, (v) => { SMOKE_VIEW.airSpeed = v; });
+  await bootYield();
   slider('Taille du nuage dans la boule', 0.3, 1.6, 0.05, () => SMOKE_VIEW.airCloud, (v) => { SMOKE_VIEW.airCloud = v; });
+  await bootYield();
   slider('Durée de l\'accélération (s)', 0.05, 1.5, 0.05, () => SMOKE_VIEW.airAccel, (v) => { SMOKE_VIEW.airAccel = v; });
+  await bootYield();
   slider('Fumée blanche emportée', 0, 4, 0.1, () => SMOKE_VIEW.airSmoke, (v) => { SMOKE_VIEW.airSmoke = v; });
+  await bootYield();
   if (roomSmoke()) {
     heading('SIMULATION GPU (DENSITÉ FINE)');
     const check = (label, key, after) => {
@@ -7639,6 +8567,7 @@ function bacSetAlgo(id) {
     save();
     return o;
   }
+  await bootYield();
   const _dir = new THREE.Vector3(), _pt = new THREE.Vector3(), _to = new THREE.Vector3();
   // Point de pose : à « distance » dans l'axe du regard, arrêté par les
   // parois du hall (viser le sol pose la source au sol).
@@ -7654,6 +8583,7 @@ function bacSetAlgo(id) {
     }
     return _pt.copy(p).addScaledVector(_dir, t).clamp(LO, HI);
   }
+  await bootYield();
   const locked = () => document.pointerLockElement === renderer.domElement;
   function setOpen(open) {
     if (open === smokeSrcUI.open) return;
@@ -7664,8 +8594,11 @@ function bacSetAlgo(id) {
     smokeSrcUI.refreshVacs?.();
     if (open) { refresh(); devMenuSuppress = performance.now(); document.exitPointerLock?.(); }
   }
+  await bootYield();
   smokeSrcUI.close = () => setOpen(false);
+  await bootYield();
   smokeSrcUI.add = add;
+  await bootYield();
   smokeSrcUI.update = () => {
     if (!smokeSrcUI.open) return;
     gizmo.visible = locked();
@@ -7674,11 +8607,13 @@ function bacSetAlgo(id) {
       gizmo.scale.setScalar(Math.max(0.45, cur().radius));
     }
   };
+  await bootYield();
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'KeyV' || e.repeat || e.target instanceof HTMLInputElement) return;
     if (!smokeSrcUI.open && (!started || !canCreate() || fogBrush.open || builder.ui.open)) return;
     setOpen(!smokeSrcUI.open);
   });
+  await bootYield();
   window.addEventListener('mousedown', (e) => {
     // Souris libre = réglages ; le clic qui la recapture ne pose rien.
     if (!smokeSrcUI.open || !locked()) return;
@@ -7696,6 +8631,7 @@ function bacSetAlgo(id) {
       else if (best >= 0) removeAt(best);
     }
   });
+  await bootYield();
   window.addEventListener('wheel', (e) => {
     if (!smokeSrcUI.open || !locked()) return;
     SMOKE_VIEW.dist = flClamp(SMOKE_VIEW.dist * (e.deltaY > 0 ? 0.9 : 1.1), 0.5, 25);
@@ -7704,21 +8640,34 @@ function bacSetAlgo(id) {
   });
 }
 // Panneau du bac : dimension (3D / 2D), algorithme, réglages, coût mesuré.
+await bootYield();
 {
   const saved = (() => { try { return JSON.parse(localStorage.getItem('ingaBac')) || {}; } catch { return {}; } })();
+  await bootYield();
   if (BAC_ALGOS[saved.algo]) bacAlgoId = saved.algo;
+  await bootYield();
   if (['stam', 'mac', 'reflect'].includes(saved.scheme)) smoke2d.params.scheme = saved.scheme;
+  await bootYield();
   if ([256, 512, 1024].includes(saved.width)) smoke2d.params.width = saved.width;
+  await bootYield();
   bac2d.on = saved.dim === '2d';
+  await bootYield();
   const save = () => {
     try { localStorage.setItem('ingaBac', JSON.stringify({ algo: bacAlgoId, dim: bac2d.on ? '2d' : '3d', scheme: smoke2d.params.scheme, width: smoke2d.params.width })); } catch { /* quota */ }
   };
+  await bootYield();
   const fp = document.createElement('div');
+  await bootYield();
   fp.style.cssText = 'position:fixed;top:118px;left:18px;width:285px;max-height:calc(100vh - 200px);overflow:auto;background:#101512cc;color:#e4e8de;font:11px "DM Sans",sans-serif;padding:14px 16px;border:1px solid #ffffff2a;border-radius:10px;z-index:9;display:none;backdrop-filter:blur(12px)';
+  await bootYield();
   document.body.appendChild(fp);
+  await bootYield();
   smokeUI.panel = fp;
+  await bootYield();
   const el = (parent, css, txt) => { const d = document.createElement('div'); d.style.cssText = css; if (txt) d.textContent = txt; parent.append(d); return d; };
+  await bootYield();
   const heading = (parent, txt) => el(parent, 'letter-spacing:.16em;font-size:10px;opacity:.7;margin:13px 0 5px', txt);
+  await bootYield();
   const button = (parent, label, on) => {
     const b = document.createElement('button');
     b.textContent = label;
@@ -7727,7 +8676,9 @@ function bacSetAlgo(id) {
     parent.append(b);
     return b;
   };
+  await bootYield();
   const refreshers = [];
+  await bootYield();
   const slider = (parent, label, min, max, step, get, set) => {
     const w = el(parent, 'margin:7px 0 2px');
     const lab = el(w, 'display:flex;justify-content:space-between;letter-spacing:.05em');
@@ -7742,13 +8693,20 @@ function bacSetAlgo(id) {
     w.append(inp);
     refreshers.push(() => { inp.value = get(); valEl.textContent = fmt(get()); });
   };
+  await bootYield();
   el(fp, 'letter-spacing:.16em;font-size:10px;margin-bottom:6px', 'BAC À FUMÉE');
+  await bootYield();
   const dimRow = el(fp, '');
+  await bootYield();
   const dimBtns = { '3d': button(dimRow, '3D · volume', () => setDim(false)), '2d': button(dimRow, '2D · coupe', () => setDim(true)) };
+  await bootYield();
   const cost = el(fp, 'opacity:.75;margin:2px 0 0');
+  await bootYield();
   refreshers.push(globalCheck(fp, '#6fb8c5'));
   // Mode global : toute retouche dans ce panneau met à jour la référence commune.
+  await bootYield();
   for (const ev of ['input', 'click']) fp.addEventListener(ev, () => { if (globalParams) setTimeout(shareFromBac, 0); });
+  await bootYield();
   {
     const lab = document.createElement('label');
     lab.style.cssText = 'display:flex;align-items:center;gap:8px;margin:8px 0 0;cursor:pointer;letter-spacing:.04em';
@@ -7768,25 +8726,43 @@ function bacSetAlgo(id) {
   }
 
   // ---- 3D
+  await bootYield();
   const p3 = el(fp, '');
+  await bootYield();
   heading(p3, 'ALGORITHME');
+  await bootYield();
   const algoRow = el(p3, '');
+  await bootYield();
   const algoBtns = {};
+  await bootYield();
   for (const id in BAC_ALGOS) algoBtns[id] = button(algoRow, BAC_ALGOS[id].name, () => { bacSetAlgo(id); refresh(); save(); });
+  await bootYield();
   const info = el(p3, 'opacity:.72;line-height:1.45;margin:2px 0 4px');
+  await bootYield();
   if (!fogPass) el(p3, 'color:#ffb060;margin:4px 0', 'Le rendu volumique demande la qualité ÉLEVÉE (menu Échap). « Fumée en particules » et le bac 2D fonctionnent à toutes les qualités.');
+  await bootYield();
   const bacSim = (key) => (v) => { FL_DOMAINS.bac.sim[key] = v; if (flDomain === 'bac') FL[key] = v; smoke3d.params[key] = v; smoke3d.setSim(); };
+  await bootYield();
   slider(p3, 'Poids', -4, 12, 0.1, () => FL_DOMAINS.bac.sim.weight, bacSim('weight'));
+  await bootYield();
   slider(p3, 'Tourbillons (confinement)', 0, 8, 0.1, () => FL_DOMAINS.bac.sim.swirl, bacSim('swirl'));
+  await bootYield();
   slider(p3, 'Dissipation', 0, 0.6, 0.01, () => FL_DOMAINS.bac.sim.dissip, bacSim('dissip'));
+  await bootYield();
   slider(p3, 'Viscosité', 0, 0.3, 0.005, () => FL_DOMAINS.bac.sim.visc, bacSim('visc'));
+  await bootYield();
   slider(p3, 'Opacité', 0.2, 8, 0.1, () => BAC_VIEW.gain, (v) => { BAC_VIEW.gain = v; });
+  await bootYield();
   slider(p3, 'Force du détail (bruit advecté)', 0, 2.5, 0.05, () => BAC_VIEW.detail, (v) => { BAC_VIEW.detail = v; });
+  await bootYield();
   slider(p3, 'Particules par bouffée', 5000, 120000, 5000, () => BAC_VIEW.particles, (v) => { BAC_VIEW.particles = v; });
 
   // ---- Options de la filière GPU (toutes débrayables pour mesurer)
+  await bootYield();
   const pg = el(p3, '');
+  await bootYield();
   heading(pg, 'ASTUCES GPU');
+  await bootYield();
   const check = (parent, label, get, set) => {
     const lab = document.createElement('label');
     lab.style.cssText = 'display:flex;align-items:center;gap:8px;margin:5px 0;cursor:pointer;letter-spacing:.04em';
@@ -7797,53 +8773,94 @@ function bacSetAlgo(id) {
     parent.append(lab);
     refreshers.push(() => { inp.checked = !!get(); });
   };
+  await bootYield();
   const G = smoke3d.params;
+  await bootYield();
   check(pg, 'Boîte qui suit la fumée', () => G.follow, (v) => { G.follow = v; smoke3d.clear(); });
+  await bootYield();
   check(pg, 'Grille resserrée vers la caméra (densité fine)', () => G.focus, (v) => { G.focus = v; });
+  await bootYield();
   check(pg, 'Interpolation entre les pas', () => G.interp, (v) => { G.interp = v; });
+  await bootYield();
   check(pg, 'Rendu demi-résolution accumulé', () => G.halfRes, (v) => { G.halfRes = v; });
+  await bootYield();
   check(pg, 'Auto-ombrage (volume de lumière)', () => G.shadows, (v) => { G.shadows = v; });
+  await bootYield();
   check(pg, 'Volume de lumière fin', () => G.lightFull, (v) => { smoke3d.setLightFull(v); });
+  await bootYield();
   check(pg, 'Vitesse 64³ (Worker ≈ 8× plus lent)', () => G.velN === 64, (v) => { smoke3d.setVelN(v ? 64 : 32); });
+  await bootYield();
   slider(pg, 'Finesse du lancer de rayons', 1, 3, 0.25, () => G.march, (v) => { G.march = v; });
+  await bootYield();
   slider(pg, 'Turbulence sous-maille', 0, 3, 0.05, () => G.turb, (v) => { G.turb = v; });
+  await bootYield();
   slider(pg, 'Pas de simulation par seconde', 8, 60, 1, () => G.simHz, (v) => { G.simHz = v; });
+  await bootYield();
   slider(pg, 'Itérations de pression (solveur complet)', 6, 60, 1, () => G.jacobi, (v) => { G.jacobi = v; });
+  await bootYield();
   heading(pg, 'GRILLE DE DENSITÉ');
+  await bootYield();
   const gresRow = el(pg, '');
+  await bootYield();
   const gresBtns = {};
+  await bootYield();
   for (const r of [96, 128, 160, 192, 256, 320, 384, 512, 640, 704, 768]) {
     gresBtns[r] = button(gresRow, String(r), () => { smoke3d.setRes(r); refresh(); });
     if (!smoke3d.fits(r)) { gresBtns[r].disabled = true; gresBtns[r].style.opacity = '.35'; }
     gresBtns[r].title = `≈ ${smoke3d.vram(r).toFixed(1)} Go de mémoire vidéo`;
   }
+  await bootYield();
   heading(pg, 'GRILLE DE VITESSE (SOLVEUR COMPLET)');
+  await bootYield();
   const gvRow = el(pg, '');
+  await bootYield();
   const gvBtns = {};
+  await bootYield();
   for (const r of [48, 64, 96, 128]) gvBtns[r] = button(gvRow, String(r), () => { smoke3d.setVelRes(r); refresh(); });
+  await bootYield();
   heading(pg, 'PARTICULES');
+  await bootYield();
   const gptRow = el(pg, '');
+  await bootYield();
   const gptBtns = {};
+  await bootYield();
   for (const [sz, label] of [[512, '262 000'], [1024, '1 million'], [1448, '2 millions'], [2048, '4 millions']]) gptBtns[sz] = button(gptRow, label, () => { smoke3d.setParticles(sz); refresh(); });
 
   // ---- 2D
+  await bootYield();
   const p2 = el(fp, '');
+  await bootYield();
   heading(p2, 'SCHÉMA D\'ADVECTION');
+  await bootYield();
   const schRow = el(p2, '');
+  await bootYield();
   const SCHEMES = { stam: 'Stam', mac: 'MacCormack', reflect: 'Advection-réflexion' };
+  await bootYield();
   const schBtns = {};
+  await bootYield();
   for (const id in SCHEMES) schBtns[id] = button(schRow, SCHEMES[id], () => { smoke2d.params.scheme = id; refresh(); save(); });
+  await bootYield();
   heading(p2, 'RÉSOLUTION (LARGEUR)');
+  await bootYield();
   const resRow = el(p2, '');
+  await bootYield();
   const resBtns = {};
+  await bootYield();
   for (const w of [256, 512, 1024]) resBtns[w] = button(resRow, String(w), () => { smoke2d.setWidth(w); refresh(); save(); });
+  await bootYield();
   el(p2, 'opacity:.72;line-height:1.45;margin:2px 0 4px', 'Solveur entièrement sur GPU (Jacobi pour la pression). En 2D la grille peut être très fine pour un coût minime : c\'est la référence « haute résolution ».');
+  await bootYield();
   slider(p2, 'Poids', -4, 12, 0.1, () => smoke2d.params.weight, (v) => { smoke2d.params.weight = v; });
+  await bootYield();
   slider(p2, 'Tourbillons (confinement)', 0, 40, 0.5, () => smoke2d.params.swirl, (v) => { smoke2d.params.swirl = v; });
+  await bootYield();
   slider(p2, 'Dissipation', 0, 0.6, 0.01, () => smoke2d.params.dissip, (v) => { smoke2d.params.dissip = v; });
+  await bootYield();
   slider(p2, 'Itérations de pression', 5, 80, 1, () => smoke2d.params.iterations, (v) => { smoke2d.params.iterations = v; });
+  await bootYield();
   slider(p2, 'Opacité', 0.3, 8, 0.1, () => smoke2d.params.opacity, (v) => smoke2d.setOpacity(v));
 
+  await bootYield();
   const hl = (b, on) => { b.style.background = on ? '#6fb8c540' : '#f5f0e916'; };
   function refresh() {
     smokeUI.refresh = refresh;
@@ -7870,6 +8887,7 @@ function bacSetAlgo(id) {
     save();
   }
   // Caméra et visibilité selon la dimension (appelé aussi par setLevel).
+  await bootYield();
   smokeUI.applyDim = () => {
     smoke2d.mesh.visible = bac2d.on;
     if (pt.points) pt.points.visible = !bac2d.on && flAlgo.particles;
@@ -7884,6 +8902,7 @@ function bacSetAlgo(id) {
     bacControls.update();
     refresh();
   };
+  await bootYield();
   setInterval(() => {
     if (fp.style.display === 'none') return;
     cost.textContent = bac2d.on
@@ -7896,6 +8915,7 @@ function bacSetAlgo(id) {
 // Caméra orbitale du bac : rotation au glisser, molette pour zoomer,
 // clic droit pour décaler la cible. Active uniquement dans ce niveau
 // (le pointer lock y est déjà désactivé partout).
+await bootYield();
 const bacControls = new OrbitControls(camera, renderer.domElement);
 bacControls.enabled = false;
 bacControls.enableDamping = true;
@@ -7909,10 +8929,14 @@ await bootYield();
 // ---- Domaine BÉTON : pièce d'essai du sol et des murs ----------------------
 // Loin de la galerie (x = 200), avec exactement ses matériaux : régler ici,
 // c'est régler la galerie. Pas de joueur : on tourne autour à la souris.
+await bootYield();
 const BETON_AT = new THREE.Vector3(200, 0, 0);
+await bootYield();
 const betonRoot = new THREE.Group();
 betonRoot.visible = false;
+await bootYield();
 scene.add(betonRoot);
+await bootYield();
 {
   const add = (w, h, d, x, y, z, mat) => {
     const m = new THREE.Mesh(worldUVs(new THREE.BoxGeometry(w, h, d), w, h, d), mat);
@@ -7922,17 +8946,26 @@ scene.add(betonRoot);
     return m;
   };
   // Sol : une seule coulée, sans joint, comme au hall.
+  await bootYield();
   add(14.4, 0.08, 14.4, 0, -0.04, 0, hallFloorMat).castShadow = false;
   // Deux grands murs en équerre, un voile isolé, un morceau de plafond.
+  await bootYield();
   add(12.6, 5.4, 0.4, 0.3, 2.7, -6.2, hallConcrete);
+  await bootYield();
   add(0.4, 5.4, 12, -6.2, 2.7, 0, hallConcrete);
+  await bootYield();
   add(3.6, 3.6, 0.3, 2.4, 1.8, 1.2, hallConcrete);
+  await bootYield();
   add(6.6, 0.35, 4.2, -2.9, 5.58, -4.1, ceilingConcrete);
   // De quoi grimper en marchant (T) : un banc bas, un bloc à sauter, un
   // escalier de quatre marches vers un palier.
+  await bootYield();
   add(2.4, 0.45, 0.8, -2.2, 0.225, 2.6, hallConcrete);
+  await bootYield();
   add(1.2, 0.9, 1.2, 4.2, 0.45, -2.2, hallConcrete);
+  await bootYield();
   for (let i = 0; i < 4; i++) add(1.4, 0.3 * (i + 1), 0.45, -4.6, 0.15 * (i + 1), 3.8 - i * 0.45, hallConcrete);
+  await bootYield();
   add(1.4, 1.2, 1.8, -4.6, 0.6, 1.1, hallConcrete);
 }
 // Fissures et mousse de façade : dans la pièce du domaine seulement.
@@ -8011,6 +9044,7 @@ function buildCrackMoss() {
   }
 }
 buildCrackMoss();
+await bootYield();
 const betonControls = new OrbitControls(camera, renderer.domElement);
 betonControls.enabled = false;
 betonControls.enableDamping = true;
@@ -8026,13 +9060,17 @@ function applyBetonAll() {
   applyWall([hallConcrete, ceilingConcrete], BETON.wall, renderer);
 }
 applyBetonAll();
+await bootYield();
 const betonPanel = createBetonPanel({
   getState: () => BETON, onChange: applyBetonAll, onGallery: () => goStation('hall'),
   extra: () => ({ pieces: craft.list() }), onClose: () => toggleBetonPanel(false),
 });
 // Construction avec l'avatar (X) : voir craft.js.
+await bootYield();
 const _cA = new THREE.Vector3(), _cD = new THREE.Vector3(), _cN = new THREE.Vector3();
+await bootYield();
 const _cPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), _cRay = new THREE.Ray();
+await bootYield();
 const craft = createCraft({
   root: betonRoot,
   makeMesh: (pc) => {
@@ -8088,24 +9126,31 @@ renderer.domElement.addEventListener('mousedown', (e) => {
 });
 window.addEventListener('wheel', (e) => { if (level === 'beton' && craft.active && document.pointerLockElement === renderer.domElement) craft.next(e.deltaY > 0 ? 1 : -1); });
 // Niveaux sans joueur : la souris reste libre (orbite, panneaux).
+await bootYield();
 const freeMouse = () => (level === 'smoke' || level === 'beton') && !walkMode;
 // One shared atmosphere: a pale dawn haze. Inside the hall it barely
 // registers over 20 m; outside it layers the floating islands into depth.
+await bootYield();
 const HALL_SKY_HEMI = 0.38;
+await bootYield();
 const BETON_BG = new THREE.Color('#8f918d');
 // Pale blue haze matched to the sky horizon (floating-islands sky).
+await bootYield();
 const HAZE_COLOR = new THREE.Color('#d3dde5');
 scene.background = HAZE_COLOR;
 scene.fog = new THREE.FogExp2(HAZE_COLOR, 0.0026);
 skyHemi.color.set('#c9d6e6');
 skyHemi.groundColor.set('#6b6455');
 skyHemi.intensity = HALL_SKY_HEMI;
+await bootYield();
 const HAZE_FOG = scene.fog;
+await bootYield();
 const BAC_BG = new THREE.Color('#020202');
 
 // Dawn sky dome (follows the camera): cool blue-grey overhead, pale at the
 // horizon, a warm glow around the low sun — a thin high veil, neither clear
 // nor overcast.
+await bootYield();
 const sky = (() => {
   const geo = new THREE.SphereGeometry(400, 48, 24);
   const pos = geo.attributes.position;
@@ -8146,8 +9191,11 @@ const sky = (() => {
 
 await bootYield();
 // ---- Atmosphère de la galerie (réglable dans l'éditeur) ----
+await bootYield();
 const ATMOS_DEFAULTS = { fogDensity: 0.0026, haze: '#d3dde5', zenith: '#5b8fc6' };
+await bootYield();
 const atmos = { ...ATMOS_DEFAULTS };
+await bootYield();
 const ATMOS_SCHEMA = [{ title: 'Atmosphère', fields: [
   { k: 'fogDensity', label: 'Brume (densité)', min: 0, max: 0.012, step: 0.0001 },
   { k: 'haze', label: 'Couleur de l\'horizon', type: 'color' },
@@ -8172,23 +9220,36 @@ await bootYield();
 // ombres, ambiance du ciel (la lumière d'environnement est recalculée à partir
 // du ciel lui-même), brume, rayons et poussière, fumée, exposition.
 // Tableau de bord : menu Échap → MONDE.
+await bootYield();
 const dayCols = { zenith: new THREE.Color(atmos.zenith), horizon: new THREE.Color(atmos.haze) };
+await bootYield();
 const worldClock = createClock();
+await bootYield();
 const skyLook = newSkyState();
+await bootYield();
 const celestial = createCelestialSky({ dome: sky, lite: LITE });
+await bootYield();
 const WORLD = { spotGain: 1, neon: 'auto', neonGain: 1.2, ambient: 0.16, nightExposure: 1.8, sunGain: 1, tone: 'aces' };
 try { Object.assign(WORLD, JSON.parse(localStorage.getItem('ingaWorldLook')) || {}); } catch { /* illisible */ }
+await bootYield();
 const saveWorldLook = () => { try { localStorage.setItem('ingaWorldLook', JSON.stringify(WORLD)); } catch { /* quota */ } };
+await bootYield();
 const TONES = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping };
 function applyTone() { renderer.toneMapping = TONES[WORLD.tone] || THREE.ACESFilmicToneMapping; }
 applyTone();
+await bootYield();
 const MOON_COL = new THREE.Color('#a8bcff');
+await bootYield();
 const _skyWhite = new THREE.Color('#ffffff');
 // Lumière d'environnement tirée du ciel (recalculée quand l'heure a bougé).
+await bootYield();
 const roomEnvTex = scene.environment;
+await bootYield();
 const envScene = new THREE.Scene();
 envScene.add(new THREE.Mesh(sky.geometry, sky.material));
+await bootYield();
 const pmremSky = new THREE.PMREMGenerator(renderer);
+await bootYield();
 let skyEnvRT = null, envT = 99, envHour = -99;
 function refreshSkyEnv() {
   const rt = pmremSky.fromScene(envScene, 0, 0.1, 1000);
@@ -8200,15 +9261,21 @@ function refreshSkyEnv() {
 // des grands murs ont des projecteurs qui montent du sol et éclairent le mur
 // d'en bas, avec des ombres (voir uplight). Ils s'allument au crépuscule, avec le scintillement d'un néon
 // qui s'amorce, et s'éteignent à l'aube.
+await bootYield();
 const neonGroup = new THREE.Group();
+await bootYield();
 scene.add(neonGroup);
+await bootYield();
 const neons = [];
 // Ombres des projecteurs : elles ne sont PAS refaites à chaque image (treize
 // rendus complets de la scène de plus par image, même de jour, néons éteints :
 // c'était la première cause des saccades). Elles sont figées, et rafraîchies
 // une lumière à la fois, à tour de rôle, seulement quand les néons éclairent.
+await bootYield();
 const neonShadowLights = [];
+await bootYield();
 let neonShadowTurn = 0;
+await bootYield();
 {
   // Un néon : le tube (qui brille) et ses lumières (qui éclairent pour de
   // vrai). Chaque lumière garde sa force de base (userData.k).
@@ -8220,11 +9287,13 @@ let neonShadowTurn = 0;
     for (const l of lights) neonGroup.add(l, ...(l.target ? [l.target] : []));
     neons.push({ mat, lights, color: new THREE.Color(color), level: 0, flick: 0, delay: 0, on: false });
   };
+  await bootYield();
   const WARM = '#ffbf80';
   // La lumière des néons vient des néons eux-mêmes : chaque barre est une
   // source de lumière en ruban (RectAreaLight) de sa longueur, au ras du sol,
   // tournée vers le haut et vers l'eau. Elle éclaire le bord, le mur et ce qui
   // passe devant, et se reflète en longue traînée dans le ruisseau.
+  await bootYield();
   const strip = (x, z, len, alongX, toward) => {
     const l = new THREE.RectAreaLight(WARM, 0, 0.05, len);
     l.position.set(x, -0.01, z);
@@ -8241,7 +9310,9 @@ let neonShadowTurn = 0;
   // LÉGER : pas de projecteurs (un seul au milieu du mur faisait une tache
   // sans logique ; les rubans des néons éclairent déjà). MOYEN et ÉLEVÉ : une
   // rangée régulière, plus douce, pour un lavis continu qui garde ses ombres.
+  await bootYield();
   const UP = { low: { perWall: 0, shadow: 0, south: false }, medium: { perWall: 4, shadow: 512, south: false }, high: { perWall: 5, shadow: 1024, south: true } }[QUALITY];
+  await bootYield();
   const uplight = (x, z, tx, tz) => {
     const l = new THREE.SpotLight(WARM, 0, 11, 1.05, 0.95, 2);
     l.position.set(x, 0.04, z);
@@ -8262,14 +9333,20 @@ let neonShadowTurn = 0;
   };
   // Les néons sont posés sur le sol, à 7 cm du bord du ruisseau : on les voit
   // briller, et ils se reflètent dans l'eau.
+  await bootYield();
   const FY = -0.028, IN = 0.07, GAP = 1.6;
+  await bootYield();
   const { ix0, ix1, iz0, iz1 } = CHANNEL;
   // Un néon le long de z (ou de x), avec sa lumière en ruban tournée vers l'eau.
   // lit = false : le tube brille sans éclairer (qualité LÉGER, néons secondaires).
+  await bootYield();
   const alongZ = (x, za, zb, lights = [], toward = [Math.sign(x) || -1, 0], lit = true) => { if (zb - za > 0.2) tube(0.035, 0.022, zb - za, x, FY, (za + zb) / 2, WARM, [...(lit ? [strip(x, (za + zb) / 2, zb - za, false, toward)] : []), ...lights]); };
+  await bootYield();
   const alongX = (z, xa, xb, lights = [], toward = [0, Math.sign(z - CROSS.zc) || 1], lit = true) => { if (xb - xa > 0.2) tube(xb - xa, 0.022, 0.035, (xa + xb) / 2, FY, z, WARM, [...(lit ? [strip((xa + xb) / 2, z, xb - xa, true, toward)] : []), ...lights]); };
+  await bootYield();
   const LIT2 = QUALITY !== 'low';
   // Canal ouest et est, le long des grands murs : néon et projecteurs vers le mur.
+  await bootYield();
   for (const [x, wallX] of [[ix0 + IN, -HALL.x], [ix1 - IN, HALL.x]]) {
     const ups = [];
     for (let i = 0; i < UP.perWall; i++) {
@@ -8281,16 +9358,22 @@ let neonShadowTurn = 0;
   }
   // Côté entrée (mur sud) : coupé au passage de la porte ; projecteurs vers le
   // mur en qualité ÉLEVÉ.
+  await bootYield();
   alongX(iz0 + IN, ix0 + 0.3, -GAP, UP.south ? [uplight(-7, iz0 + IN, -7, HALL.doorZ)] : [], [0, -1], LIT2);
+  await bootYield();
   alongX(iz0 + IN, GAP, ix1 - 0.3, UP.south ? [uplight(7, iz0 + IN, 7, HALL.doorZ)] : [], [0, -1], LIT2);
   // Côté baie : le néon seul (pas de mur, la vitre), tourné vers le canal.
+  await bootYield();
   alongX(iz1 - IN, ix0 + 0.3, -GAP, [], [0, 1], LIT2);
+  await bootYield();
   alongX(iz1 - IN, GAP, ix1 - 0.3, [], [0, 1], LIT2);
   // Le ruisseau du milieu : seulement sur son bord côté baie.
+  await bootYield();
   alongX(CROSS.z1 + IN, ix0 + 0.05, ix1 - 0.05, [], [0, -1]); // vers le ruisseau du milieu
   // Le balcon : un banc de béton (un simple parallélépipède, comme celui de
   // la galerie) et un lampadaire — un fût de béton fin, une tête plate dont le
   // dessous s'allume en néon. Sur le même circuit que les néons.
+  await bootYield();
   {
     const bx = 6.2, bz = BAL.z0 + 4.2;
     concreteBench(bx, 0, bz, 2.4, true, [0, 1]); // face à la vue
@@ -8312,15 +9395,20 @@ let neonShadowTurn = 0;
   // Le couloir d'entrée : deux néons qui partent de l'entrée et suivent le
   // ruisseau jusque dans le hall (à gauche le long du mur, à droite le long
   // du ruisseau du seuil).
+  await bootYield();
   const ez0 = ENTRY.z0 + 0.3, ez1 = ENTRY.z1 - 0.05;
+  await bootYield();
   alongZ(ENTRY.x0 + IN, ez0, ez1, [], [-1, 0], LIT2);
+  await bootYield();
   alongZ(ENTRY.chX0 - IN, ez0, ez1, [], [1, 0], LIT2);
 }
+await bootYield();
 const NEON_OFF = new THREE.Color('#9d9a93'), _neonOn = new THREE.Color();
 // L'horaire des néons, accordé à la lumière du jour : à l'heure dorée ils
 // s'allument à peine, au coucher un peu plus, à l'heure bleue et la nuit à
 // pleine puissance ; à l'aube ils baissent doucement, le matin encore, et à
 // midi ils sont éteints. (Niveau de 0 à 1 selon l'heure du monde.)
+await bootYield();
 const NEON_HOURS = [[0, 1], [5.3, 1], [6.3, 0.55], [7.6, 0.22], [9.2, 0.07], [10.4, 0], [17.5, 0], [18.6, 0.12], [19.4, 0.3], [19.9, 0.55], [20.7, 1], [24, 1]];
 function neonSchedule(h) {
   for (let i = 0; i < NEON_HOURS.length - 1; i++) {
@@ -8352,7 +9440,9 @@ function neonsStep(dt) {
     if (l.intensity > 0.01) { l.shadow.needsUpdate = true; break; }
   }
 }
+await bootYield();
 const _sunCol = new THREE.Color();
+await bootYield();
 let sunColT = 0;
 // Chaque image : l'heure avance (dans la galerie) et tout ce qui en dépend suit.
 function worldStep(dt) {
@@ -8426,7 +9516,9 @@ function worldStep(dt) {
 }
 // La boule du temps : maintenir E (ou le doigt sur le message) fait défiler
 // les heures ; la boule suit. En fin de journée, elle revient (voir timeDial).
+await bootYield();
 let dialHolding = false;
+await bootYield();
 const nearDialNow = () => level === 'hall' && camera.position.distanceTo(timeDial.pos) < 2.6;
 function dialStep(dt) {
   dialHolding = promptHeld && nearDialNow();
@@ -8440,6 +9532,7 @@ await bootYield();
 // Seuls ceux qui traversent un rayon s'allument (couleur du soleil) : ils
 // apparaissent en entrant dans le faisceau, disparaissent en le quittant, où
 // que soit le soleil. La nuit, sous la lune, à peine.
+await bootYield();
 const sunDust = (() => {
   const N = { low: 600, medium: 1500, high: 2600 }[QUALITY];
   const pos = new Float32Array(N * 3), seed = new Float32Array(N);
@@ -8498,11 +9591,13 @@ function sunDustStep() {
   U.uGain.value = Math.min(1, sun.intensity / 3.6) * 0.85;
   U.uScale.value = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
 }
+await bootYield();
 const worldApi = { clock: worldClock, look: WORLD, celestial, skyLook, saveLook: saveWorldLook, applyTone };
 
 await bootYield();
 // ---- Mondes éditables et éditeur de niveau (F2) ----
 // Static meshes of the gallery: where placed objects land when clicked.
+await bootYield();
 let _hallSurf = null;
 function hallSurfaces() {
   if (_hallSurf) return _hallSurf;
@@ -8516,6 +9611,7 @@ function hallSurfaces() {
   for (const c of scene.children) walk(c);
   return _hallSurf;
 }
+await bootYield();
 const hallWorld = makeWorld({
   title: 'GALERIE', fileName: 'world-hall', storageKey: 'ingaWorld:hall:piliers', camSpeed: 18,
   isles, props: hallProps, propsRoot: hallPropsRoot, presets: islePresets, surfaces: hallSurfaces,
@@ -8526,15 +9622,18 @@ const hallWorld = makeWorld({
     set: (p) => { for (const k of Object.keys(ATMOS_DEFAULTS)) if (k in p) atmos[k] = p[k]; applyAtmos(); },
   },
 });
-hallWorld.load(hallWorld.initialDoc());
+await hallWorld.loadAsync(hallWorld.initialDoc(), bootYield);
 await bootYield();
 // ---- Vie autour des îles : oiseaux et brouillard ----
 // Construits d'après l'archipel de la galerie (refaits s'il change).
+await bootYield();
 const birds = createBirds({ scene, lite: LITE });
+await bootYield();
 const islandFog = createIslandFog({ scene, lite: QUALITY === 'low' });
 // Atmosphère des îles (ombres des îles sur les nuages, perspective aérienne) :
 // LÉGER, MOYEN, ÉLEVÉ.
 setAtmoQuality({ low: 0, medium: 1, high: 2 }[QUALITY] ?? 1);
+await bootYield();
 let atmoIsles = null; // îles à transmettre à l'atmosphère (après chaque reconstruction)
 function rebuildIslandLife() {
   const isl = (hallWorld.doc().isles?.islands || []).map((d) => ({ x: d.x || 0, y: d.y || 0, z: d.z || 0, radius: d.radius || (d.kind === 'gallery' ? 30 : 20), depth: d.depth || 60 }));
@@ -8548,7 +9647,9 @@ await bootYield();
 // Jardinières de béton dans la galerie, plus toutes les touffes des bords du
 // plafond (HANG_ANCHORS). Elles poussent sur leur propre horloge : dès
 // l'entrée, et tant que l'on reste dans la galerie, jusqu'aux fleurs.
+await bootYield();
 const hangingPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: QUALITY === 'high', planterMat: benchMat() });
+await bootYield();
 const PLANTERS = [[-6.8, 1.6], [-6.8, 9.6], [6.8, 8.2], [-6.8, 15.2], [6.8, 13.8], [-1.2, 12.4, 0]].slice(0, QUALITY === 'low' ? 3 : 6);
 hangingPlants.build([
   ...PLANTERS.map(([x, z, rot = Math.PI / 2]) => ({ x, z, rot, planter: true, ceil: HALL.wallTop, y: HALL.wallTop - 2.1 - Math.random() * 0.6 })),
@@ -8556,20 +9657,27 @@ hangingPlants.build([
 ]);
 // Croissance : 0 → 1,12 en PLANT_GROW_S secondes de présence (les fleurs
 // éclosent sur la fin).
+await bootYield();
 const PLANT_GROW_S = 75;
+await bootYield();
 let plantClock = 0;
 // Graminées : dans le ruisseau de l'entrée (plus serrées vers la salle) et
 // de part et d'autre du pont d'entrée, dans le canal : elles l'encadrent.
+await bootYield();
 const reeds = createReeds({ scene, lite: QUALITY === 'low' });
+await bootYield();
 {
   const T = [], wy = CANAL_WATER_Y - 0.12;
+  await bootYield();
   for (let z = ENTRY.z0 + 0.8; z < HALL.doorZ - 0.2; z += 0.9 + Math.random() * 0.8) {
     const near = (z - ENTRY.z0) / (HALL.doorZ - ENTRY.z0);
     if (Math.random() < 0.35 + near * 0.6) T.push({ x: ENTRY.chX0 + 0.15 + Math.random() * (ENTRY.chX1 - ENTRY.chX0 - 0.3), y: wy, z, n: 14 + near * 16, h: 1.0 + near * 0.6, r: 0.14 });
   }
+  await bootYield();
   for (const sx of [-1, 1]) for (let k = 0; k < 4; k++) {
     T.push({ x: sx * (1.75 + k * 0.55 + Math.random() * 0.2), y: wy, z: HALL.doorZ + 0.25 + Math.random() * (CHANNEL.iz0 - HALL.doorZ - 0.5), n: 22 - k * 3, h: 1.6 - k * 0.15, r: 0.2 });
   }
+  await bootYield();
   reeds.build(T);
 }
 // Murs moussus : le couloir d'entrée (coulures du plafond, mousse au pied
@@ -8583,11 +9691,13 @@ setGalleryMoss({
 // Lierre à la sortie du ruisseau : il pousse depuis l'eau, très lentement
 // (sa propre horloge, un quart d'heure de présence), et reste bas pour ne
 // jamais gagner les tableaux.
+await bootYield();
 const ivyPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: false, planterMat: benchMat() });
 ivyPlants.build([
   { ivy: true, x: ENTRY.x1 + 1.3, y: CANAL_WATER_Y, z: HALL.doorZ + 0.003, tx: 1, tz: 0, nx: 0, nz: 1, width: 1.8, height: 1.3, stems: 9 },
   { ivy: true, x: ENTRY.x1 - 0.003, y: CANAL_WATER_Y, z: HALL.doorZ - 1.7, tx: 0, tz: 1, nx: -1, nz: 0, width: 1.8, height: 1.0, stems: 7 },
 ]);
+await bootYield();
 const IVY_GROW_S = 900;
 
 // Un nouvel archipel (graine) : remplace les îles de la galerie, garde le brouillon.
@@ -8609,15 +9719,17 @@ function sendIslandToHall(def, api) {
   try { localStorage.setItem(hallWorld.storageKey, JSON.stringify(hallWorld.doc())); } catch { /* quota */ }
   api.toast(`« ${d.name || 'Île'} » ajoutée à la galerie (brouillon), devant la terrasse : placez-la avec l'éditeur de la galerie`);
 }
+await bootYield();
 const labWorld = makeWorld({
   title: 'ATELIER DES ÎLES', fileName: 'world-isles', storageKey: 'ingaWorld:isles', camSpeed: 25, restoreCamera: false,
   isles: labIsles, props: labProps, propsRoot: labPropsRoot, presets: islePresets,
   defaultDoc: () => ({ version: 1, isles: defaultLabDoc(), props: [] }),
   extraIslandActions: (id, W) => [{ label: '➜ Envoyer vers la galerie', title: 'Copier cette île dans le niveau galerie', run: (api) => sendIslandToHall(W.get('island', id), api) }],
 });
-labWorld.load(labWorld.initialDoc());
+await labWorld.loadAsync(labWorld.initialDoc(), bootYield);
 isles.setEnv({}, false); // the gallery's island lighting is the active one
 const levelWorld = () => (level === 'hall' ? hallWorld : level === 'isles' ? labWorld : null);
+await bootYield();
 const editor = createEditor({
   renderer, camera, scene,
   onOpen: () => { for (const k in keys) keys[k] = false; devMenuSuppress = performance.now(); },
@@ -8635,11 +9747,14 @@ function toggleEditor() {
   editor.open(w);
 }
 // Small transient note at the top of the screen (outside the editor).
+await bootYield();
 const _note = document.createElement('div');
 _note.style.cssText = 'position:fixed;left:50%;top:22px;transform:translateX(-50%);z-index:35;background:#121614ee;color:#e6e9e3;border:1px solid #ffffff1c;padding:8px 14px;border-radius:20px;font:12px "DM Sans",sans-serif;opacity:0;transition:opacity .2s;pointer-events:none';
 document.body.append(_note);
+await bootYield();
 let _noteT = 0;
 function flashNote(msg) { _note.textContent = msg; _note.style.opacity = '1'; clearTimeout(_noteT); _noteT = setTimeout(() => { _note.style.opacity = '0'; }, 2400); }
+await bootYield();
 let islesForcedGod = false;
 
 function setLevel(lv) {
@@ -8753,10 +9868,14 @@ await bootYield();
 // viennent de la géométrie du domaine, par rayons (accélérés par BVH sur les
 // îles, qui ont beaucoup de triangles). T à nouveau : retour à la caméra du
 // domaine (orbite, vol libre, éditeur).
+await bootYield();
 const _wRay = new THREE.Raycaster();
 _wRay.firstHitOnly = true;
+await bootYield();
 const _wO = new THREE.Vector3(), _wD = new THREE.Vector3(0, -1, 0);
+await bootYield();
 const walkSpawn = new THREE.Vector3();
+await bootYield();
 let walkMeshes = [];
 function collectWalkMeshes() {
   const root = level === 'beton' ? betonRoot : level === 'isles' ? labIsles.root : null;
@@ -8785,6 +9904,7 @@ function domainGround(x, z) {
   return { y: h ? h.point.y : -1e4, surface: 'stone' };
 }
 // Un mur à hauteur de poitrine ou de tête barre le chemin.
+await bootYield();
 const _wT = new THREE.Vector3();
 function domainOccupy(x, z) {
   const feet = camera.position.y - 1.58;
@@ -8848,6 +9968,7 @@ window.addEventListener('keydown', (e) => {
   if (WALK_LEVELS.includes(level)) setWalk(!walkMode);
 });
 
+await bootYield();
 const WALK = {
   corridorHalf: ENTRY.x1 - 0.3,
   corridorZMin: ENTRY.z0 + 0.4,
@@ -8931,15 +10052,24 @@ function canOccupy(x, z, free = false) {
   return onBridge || onFloor || onDoor || onBalcony || onExt;
 }
 
+await bootYield();
 let yaw = Math.PI, pitch = 0, verticalVelocity = 0, grounded = true, started = false, activeWork = null;
 // What's underfoot in the hall: 'stone' (marble/concrete), 'moss', 'water'.
+await bootYield();
 let playerSurface = 'stone', playerInWater = false, playerSpeed = 0, _prevStepX = 0, _prevStepZ = 0;
+await bootYield();
 const keys = {};
+await bootYield();
 const movement = { x: 0, y: 0 };
+await bootYield();
 const hint = document.querySelector('#hint');
+await bootYield();
 const panel = document.querySelector('#artPanel');
+await bootYield();
 const move = new THREE.Vector2();
+await bootYield();
 const _fishPos = new THREE.Vector3();
+await bootYield();
 const _godVel = new THREE.Vector3(), _godWant = new THREE.Vector3(); // vol libre
 const _walkVel = new THREE.Vector3(), _walkWant = new THREE.Vector3(); // marche
 let joyRun = false; // téléphone : joystick poussé au bout un moment → on presse le pas
@@ -8964,12 +10094,23 @@ function applyCamBob(dt) {
   return true;
 }
 function unapplyCamBob() { camera.position.y -= camBob.y; camera.rotation.z -= camBob.roll; }
+await bootYield();
 const _fishAhead = new THREE.Vector3();
+await bootYield();
 const _fishPerp = new THREE.Vector3();
+await bootYield();
 const _fishQ = new THREE.Quaternion();
 
 function enter(fadeDelay = 0) {
   if (!bootDone) { bootWaiters.push(() => enter(fadeDelay)); return; }
+  if (!loopOn) {
+    loopOn = true;
+    // Compiler seulement (ne dessine rien) ; la première image vient de la
+    // boucle, avec tous ses réglages à jour.
+    if (!warmed) { warmed = true; try { renderer.compile(scene, camera); } catch { /* compilés au premier rendu */ } }
+    clock.getDelta(); // pas de saut de temps après la préparation
+    animate();
+  }
   // On entre dans la galerie à l'aube : le jour se lève.
   worldClock.state.hour = DAWN_HOUR;
   const intro = document.querySelector('#intro');
@@ -9004,7 +10145,11 @@ document.addEventListener('keyup', (e) => {
   if (e.code === 'KeyE') releasePrompt(true);
 });
 renderer.domElement.addEventListener('click', () => {
-  if (started && !freeMouse() && matchMedia('(pointer:fine)').matches && !panel.matches(':hover')) renderer.domElement.requestPointerLock?.();
+  if (started && !freeMouse() && matchMedia('(pointer:fine)').matches && !panel.matches(':hover')) {
+    try { renderer.domElement.requestPointerLock?.()?.catch?.(() => { lockRefused = true; }); } catch { lockRefused = true; }
+    // Refus silencieux (certains aperçus intégrés) : pas de verrou après un instant.
+    setTimeout(() => { if (!document.pointerLockElement && started && !freeMouse()) lockRefused = true; }, 400);
+  }
 });
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement === renderer.domElement) {
@@ -9012,8 +10157,48 @@ document.addEventListener('mousemove', (e) => {
     pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0021));
   }
 });
+// ---- Regard sans verrouillage de la souris ----
+// Certains navigateurs refusent de verrouiller la souris (aperçu intégré de
+// VS Code, pages dans un cadre…) : la souris sortait du cadre et l'on ne
+// pouvait pas se retourner. Dans ce cas : clic gauche maintenu + glisser pour
+// regarder (la page suit la souris même hors du cadre tant que le bouton est
+// tenu), et au bord du cadre, la vue continue de tourner de ce côté.
+await bootYield();
+let lockRefused = false;
+await bootYield();
+const mouseLook = { id: null, x: 0, edge: 0 };
+document.addEventListener('pointerlockerror', () => { lockRefused = true; });
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse' || e.button !== 0 || !started || freeMouse() || document.pointerLockElement) return;
+  if (!lockRefused && !inFrame()) return; // le verrouillage normal s'en charge
+  mouseLook.id = e.pointerId; mouseLook.x = e.clientX;
+  renderer.domElement.setPointerCapture(e.pointerId);
+  renderer.domElement.style.cursor = 'grabbing';
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== mouseLook.id || document.pointerLockElement) return;
+  yaw -= e.movementX * 0.0032;
+  pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0032));
+  mouseLook.x = e.clientX;
+});
+await bootYield();
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) renderer.domElement.addEventListener(t, (e) => {
+  if (e.pointerId !== mouseLook.id) return;
+  mouseLook.id = null; mouseLook.edge = 0;
+  renderer.domElement.style.cursor = '';
+});
+function inFrame() { try { return window.self !== window.top; } catch { return true; } }
+// Chaque image : au bord du cadre (ou au-delà), bouton tenu, la vue tourne.
+function mouseEdgeTurn(dt) {
+  if (mouseLook.id === null || document.pointerLockElement) return;
+  const W = innerWidth, m = Math.max(28, W * 0.05);
+  const want = mouseLook.x < m ? 1 : mouseLook.x > W - m ? -1 : 0;
+  mouseLook.edge += (want - mouseLook.edge) * Math.min(1, dt * 6);
+  yaw += mouseLook.edge * 2.4 * dt;
+}
 await bootYield();
 // ---- S'asseoir sur un banc ----
+await bootYield();
 let seated = null; // { seat, px, pz }
 function nearestSeat() {
   let best = null, bd = 1.5;
@@ -9043,10 +10228,13 @@ function standUp() {
   if (avatar.ready) { avatar.play('Sitting_Exit'); tpAnim = 'Sitting_Exit'; tpActUntil = performance.now() + 900; }
 }
 // God mode: free flight, no collision, no gravity. Space/C climb and dive.
+await bootYield();
 let godMode = false;
 // Saut « plume » : on monte franchement (~1,9 m), puis on redescend
 // doucement, en planant (voir la gravité dans la marche).
+await bootYield();
 const JUMP_V = 6.0, FLOAT_FALL = 1.9;
+await bootYield();
 let jumpFloat = false;
 function jump() { if (seated) { standUp(); return; } if (godMode || !grounded || !started) return; verticalVelocity = JUMP_V; grounded = false; jumpFloat = true; }
 document.querySelector('#jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
@@ -9057,12 +10245,17 @@ await bootYield();
 // arrière : marcher ; gauche / droite : la vue tourne dans cette direction.
 // La caméra est entièrement automatique : pas de regard libre au doigt, le
 // regard reste à l'horizontale.
+await bootYield();
 const TOUCH_UI = matchMedia('(pointer:coarse)').matches;
+await bootYield();
 const joy = document.querySelector('#joystick');
+await bootYield();
 const knob = document.querySelector('#knob');
+await bootYield();
 const JOY_R = 44; // course du plot (px)
 const JOY_DEAD = 0.1; // zone morte : le pouce posé ne fait pas dériver
 let joyId = null, joyCx = 0, joyCy = 0, joyT0 = 0, joyMaxD = 0, joyEdge = 0, turnVel = 0;
+await bootYield();
 const joyTarget = { x: 0, y: 0 };
 function joyPlace(x, y) {
   joyCx = x; joyCy = y;
@@ -9121,6 +10314,7 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
 renderer.domElement.addEventListener("pointermove", (e) => {
   if (e.pointerId === joyId) joyUpdate(e);
 });
+await bootYield();
 for (const t of ["pointerup", "pointercancel"]) renderer.domElement.addEventListener(t, (e) => {
   if (e.pointerId === joyId) resetJoy(e);
 });
@@ -9168,7 +10362,9 @@ function interact() {
 
 // Interaction prompt feel: holding E (or a finger on the prompt) contracts
 // it slightly; releasing triggers the action with a soft click.
+await bootYield();
 let promptHeld = false;
+await bootYield();
 const nearDoorNow = () => level === 'hall' && camera.position.distanceTo(door.pos) < 3.4;
 function pressPrompt() {
   if (!hint.classList.contains('visible')) return;
@@ -9188,6 +10384,7 @@ function releasePrompt(fire) {
 // Soft UI click synthesised on the fly: a short muted tick (filtered noise)
 // over a low, quickly damped "tock". Its own tiny audio context, so it works
 // whether or not the ambient sound is switched on.
+await bootYield();
 let uiCtx = null;
 // Concrete cracking: a few dry crackles, one sharp snap, a short gritty
 // rumble of falling grains and a dull low thud. Synthesised on the fly.
@@ -9195,6 +10392,7 @@ let uiCtx = null;
 // filtered noise that is born when you grab the arrow, swells and opens up
 // (higher, brighter, a faint whistle) as the fissure grows, and exhales
 // softly when the gallery opens. No impact, no crunch.
+await bootYield();
 const windRush = (() => {
   let src = null, bp = null, whistle = null, wg = null, g = null;
   const ctx = () => { if (!uiCtx) uiCtx = new (window.AudioContext || window.webkitAudioContext)(); if (uiCtx.state === 'suspended') uiCtx.resume(); return uiCtx; };
@@ -9348,7 +10546,9 @@ await bootYield();
 // drips, fish swishes and splashes. Each bus is steered every frame by
 // where you stand: deep in the hall, near the glass bay, on the terrace or
 // down in the valley. Started by the first touch on the entry arrow.
+await bootYield();
 let audioCtx = null;
+await bootYield();
 const AUD = {};
 function noiseBuffer(ctx, seconds, brown = false) {
   const n = Math.floor(ctx.sampleRate * seconds), b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0);
@@ -9670,6 +10870,7 @@ function wadeStep(side) {
     o.connect(og).connect(AUD.steps); o.start(td); o.stop(td + 0.08);
   }
 }
+await bootYield();
 const stepState = { prev: new THREE.Vector3(), acc: 0, side: 1, init: false };
 // Per-frame mix: where are we?
 function updateAudio(dt, t) {
@@ -9745,25 +10946,34 @@ function updateAudio(dt, t) {
   } else if (!grounded) stepState.acc = 0.5;
 }
 
+await bootYield();
 const clock = new THREE.Clock();
+await bootYield();
 let t = 0;
 await bootYield();
 // ---- Résolution dynamique + compteur d'images -------------------------------
 // Toutes les ~1,5 s : si on tombe sous 40 i/s, la résolution interne baisse ;
 // au-dessus de 57 i/s elle remonte, dans les bornes du préréglage.
+await bootYield();
 let frameCount = 0;
+await bootYield();
 let fpsFrames = 0;
+await bootYield();
 let fpsT0 = 0;
+await bootYield();
 let fpsNow = 0;
 // Images par seconde, discrètes et en continu (galerie et domaines).
+await bootYield();
 const fpsEl = document.createElement('div');
 fpsEl.id = 'fps';
 document.querySelector('#hud').append(fpsEl);
+await bootYield();
 let fpsAcc = 0, fpsN = 0;
 function fpsTick(dt) {
   fpsAcc += dt; fpsN++;
   if (fpsAcc >= 0.5) { fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} i/s`; fpsAcc = 0; fpsN = 0; }
 }
+await bootYield();
 const QUALITY_LABEL = { low: 'LÉGER', medium: 'MOYEN', high: 'ÉLEVÉ' };
 
 await bootYield();
@@ -9777,10 +10987,14 @@ await bootYield();
 //            TOUCHES, RÉGLAGES, INFOS ;
 //   H      — aide des touches du domaine, en bas à gauche ;
 //   X      — galerie : visite ↔ créatif.
+await bootYield();
 const plantsUrl = (page = '') => import.meta.env.BASE_URL + 'plants/' + page;
+await bootYield();
 const PLANT_PAGES = [['', 'L-systèmes'], ['vines.html', 'Liane'], ['leaf.html', 'Feuille qui sèche'], ['cells.html', 'Cellules']];
+await bootYield();
 const K = (...ks) => ks.map((k) => `<kbd>${k}</kbd>`).join(' ');
 // can : ce qu'on peut changer dans le domaine — [quoi, comment].
+await bootYield();
 const STATIONS = [
   { id: 'hall', name: 'GALERIE', desc: 'Le lieu d\'exposition : on y place les travaux finis des domaines.',
     can: [
@@ -9839,9 +11053,13 @@ const STATIONS = [
       ['Revenir ici', 'lien « INGA gallery »'],
     ] },
 ];
+await bootYield();
 const stationOf = (id) => STATIONS.find((s) => s.id === id);
+await bootYield();
 const typingIn = (e) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
+await bootYield();
 const finePointer = matchMedia('(pointer:fine)').matches;
+await bootYield();
 const modeName = () => (level === 'hall' ? (creative ? 'CRÉATIF' : 'VISITE') : '');
 function goStation(id) {
   const s = stationOf(id);
@@ -9876,6 +11094,7 @@ function setCreative(on) {
 }
 // Galerie en visite : les touches de création expliquent comment créer au
 // lieu d'agir. Capture : avant les outils, les panneaux et le vol libre.
+await bootYield();
 const CREATIVE_KEYS = ['KeyB', 'KeyF', 'KeyV', 'KeyG', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'];
 window.addEventListener('keydown', (e) => {
   if (!started || editor.isOpen || typingIn(e) || menuIsOpen() || sw.open) return;
@@ -9951,17 +11170,25 @@ function keyLine() {
     }[level] || [];
   return [...first, [K('Tab'), 'domaines'], [K('H'), 'aide']];
 }
+await bootYield();
 const keyGroupsHtml = (groups) => groups.map(([title, rows]) => `<div class="kg"><b>${title}</b><div class="kg-rows">${rows.map(([k, l]) => `<span class="kg-k">${k}</span><span>${l}</span>`).join('')}</div></div>`).join('');
+await bootYield();
 const canHtml = (s, max = 99) => `<ul class="can">${s.can.slice(0, max).map(([what, how]) => `<li><span>${what}</span><em>${how}</em></li>`).join('')}</ul>`;
 
 await bootYield();
 // ---- HUD : domaine, mode, bouton MENU, aide H ----
+await bootYield();
 const stationChip = document.querySelector('#station');
+await bootYield();
 const creaBtn = document.querySelector('#creaBtn');
+await bootYield();
 const helpEl = document.querySelector('#help');
+await bootYield();
 let helpOpen = false;
 try { const v = localStorage.getItem('ingaHelp'); if (v !== null) helpOpen = v === '1'; } catch { /* stockage indisponible */ }
+await bootYield();
 let hudSig = '';
+await bootYield();
 let arrivedOnce = false;
 function hudTick() {
   if (started && !arrivedOnce) { arrivedOnce = true; arrivalCard(level); }
@@ -9993,9 +11220,11 @@ window.addEventListener('keydown', (e) => {
 
 await bootYield();
 // ---- Carte d'arrivée : ce qu'on peut faire ici (première visite) ----
+await bootYield();
 const arrival = document.createElement('div');
 arrival.className = 'arrival';
 document.body.append(arrival);
+await bootYield();
 let arrivalT = 0;
 function arrivalCard(id, force = false) {
   const s = stationOf(id);
@@ -10013,13 +11242,20 @@ await bootYield();
 // ---- Sélecteur de domaines (Tab) ----
 // Il ne libère pas la souris : on continue de marcher, 1–6 ou ← → Entrée
 // choisissent ; l'aperçu dit ce qu'on peut faire dans le domaine visé.
+await bootYield();
 const sw = { open: false, sel: 0 };
+await bootYield();
 {
   const box = document.createElement('div');
+  await bootYield();
   box.className = 'isw';
+  await bootYield();
   box.innerHTML = '<div class="isw-row"></div><div class="isw-prev"></div><div class="isw-hint"></div>';
+  await bootYield();
   document.body.append(box);
+  await bootYield();
   const [row, prev, hint] = box.children;
+  await bootYield();
   const items = STATIONS.map((s, i) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -10030,6 +11266,7 @@ const sw = { open: false, sel: 0 };
     row.append(b);
     return b;
   });
+  await bootYield();
   const paint = () => {
     items.forEach((b, i) => {
       b.classList.toggle('here', STATIONS[i].id === level);
@@ -10038,6 +11275,7 @@ const sw = { open: false, sel: 0 };
     const s = STATIONS[sw.sel];
     prev.innerHTML = `<div class="arr-h"><b>${s.name}${s.id === level ? ' · ici' : ''}</b><span>${s.desc}</span></div>${canHtml(s, 5)}`;
   };
+  await bootYield();
   sw.show = () => {
     if (sw.open) return;
     sw.open = true;
@@ -10047,14 +11285,17 @@ const sw = { open: false, sel: 0 };
     arrival.classList.remove('open');
     box.classList.add('open');
   };
+  await bootYield();
   sw.hide = () => { sw.open = false; box.classList.remove('open'); };
   function pick(i) {
     const s = STATIONS[i];
     sw.hide();
     if (s) goStation(s.id);
   }
+  await bootYield();
   stationChip.addEventListener('click', (e) => { e.stopPropagation(); if (sw.open) sw.hide(); else sw.show(); });
   // Capture : avant les outils (1–9), le saut (Espace) et le reste.
+  await bootYield();
   window.addEventListener('keydown', (e) => {
     if (!started || editor.isOpen || typingIn(e)) return;
     if (!sw.open) {
@@ -10071,26 +11312,42 @@ const sw = { open: false, sel: 0 };
     else used = false;
     if (used) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
+  await bootYield();
   window.addEventListener('pointerdown', (e) => { if (sw.open && !box.contains(e.target) && e.target !== stationChip) sw.hide(); });
 }
 
 await bootYield();
 // ---- Menu (Échap) ----
+await bootYield();
 let menuIsOpen = () => false;
+await bootYield();
 {
   const mk = (tag, cls, parent, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; if (parent) parent.append(e); return e; };
+  await bootYield();
   const dm = mk('div', 'im', document.body);
+  await bootYield();
   const boxEl = mk('div', 'im-box', dm);
+  await bootYield();
   const head = mk('div', 'im-head', boxEl);
+  await bootYield();
   const titleEl = mk('div', 'im-title', head);
+  await bootYield();
   const resume = mk('button', 'im-btn prim', head, `REPRENDRE ${finePointer ? '<kbd>Échap</kbd>' : '×'}`);
+  await bootYield();
   resume.addEventListener('click', () => closeMenu());
+  await bootYield();
   const tabsEl = mk('div', 'im-tabs', boxEl);
+  await bootYield();
   const body = mk('div', 'im-body', boxEl);
+  await bootYield();
   dm.addEventListener('pointerdown', (e) => { if (e.target === dm) closeMenu(); });
+  await bootYield();
   const sec = (txt) => mk('div', 'im-sec', body, txt);
+  await bootYield();
   const note = (txt, parent = body) => mk('div', 'im-note', parent, txt);
+  await bootYield();
   const btn = (parent, label, on, cls = '') => { const b = mk('button', 'im-btn ' + cls, parent, label); b.type = 'button'; b.addEventListener('click', on); return b; };
+  await bootYield();
   const slider = (parent, label, min, max, step, get, set) => {
     const w = mk('div', 'im-sl', parent);
     const lab = mk('div', '', w);
@@ -10101,6 +11358,7 @@ let menuIsOpen = () => false;
     inp.addEventListener('input', () => { val.textContent = (+inp.value).toFixed(2); set(+inp.value); });
     return () => { inp.value = get(); val.textContent = (+get()).toFixed(2); };
   };
+  await bootYield();
   const check = (parent, label, get, set) => {
     const lab = mk('label', 'im-ck', parent);
     const inp = mk('input', '', lab);
@@ -10110,20 +11368,29 @@ let menuIsOpen = () => false;
     return () => { inp.checked = !!get(); };
   };
 
+  await bootYield();
   const TABS = [['stations', 'DOMAINES'], ['monde', 'MONDE'], ['guide', 'GUIDE'], ['keys', 'TOUCHES'], ['render', 'RÉGLAGES'], ['info', 'INFOS']];
+  await bootYield();
   let tab = 'stations';
+  await bootYield();
   try { const v = localStorage.getItem('ingaMenuTab'); if (TABS.some(([id]) => id === v)) tab = v; } catch { /* stockage indisponible */ }
+  await bootYield();
   const tabBtns = new Map();
+  await bootYield();
   const setTab = (id) => { tab = id; try { localStorage.setItem('ingaMenuTab', id); } catch { /* quota */ } render(); };
+  await bootYield();
   for (const [id, label] of TABS) {
     const b = mk('button', 'im-tab', tabsEl, label);
     b.addEventListener('click', () => setTab(id));
     tabBtns.set(id, b);
   }
+  await bootYield();
   let refreshers = [];
+  await bootYield();
   let infoTimer = 0;
 
   // Each panel tool listens for its own key: a click replays that key.
+  await bootYield();
   const pressKey = (code) => { closeMenu(false); setTimeout(() => window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true })), 30); };
   function renderStations() {
     sec('OÙ ALLER');
@@ -10305,7 +11572,9 @@ let menuIsOpen = () => false;
   }
 
   // Occlusion ambiante : assombrit les creux et les angles. Réglages gardés.
+  await bootYield();
   const AO = { on: true, strength: 1.1, radius: 0.9 };
+  await bootYield();
   try { Object.assign(AO, JSON.parse(localStorage.getItem('ingaAO')) || {}); } catch { /* réglages illisibles */ }
   function applyAO() {
     if (!gtaoPass) return;
@@ -10313,9 +11582,12 @@ let menuIsOpen = () => false;
     gtaoPass.updateGtaoMaterial({ scale: AO.strength, radius: AO.radius });
     try { localStorage.setItem('ingaAO', JSON.stringify(AO)); } catch { /* quota */ }
   }
+  await bootYield();
   applyAO();
 
+  await bootYield();
   let dmOpen = false;
+  await bootYield();
   menuIsOpen = () => dmOpen;
   function openMenu() {
     if (!started) return;
@@ -10338,12 +11610,15 @@ let menuIsOpen = () => false;
     }
   }
   // Fumée, îles et autres pages gèrent eux-mêmes la souris.
+  await bootYield();
   const leaveTo = (id) => { const s = stationOf(id); closeMenu(!s?.href && id !== 'smoke' && id !== 'beton' && id !== 'isles'); goStation(id); };
+  await bootYield();
   document.querySelector('#menuBtn').addEventListener('click', (e) => { e.stopPropagation(); if (dmOpen) closeMenu(); else openMenu(); });
   // Escape inside pointer lock never reaches keydown: the browser only
   // releases the lock. Catch that release and open the menu — unless the
   // unlock came from a panel (suppress window), the Tab selector was up, or
   // another tool is open.
+  await bootYield();
   document.addEventListener('pointerlockchange', () => {
     if (document.pointerLockElement || !started || dmOpen || editor.isOpen || fogBrush.open || smokeSrcUI.open || builder.ui.open) return;
     if (sw.open) { sw.hide(); return; }
@@ -10354,6 +11629,7 @@ let menuIsOpen = () => false;
   // Capture phase: runs before the art-panel Escape handler, so an open
   // panel swallows this Escape instead of also opening the menu. While the
   // menu is open, the game gets no keys at all.
+  await bootYield();
   window.addEventListener('keydown', (e) => {
     if (dmOpen) {
       if (typingIn(e)) return;
@@ -10378,6 +11654,7 @@ let menuIsOpen = () => false;
   }, true);
 }
 
+await bootYield();
 let scaleLock = 0; // dev : résolution figée pour les mesures (window.__inga.setScale)
 function adaptResolution(now) {
   fpsFrames++;
@@ -10412,7 +11689,9 @@ function adaptResolution(now) {
   } else slowWindows = 0;
   for (let i = 0; i < shedLevel; i++) SHED[i]();
 }
+await bootYield();
 let shedLevel = 0, slowWindows = 0;
+await bootYield();
 const SHED = [
   () => { if (gtaoPass) gtaoPass.enabled = false; },
   () => { if (fogPass) fogPass.enabled = false; },
@@ -10421,7 +11700,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { camBob, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 function animate() {
   requestAnimationFrame(animate);
@@ -10819,6 +12098,7 @@ function animate() {
     const forward = (keys.KeyW || keys.KeyZ || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + movement.y;
     // Téléphone : le joystick latéral tourne la vue (touchCamera) au lieu de pas chassés.
     touchCamera(dt);
+    mouseEdgeTurn(dt);
     const sideways = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.KeyQ || keys.ArrowLeft ? 1 : 0) + (TOUCH_UI && !godMode ? 0 : movement.x);
     move.set(sideways, forward);
     if (move.length() > 1) move.normalize();
@@ -10976,16 +12256,26 @@ function animate() {
     });
   }
 }
-// Fin de la construction : les shaders sont compilés avant l'entrée (sinon
-// le premier pas dans la galerie gèle le temps de les compiler), puis on
-// ouvre si le visiteur a déjà glissé la flèche.
+// Fin de la construction. Rien n'est dessiné derrière l'accueil (personne
+// ne le voit, et la toute première image — qui compile tous les shaders —
+// gelait l'accueil près de 2 s). Cette préparation se fait à l'entrée
+// (warmUp, appelé par enter) : la fissure est ouverte, le souffle joue, le
+// fondu de l'accueil est animé par le compositeur.
 await bootYield();
-try {
-  if (renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(scene, camera);
-  else renderer.compile(scene, camera);
-} catch { /* compilés au premier rendu */ }
 bootDone = true;
-animate();
+// Pendant que le visiteur est encore sur l'accueil : les shaders se
+// préparent un objet à la fois, entre deux images (Firefox les compile un par
+// un et gèle pendant ce temps : mieux vaut de petits morceaux maintenant
+// qu'un grand bloc à l'entrée).
+(async () => {
+  const parts = [];
+  scene.traverseVisible((o) => { if (o.material) parts.push(o); });
+  for (const o of parts) {
+    if (loopOn) return;
+    try { renderer.compile(o, camera, scene); } catch { /* au premier rendu */ }
+    await nextFrame();
+  }
+})();
 for (const f of bootWaiters.splice(0)) f();
 hint.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hint.setPointerCapture?.(e.pointerId); pressPrompt(); });
 hint.addEventListener('pointerup', (e) => {
