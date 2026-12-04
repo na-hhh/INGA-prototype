@@ -569,7 +569,10 @@ function getKit(lite) {
     t.needsUpdate = true;
     return t;
   })();
-  const bush = bushGeometry(1, 5), nearBush = bushGeometry(1, 3), tree = treeGeometry(1, 5, 8);
+  // LÉGER (téléphones) : buissons et arbres des montagnes en boules de 20
+  // triangles au lieu de 80 — vus à plus de 100 m, la différence ne se voit
+  // pas, mais il y en a des dizaines de milliers.
+  const bush = bushGeometry(lite ? 0 : 1, 5), nearBush = bushGeometry(1, 3), tree = treeGeometry(lite ? 0 : 1, lite ? 3 : 5, 8);
   nightTint(fallMat, 'gl_FragColor = vec4( vec3( 0.93, 0.96, 0.98 ), a * 0.88 );', 'gl_FragColor = vec4( vec3( 0.93, 0.96, 0.98 ) * uDayTint, a * 0.88 );');
   KIT = { time, detailTex, ambU, makeRockMat, leafMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, nearBush, tree };
   return KIT;
@@ -1214,7 +1217,7 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       const curve = new THREE.CatmullRomCurve3(pts);
       const r = L.thickness * (0.7 + rnd() * 0.6);
       tubes.push(new THREE.TubeGeometry(curve, 40, r, 5, false));
-      const tufts = Math.round(span / 2.2);
+      const tufts = Math.round(span / (lite ? 4 : 2.2));
       for (let q = 0; q < tufts; q++) {
         const u = 0.04 + rnd() * 0.92, p = curve.getPoint(u);
         if (rnd() < 0.55 * L.moss) {

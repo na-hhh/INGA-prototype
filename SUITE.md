@@ -5,6 +5,35 @@ Dernière session : 22 novembre 2026. Prochaine étape : la 3 (textures en relie
 NAS d'une amie : il ne se met à jour que lorsqu'elle le reconstruit depuis
 `main` (l'action GitHub « Deploy » échoue faute de secrets Tailscale).
 
+## Fluidité (session du 4 décembre 2026)
+
+Mesuré sur la RTX 3060 Ti (Firefox, 1600×900) : la galerie tombait à 12 i/s
+en ÉLEVÉ. Causes et corrections :
+- 13 projecteurs des néons refaisaient leur ombre (rendu complet de la scène)
+  à chaque image, même de jour : ombres figées, rafraîchies une à la fois et
+  seulement néons allumés (`neonShadowLights`, main.js).
+- Plantes suspendues : un seul objet géant jamais écarté hors champ, feuilles
+  de 32 triangles → cases de 4 m (9 m en LÉGER) qui se masquent hors champ,
+  feuilles 8 triangles, perles 20, tiges 3 facettes (hangingPlants.js).
+- Roches scannées des îles : 65-110 k triangles chacune → simplifiées à 5 k au
+  chargement (meshoptimizer, scanRocks.js) ; boulder_01 (non simplifiable)
+  remplacé sur les îles.
+- SSR : la passe « métal » redessinait toute la scène pour le seul sol, et le
+  GTAO refaisait les normales du SSR → supprimés (réutilisation).
+- LÉGER : buissons/arbres des montagnes et touffes des lianes allégés.
+- Délestage automatique (adaptResolution) : résolution au minimum et < 40 i/s
+  → coupe GTAO, brouillard, bloom, SMAA, puis espace les ombres ; retient un
+  cran de qualité plus bas pour la visite suivante (`inga-quality-auto`).
+- Les ordinateurs démarrent en MOYEN (ÉLEVÉ dans le menu).
+Résultat : ÉLEVÉ ~30-38 i/s, MOYEN et LÉGER 60 i/s (plafond de l'écran).
+Reste lourd en ÉLEVÉ : les plantes suspendues (~1 M triangles par passe) et
+~1 000 appels de dessin (fusionner les petits objets statiques de la galerie).
+À vérifier sur un vrai téléphone.
+
+Aussi : orbe blanche devant la caméra retirée ; marche plus rapide et coulée,
+balancement de tête, saut plané (JUMP_V, FLOAT_FALL) ; joystick téléphone
+refait (tap bref = saut, poussé au bout = pas pressé).
+
 ## Le plan « lumière » en cours
 
 Proposé après une recherche (ombres, textures en relief, ciel, AO) et validé :

@@ -10,6 +10,7 @@
     "fetch-scans": "node plants/scripts/fetch-assets.mjs"
   },
   "dependencies": {
+    "meshoptimizer": "^0.22.0",
     "three": "~0.180.0",
     "three-mesh-bvh": "^0.9.18"
   },
