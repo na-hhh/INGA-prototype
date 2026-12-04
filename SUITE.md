@@ -5,6 +5,45 @@ Dernière session : 22 novembre 2026. Prochaine étape : la 3 (textures en relie
 NAS d'une amie : il ne se met à jour que lorsqu'elle le reconstruit depuis
 `main` (l'action GitHub « Deploy » échoue faute de secrets Tailscale).
 
+## PROCHAINE ÉTAPE — édition publique « galerie seule » (demandée le 4 décembre 2026)
+
+Beaucoup de gens ont accès au site : `main` ne doit plus montrer que la
+galerie finie. Tout le reste (fumée, béton, atelier des îles, plantes,
+outils, construction, éditeur) reste dans le prototype : c'est la base de
+travail, on ne supprime rien.
+
+**Ce que le visiteur peut faire (édition publique)** : marcher, sauter,
+regarder, s'asseoir, ouvrir la porte, voir et interagir avec les tableaux et
+ce qui est posé dans la galerie (boule du temps, etc.). Les îles restent
+visibles comme paysage par la baie.
+**Ce qu'il ne voit plus** : menu (Échap), sélecteur de domaines (Tab,
+1-2-3-4…), fumée (bac et fumée du hall), béton, atelier des îles, plantes,
+mode créatif (X), outils (1-9, B, F, V, G), éditeur (F2), troisième personne
+(T), vol libre, panneaux de réglage, pages /plants/. Pas de menu au
+lancement ; page d'accueil à confirmer avec Léandre (il a hésité : « même pas
+de page de présentation »).
+
+**Plan proposé (à valider)** : une seule base de code, deux éditions, pour que
+`main` et `inga-lele-dev` gardent le même code :
+- `npm run dev` → PROTOTYPE (tout, comme aujourd'hui) ;
+- `npm run build` → PUBLIC (ce que le NAS construit depuis `main`) ;
+- `npm run dev:public` pour tester l'édition publique en local ;
+- un drapeau `PUBLIC` (variable d'env. Vite `VITE_INGA_EDITION`) qui coupe
+  les commandes/menus ET évite de construire ce qui n'est pas la galerie
+  (fumée 3D + worker FFT, monde de l'atelier `labWorld`, domaine béton,
+  armes, mannequin…) → chargement plus rapide ; retirer les pages /plants/
+  des entrées de `vite.config.js` en public.
+
+Repérage déjà fait (src/main.js, numéros de ligne au 4 décembre) — gestionnaires
+de touches : F brouillard (~1202), T troisième personne (~6068, ~9992),
+outils 1-9 (~7281), béton P/R/1-9 (~9139), E/Échap/F2/G (~10156), X créatif
+et CREATIVE_KEYS (~11123-11142), Tab sélecteur (~11324), menu Échap
+(~11658, `openMenu`), entrée directe `/?station` (~12320).
+
+Aussi à faire : Léandre redémarre VS Code (l'aperçu intégré tournait sans
+carte graphique → rendu logiciel, tout le PC ramait ; dans Firefox c'est
+fluide).
+
 ## Fluidité (session du 4 décembre 2026)
 
 Mesuré sur la RTX 3060 Ti (Firefox, 1600×900) : la galerie tombait à 12 i/s
