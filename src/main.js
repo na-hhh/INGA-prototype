@@ -51,25 +51,18 @@ const QUALITY = (() => {
   try {
     const saved = localStorage.getItem('inga-quality');
     if (QUALITIES.includes(saved)) return saved;
-    // Choisi automatiquement lors d'une visite précédente trop lente (voir
-    // le délestage dans adaptResolution).
-    const auto = localStorage.getItem("inga-quality-auto");
-    if (QUALITIES.includes(auto)) return auto;
   } catch (e) { /* stockage indisponible */ }
   if (isCoarse) return 'low';
   // Détection du GPU : les puces intégrées (Intel Iris/UHD, rendu logiciel)
-  // partent en 'low', le reste en 'medium'.
+  // partent en 'low', le reste en 'high'.
   try {
     const gl = document.createElement('canvas').getContext('webgl');
     const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
     const gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '';
     if (/intel|iris|uhd|hd graphics|swiftshader|llvmpipe|software|mali|adreno/i.test(gpu)) return 'low';
   } catch (e) { /* pas d'info GPU */ }
-  if ((navigator.hardwareConcurrency || 8) <= 4) return 'low';
-  // Site public : on démarre en MOYEN, fluide sur la plupart des ordinateurs.
-  // ÉLEVÉ (reflets SSR, occlusion ambiante, brouillard raymarché) se choisit
-  // dans le menu ; il est mémorisé.
-  return 'medium';
+  if ((navigator.hardwareConcurrency || 8) <= 4) return 'medium';
+  return 'high';
 })();
 const LITE = QUALITY !== 'high';
 const Q = {
@@ -137,7 +130,7 @@ if (QUALITY !== 'low') {
 let renderScale = Math.min(devicePixelRatio, Q.maxScale);
 
 const app = document.querySelector('#app');
-app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Glissez le pouce pour marcher · touchez pour sauter</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p style="font-size:11px;opacity:.6">Œuvre provisoire — à remplacer par une création originale.</p></div>`;
+app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Posez le pouce et glissez pour marcher</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p style="font-size:11px;opacity:.6">Œuvre provisoire — à remplacer par une création originale.</p></div>`;
 
 const scene = new THREE.Scene();
 // ---- Instances découpées par zones (optimisation sans perte) ----------------
@@ -257,35 +250,6 @@ if (!LITE) {
   // dans cette cible), les reflets et le brouillard qui relisent la
   // profondeur se couvrent de franges concentriques à distance. 24 bits.
   ssrPass.beautyRenderTarget.depthTexture.type = THREE.UnsignedIntType;
-  // Passe « métal » (quels pixels reflètent) : à l'origine SSRPass redessine
-  // TOUTE la scène, chaque objet en noir sauf le sol en blanc — un rendu
-  // complet de plus par image, pour un seul objet. Ici on ne dessine que les
-  // objets réfléchissants, testés contre la profondeur déjà calculée par le
-  // rendu principal (partagée) : ce qui les cache reste noir.
-  {
-    const SSR_LAYER = 7;
-    const mt = ssrPass.metalnessRenderTarget;
-    mt.depthTexture = ssrPass.beautyRenderTarget.depthTexture;
-    mt.depthBuffer = true;
-    const on = new THREE.MeshBasicMaterial({ color: "white", depthWrite: false, depthFunc: THREE.LessEqualDepth, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, fog: false });
-    const _cc = new THREE.Color();
-    ssrPass._renderMetalness = function (r) {
-      const cc = r.getClearColor(_cc).clone(), ca = r.getClearAlpha(), ac = r.autoClear, bg = this.scene.background, fg = this.scene.fog, mask = this.camera.layers.mask;
-      r.setRenderTarget(mt);
-      r.autoClear = false;
-      r.setClearColor(0x000000, 0);
-      r.clear(true, false, false);
-      for (const o of this._selects) o.layers.enable(SSR_LAYER);
-      this.scene.background = null; this.scene.fog = null;
-      this.scene.overrideMaterial = on;
-      this.camera.layers.set(SSR_LAYER);
-      r.render(this.scene, this.camera);
-      this.camera.layers.mask = mask;
-      this.scene.overrideMaterial = null;
-      this.scene.background = bg; this.scene.fog = fg;
-      r.autoClear = ac; r.setClearColor(cc, ca);
-    };
-  }
   composer.addPass(ssrPass);
 } else {
   composer.addPass(new RenderPass(scene, camera));
@@ -296,12 +260,7 @@ const paintDecals = ssrPass ? createPaintDecals({ camera, depthTexture: () => ss
 if (paintDecals) composer.addPass(paintDecals.pass);
 let gtaoPass = null;
 if (!LITE) {
-  // Profondeur et normales : celles que le SSR vient de calculer (sinon le
-  // GTAO redessine toute la scène une fois de plus pour les mêmes normales).
-  // (Passées après la construction : le constructeur de GTAOPass plante si
-  // on les lui donne directement, three r180.)
   gtaoPass = new GTAOPass(scene, camera, innerWidth, innerHeight);
-  if (ssrPass) gtaoPass.setGBuffer(ssrPass.beautyRenderTarget.depthTexture, ssrPass.normalRenderTarget.texture);
   // Réglages d'origine d'inga-lele-dev (rendu plus doux, plus léger sur Intel).
   gtaoPass.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.6, thickness: 0.6, scale: 1.1 });
   gtaoPass.blendIntensity = 0.85;
@@ -715,8 +674,7 @@ if (Q.bloom) {
   composer.addPass(bloomPass);
 }
 composer.addPass(new OutputPass());
-let smaaPass = null;
-if (Q.smaa) { smaaPass = new SMAAPass(); composer.addPass(smaaPass); }
+if (Q.smaa) composer.addPass(new SMAAPass());
 
 // ---- Fog brush (F): paint fog density with a sphere, god mode (G) to fly ----
 const fogBrush = { open: false, radius: 12, strength: 4, dist: 18, btn: -1, dirty: false };
@@ -4163,6 +4121,9 @@ const artSpots = [];
   if (LITE) for (const a of artSpots) a.base = 1.35; // moins de spots : un peu plus forts
 }
 
+const essenceMat = new THREE.MeshBasicMaterial({ color: '#f1eee4', transparent: true, opacity: 0.18, depthWrite: false });
+const essence = sphere(0.075, 0, 0, 0, essenceMat, 24);
+essence.castShadow = false;
 
 // ---- Baie vitrée, balcon et extérieur ----
 // The north wall is a floor-to-ceiling glass bay (thin dark steel mullions,
@@ -7839,12 +7800,6 @@ function refreshSkyEnv() {
 const neonGroup = new THREE.Group();
 scene.add(neonGroup);
 const neons = [];
-// Ombres des projecteurs : elles ne sont PAS refaites à chaque image (treize
-// rendus complets de la scène de plus par image, même de jour, néons éteints :
-// c'était la première cause des saccades). Elles sont figées, et rafraîchies
-// une lumière à la fois, à tour de rôle, seulement quand les néons éclairent.
-const neonShadowLights = [];
-let neonShadowTurn = 0;
 {
   // Un néon : le tube (qui brille) et ses lumières (qui éclairent pour de
   // vrai). Chaque lumière garde sa force de base (userData.k).
@@ -7890,9 +7845,6 @@ let neonShadowTurn = 0;
       l.shadow.camera.far = 11;
       l.shadow.bias = -0.0004;
       l.shadow.normalBias = 0.03;
-      l.shadow.autoUpdate = false;
-      l.shadow.needsUpdate = true;
-      neonShadowLights.push(l);
     }
     return l;
   };
@@ -7942,7 +7894,7 @@ let neonShadowTurn = 0;
     lamp.position.set(lx - 0.4, LH - 0.02, lz);
     lamp.target.position.set(lx - 0.6, 0, lz);
     lamp.userData.k = 22;
-    if (UP.shadow) { lamp.castShadow = true; lamp.shadow.mapSize.set(UP.shadow, UP.shadow); lamp.shadow.camera.near = 0.1; lamp.shadow.camera.far = 6; lamp.shadow.bias = -0.0004; lamp.shadow.autoUpdate = false; lamp.shadow.needsUpdate = true; neonShadowLights.push(lamp); }
+    if (UP.shadow) { lamp.castShadow = true; lamp.shadow.mapSize.set(UP.shadow, UP.shadow); lamp.shadow.camera.near = 0.1; lamp.shadow.camera.far = 6; lamp.shadow.bias = -0.0004; }
     tube(0.78, 0.012, 0.14, lx - 0.36, LH - 0.004, lz, WARM, [lamp]);
   }
   // Le couloir d'entrée : deux néons qui partent de l'entrée et suivent le
@@ -7981,11 +7933,6 @@ function neonsStep(dt) {
     // Éteint : un diffuseur gris pâle qui se fond dans le béton ; allumé : il brille.
     n.mat.color.copy(NEON_OFF).lerp(_neonOn.copy(n.color).multiplyScalar(5), Math.min(1, k));
     for (const l of n.lights) l.intensity = k * (l.userData.k ?? 9);
-  }
-  // Une ombre de projecteur rafraîchie par image, et seulement s'il éclaire.
-  for (let i = 0; i < neonShadowLights.length; i++) {
-    const l = neonShadowLights[neonShadowTurn++ % neonShadowLights.length];
-    if (l.intensity > 0.01) { l.shadow.needsUpdate = true; break; }
   }
 }
 const _sunCol = new THREE.Color();
@@ -8573,28 +8520,6 @@ const move = new THREE.Vector2();
 const _fishPos = new THREE.Vector3();
 const _godVel = new THREE.Vector3(), _godWant = new THREE.Vector3(); // vol libre
 const _walkVel = new THREE.Vector3(), _walkWant = new THREE.Vector3(); // marche
-let joyRun = false; // téléphone : joystick poussé au bout un moment → on presse le pas
-// Balancement de la marche, appliqué seulement le temps du rendu (la
-// position « physique » de la caméra n'est jamais touchée) : une ondulation
-// verticale au rythme des pas, un roulis très léger d'un pied sur l'autre,
-// qui naissent et s'effacent en douceur ; un petit tassement à l'atterrissage.
-const camBob = { phase: 0, amp: 0, land: 0, landV: 0, y: 0, roll: 0 };
-function applyCamBob(dt) {
-  if (tpActive || godMode || seated || !started || freeMouse()) { camBob.amp = 0; return false; }
-  const sp = grounded ? Math.min(1.6, playerSpeed / 3.7) : 0;
-  camBob.amp += (sp - camBob.amp) * Math.min(1, dt * 5);
-  camBob.phase += dt * (5.6 + 2.2 * Math.min(1, playerSpeed / 5)) * Math.min(1, camBob.amp * 3);
-  // Atterrissage : un ressort amorti qui ramène le tassement à zéro.
-  camBob.landV += (-camBob.land * 90 - camBob.landV * 13) * dt;
-  camBob.land += camBob.landV * dt;
-  const a = camBob.amp;
-  camBob.y = (Math.abs(Math.sin(camBob.phase)) - 0.5) * 0.045 * a - camBob.land;
-  camBob.roll = Math.sin(camBob.phase) * 0.006 * a;
-  camera.position.y += camBob.y;
-  camera.rotation.z += camBob.roll;
-  return true;
-}
-function unapplyCamBob() { camera.position.y -= camBob.y; camera.rotation.z -= camBob.roll; }
 const _fishAhead = new THREE.Vector3();
 const _fishPerp = new THREE.Vector3();
 const _fishQ = new THREE.Quaternion();
@@ -8980,11 +8905,7 @@ function standUp() {
 }
 // God mode: free flight, no collision, no gravity. Space/C climb and dive.
 let godMode = false;
-// Saut « plume » : on monte franchement (~1,9 m), puis on redescend
-// doucement, en planant (voir la gravité dans la marche).
-const JUMP_V = 6.0, FLOAT_FALL = 1.9;
-let jumpFloat = false;
-function jump() { if (seated) { standUp(); return; } if (godMode || !grounded || !started) return; verticalVelocity = JUMP_V; grounded = false; jumpFloat = true; }
+function jump() { if (seated) { standUp(); return; } if (godMode || !grounded || !started) return; verticalVelocity = 4.6; grounded = false; }
 document.querySelector('#jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
 // ---- Téléphone : joystick sous le pouce, caméra qui suit -------------------
 // Une seule commande, d'une main : le joystick apparaît là où le pouce se
@@ -8995,19 +8916,16 @@ document.querySelector('#jump').addEventListener('pointerdown', (e) => { e.preve
 const TOUCH_UI = matchMedia('(pointer:coarse)').matches;
 const joy = document.querySelector('#joystick');
 const knob = document.querySelector('#knob');
-const JOY_R = 44; // course du plot (px)
-const JOY_DEAD = 0.1; // zone morte : le pouce posé ne fait pas dériver
-let joyId = null, joyCx = 0, joyCy = 0, joyT0 = 0, joyMaxD = 0, joyEdge = 0, turnVel = 0;
-const joyTarget = { x: 0, y: 0 };
+const JOY_R = 30; // course du bouton (px)
+let joyId = null, joyCx = 0, joyCy = 0;
 function joyPlace(x, y) {
   joyCx = x; joyCy = y;
-  joy.style.left = x + "px";
-  joy.style.top = y + "px";
+  joy.style.left = x + 'px';
+  joy.style.top = y + 'px';
 }
 function joyStart(e) {
   joyId = e.pointerId;
-  joyT0 = performance.now(); joyMaxD = 0;
-  joy.classList.add("active");
+  joy.classList.add('active');
   // Posé sur le joystick au repos : il reste en place ; ailleurs, il vient sous le pouce.
   if (e.currentTarget === joy) { const r = joy.getBoundingClientRect(); joyPlace(r.left + r.width / 2, r.top + r.height / 2); }
   else joyPlace(e.clientX, e.clientY);
@@ -9016,68 +8934,43 @@ function joyStart(e) {
 function joyUpdate(e) {
   let dx = e.clientX - joyCx, dy = e.clientY - joyCy;
   const len = Math.hypot(dx, dy);
-  joyMaxD = Math.max(joyMaxD, len);
-  // Le joystick suit le pouce s'il dépasse franchement le bord (on ne
-  // « perd » jamais la commande en glissant trop loin).
-  if (len > JOY_R * 1.6) { const k = (len - JOY_R * 1.6) / len; joyPlace(joyCx + dx * k, joyCy + dy * k); dx -= dx * k; dy -= dy * k; }
-  const L = Math.hypot(dx, dy), m = Math.min(1, L / JOY_R);
-  // Réponse progressive : fine près du centre, pleine au bord.
-  const r = m < JOY_DEAD ? 0 : Math.pow((m - JOY_DEAD) / (1 - JOY_DEAD), 1.35);
-  const ux = L ? dx / L : 0, uy = L ? dy / L : 0;
-  joyTarget.x = ux * r;
-  joyTarget.y = -uy * r;
-  knob.style.transform = `translate(calc(-50% + ${ux * m * JOY_R}px), calc(-50% + ${uy * m * JOY_R}px))`;
-  joy.style.setProperty("--dir", Math.atan2(ux, -uy) + "rad");
-  joy.style.setProperty("--mag", r.toFixed(3));
+  const s = Math.min(1, len / JOY_R);
+  if (len) { dx = dx / len * s; dy = dy / len * s; }
+  movement.x = dx;
+  movement.y = -dy;
+  knob.style.transform = `translate(calc(-50% + ${dx * JOY_R}px), calc(-50% + ${dy * JOY_R}px))`;
 }
 function resetJoy(e) {
   if (e && e.pointerId !== joyId) return;
-  // Un toucher bref, sans glisser : on saute.
-  if (e && e.type === "pointerup" && performance.now() - joyT0 < 230 && joyMaxD < 12) jump();
   joyId = null;
-  joyTarget.x = joyTarget.y = 0;
-  joyEdge = 0;
-  if (joyRun) { joyRun = false; joy.classList.remove("run"); }
-  knob.style.transform = "";
-  joy.style.setProperty("--mag", 0);
-  joy.classList.remove("active");
-  joy.style.left = joy.style.top = "";
+  movement.x = movement.y = 0;
+  knob.style.transform = '';
+  joy.classList.remove('active');
+  joy.style.left = joy.style.top = '';
 }
-joy.addEventListener("pointerdown", (e) => { e.preventDefault(); joy.setPointerCapture(e.pointerId); joyStart(e); });
-joy.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyUpdate(e); });
-joy.addEventListener("pointerup", resetJoy);
-joy.addEventListener("pointercancel", resetJoy);
-renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (e.pointerType !== "touch" || joyId !== null) return;
+joy.addEventListener('pointerdown', (e) => { e.preventDefault(); joy.setPointerCapture(e.pointerId); joyStart(e); });
+joy.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) joyUpdate(e); });
+joy.addEventListener('pointerup', resetJoy);
+joy.addEventListener('pointercancel', resetJoy);
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch' || joyId !== null) return;
   renderer.domElement.setPointerCapture(e.pointerId);
   joyStart(e);
-  document.querySelector("#looknote")?.classList.add("gone"); // compris : l'aide s'efface
+  document.querySelector('#looknote')?.classList.add('gone'); // compris : l'aide s'efface
 });
-renderer.domElement.addEventListener("pointermove", (e) => {
+renderer.domElement.addEventListener('pointermove', (e) => {
   if (e.pointerId === joyId) joyUpdate(e);
 });
-for (const t of ["pointerup", "pointercancel"]) renderer.domElement.addEventListener(t, (e) => {
+for (const t of ['pointerup', 'pointercancel']) renderer.domElement.addEventListener(t, (e) => {
   if (e.pointerId === joyId) resetJoy(e);
 });
 // Caméra automatique (téléphone) : appelée à chaque image avant la marche.
 function touchCamera(dt) {
   if (!TOUCH_UI || !started || godMode || editor.isOpen) return;
-  // Le mouvement suit le pouce avec une ombre de retard : départs et arrêts
-  // coulés, pas de saccade quand le doigt tremble.
-  const k = 1 - Math.exp(-dt / 0.07);
-  movement.x += (joyTarget.x - movement.x) * k;
-  movement.y += (joyTarget.y - movement.y) * k;
-  // Poussé tout au bout vers l'avant un instant : on presse le pas.
-  const fwdEdge = joyId !== null && joyTarget.y > 0.85;
-  joyEdge = fwdEdge ? joyEdge + dt : 0;
-  if (!joyRun && joyEdge > 0.55) { joyRun = true; joy.classList.add("run"); navigator.vibrate?.(8); }
-  else if (joyRun && !fwdEdge) { joyRun = false; joy.classList.remove("run"); }
-  // Gauche / droite tourne la vue, avec de l'inertie (on entre et on sort
-  // du virage en douceur) ; un peu plus vite quand on pousse franchement.
   const ax = Math.abs(movement.x);
-  const want = ax > 0.12 ? Math.sign(movement.x) * Math.pow((ax - 0.12) / 0.88, 1.2) * 2.3 : 0;
-  turnVel += (want - turnVel) * (1 - Math.exp(-dt / 0.12));
-  yaw -= turnVel * dt;
+  // Zone morte : pousser droit devant ne fait pas dériver la vue.
+  const turn = ax > 0.18 ? Math.sign(movement.x) * (ax - 0.18) / 0.82 : 0;
+  yaw -= turn * 2.1 * dt;
   pitch += (-0.05 - pitch) * Math.min(1, dt * 1.5); // regard à l'horizontale
 }
 function interact() {
@@ -10324,31 +10217,9 @@ function adaptResolution(now) {
     renderer.setPixelRatio(renderScale);
     composer.setPixelRatio(renderScale);
   }
-  // Délestage : la résolution est déjà au plus bas et ça ne suit toujours pas
-  // → on coupe un effet coûteux (deux mesures lentes d'affilée), du moins
-  // visible au plus visible. Gardé pour la prochaine visite : on démarre un
-  // cran de qualité plus bas (sans toucher au choix fait dans le menu).
-  if (started && level === "hall" && renderScale <= Q.minScale + 0.01 && fps < 40) {
-    if (++slowWindows >= 2 && shedLevel < SHED.length) {
-      slowWindows = 0;
-      shedLevel++;
-      if (shedLevel >= 2 && QUALITY !== "low") {
-        try { localStorage.setItem("inga-quality-auto", QUALITIES[QUALITIES.indexOf(QUALITY) - 1]); } catch { /* stockage indisponible */ }
-      }
-    }
-  } else slowWindows = 0;
-  for (let i = 0; i < shedLevel; i++) SHED[i]();
 }
-let shedLevel = 0, slowWindows = 0;
-const SHED = [
-  () => { if (gtaoPass) gtaoPass.enabled = false; },
-  () => { if (fogPass) fogPass.enabled = false; },
-  () => { if (bloomPass) bloomPass.enabled = false; },
-  () => { if (smaaPass) smaaPass.enabled = false; },
-  () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
-];
 
-if (import.meta.env.DEV) window.__inga = { camBob, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 function animate() {
   requestAnimationFrame(animate);
@@ -10780,12 +10651,10 @@ function animate() {
     const surfSlow = level === 'hall' ? (playerSurface === 'water' ? 0.62 : playerSurface === 'moss' ? 0.88 : 1) : 1;
     // Marche fluide : on accélère et on freine en ~0,1 s ; en l'air on garde
     // son élan (le saut porte), avec un peu de contrôle seulement.
-    const runSp = (keys.ShiftLeft || keys.ShiftRight ? 5.6 : 3.7) * (joyRun ? 1.4 : 1) * surfSlow;
+    const runSp = (keys.ShiftLeft || keys.ShiftRight ? 5.3 : 3.25) * surfSlow;
     _walkWant.set(Math.cos(yaw) * move.x - Math.sin(yaw) * move.y, 0, -Math.sin(yaw) * move.x - Math.cos(yaw) * move.y).multiplyScalar(runSp);
     const moving = _walkWant.lengthSq() > 0;
-    // Départ et arrêt coulés (une glisse courte, pas un arrêt sec) ; en l'air
-    // on garde de quoi se diriger pendant le vol plané.
-    const tau = grounded ? (moving ? 0.16 : 0.14) : (moving ? 0.28 : 0.9);
+    const tau = grounded ? (moving ? 0.09 : 0.07) : (moving ? 0.35 : 0.9);
     _walkVel.lerp(_walkWant, 1 - Math.exp(-dt / tau));
     const nx = camera.position.x + _walkVel.x * dt;
     const nz = camera.position.z + _walkVel.z * dt;
@@ -10819,14 +10688,7 @@ function animate() {
     if (hold) {
       verticalVelocity = (keys.Space ? 2.6 : 0) - (keys.KeyC ? 2.6 : 0);
       if (camera.position.y > hold.top && verticalVelocity > 0) verticalVelocity = 0;
-    } else {
-      // Montée : gravité normale (un peu plus douce si l'on garde Espace).
-      // Redescente après un saut : on plane, la chute est plafonnée.
-      const floating = jumpFloat && verticalVelocity < 0;
-      verticalVelocity -= (floating ? 3.2 : keys.Space && verticalVelocity > 0 ? 8 : 9.3) * dt;
-      if (floating) verticalVelocity = Math.max(verticalVelocity, -FLOAT_FALL);
-    }
-    const vyBefore = verticalVelocity;
+    } else verticalVelocity -= 9.3 * dt;
     camera.position.y += verticalVelocity * dt;
     const gr = walkGround(x, z);
     let floorY = gr.y + EYE;
@@ -10847,10 +10709,8 @@ function animate() {
       // Step up smoothly (a quick ease rather than a pop); land on falls.
       const up = floorY - camera.position.y;
       camera.position.y += up > 0.05 ? up * Math.min(1, dt * 11) : up;
-      if (!grounded && vyBefore < -0.5) camBob.land = Math.min(0.07, -vyBefore * 0.012); // petit tassement
       verticalVelocity = 0;
       grounded = true;
-      jumpFloat = false;
     }
     camera.rotation.set(pitch, yaw, 0);
     }
@@ -10881,13 +10741,14 @@ function animate() {
         ? `Champ de phase · ${tap ? 'Touchez ici pour perturber' : 'E pour perturber'}`
         : '';
   if (hint.textContent !== hintText) hint.textContent = hintText;
+  essence.position.copy(camera.position);
+  essence.position.y -= 0.25;
+  essence.position.add(new THREE.Vector3(0, Math.sin(t * 1.4) * 0.02, -0.35).applyEuler(camera.rotation));
   frameCount++;
   // Dans la ville, l'ombre (encore un rendu complet) n'est refaite qu'une image sur quatre.
   if (frameCount % Q.shadowEvery === 0) renderer.shadowMap.needsUpdate = true;
   tpBegin(dt);
-  const bobbed = applyCamBob(dt);
   composer.render();
-  if (bobbed) unapplyCamBob();
   tpEnd();
   fpsTick(rawDt);
   adaptResolution(clock.elapsedTime);
