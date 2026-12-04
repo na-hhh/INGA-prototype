@@ -20,8 +20,17 @@ visibles comme paysage par la baie.
 1-2-3-4…), fumée (bac et fumée du hall), béton, atelier des îles, plantes,
 mode créatif (X), outils (1-9, B, F, V, G), éditeur (F2), troisième personne
 (T), vol libre, panneaux de réglage, pages /plants/. Pas de menu au
-lancement ; page d'accueil à confirmer avec Léandre (il a hésité : « même pas
-de page de présentation »).
+lancement.
+
+**Page d'accueil : on la GARDE** (Léandre : « géniale », le craquellement
+aussi). Mais à optimiser ensuite :
+- elle saccade encore un peu pendant le chargement (à-coups ~0,2 s) ;
+- dès que la barre est glissée jusqu'au bout, on doit entrer DIRECTEMENT :
+  aujourd'hui il reste ~1,6-2 s figé (première image : ombres et effets
+  compilés d'un bloc, Firefox n'a pas la compilation parallèle) + le fondu.
+  Pistes : préparer les matériaux d'ombre et les passes d'effets pendant
+  l'accueil (sans dessiner hors de la boucle : ça a déjà figé la page),
+  raccourcir le délai `enter(750)` et le fondu.
 
 **Plan proposé (à valider)** : une seule base de code, deux éditions, pour que
 `main` et `inga-lele-dev` gardent le même code :
