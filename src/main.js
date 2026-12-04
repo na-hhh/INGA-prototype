@@ -139,7 +139,336 @@ let renderScale = Math.min(devicePixelRatio, Q.maxScale);
 const app = document.querySelector('#app');
 app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Glissez le pouce pour marcher · touchez pour sauter</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p style="font-size:11px;opacity:.6">Œuvre provisoire — à remplacer par une création originale.</p></div>`;
 
+// ---- Démarrage par étapes ----------------------------------------------------
+// Tout le monde (galerie, îles, montagnes, plantes…) se construisait d'un seul
+// bloc : le navigateur ne pouvait rien afficher avant la fin (écran blanc de
+// plusieurs secondes, bien plus sur téléphone). Maintenant la page d'accueil
+// s'affiche et répond tout de suite, et la construction avance par tranches
+// de ~35 ms entre lesquelles le navigateur respire (bootYield, aux en-têtes de
+// section). Si l'on glisse la flèche avant la fin, l'ouverture attend (enter).
+let bootDone = false, bootLast = performance.now();
+const bootWaiters = [];
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+async function bootYield() {
+  if (performance.now() - bootLast < 35) return;
+  await nextFrame();
+  bootLast = performance.now();
+}
+// Pendant la construction, les sons de l'accueil peuvent ne pas exister encore.
+function bootSafe(f) { try { f(); } catch (e) { if (bootDone) throw e; } }
+
+// ---- Slide to unlock (page d'accueil) ----
+// The handle sits at the left end of the bar striking through INGA. Drag
+// it to the LEFT, into empty space (no visible track: only the arrow says
+// which way); the bar stretches with it, the word stays struck through.
+// Far enough → a soft click and the gallery opens; otherwise it springs back.
+{
+  const handle = document.querySelector('#unlock');
+  const strike = document.querySelector('#strike');
+  let dragging = false, startX = 0, dx = 0, done = false, maxDrag = 200, base = 0, maxRight = 200;
+  let crackReady = false; // the crack is (re)built once everything below exists
+  // The handle rests in the middle of the N, so there is room to slide left.
+  const measure = () => {
+    const r = strike.getBoundingClientRect();
+    const n = document.querySelector('#nLetter').getBoundingClientRect();
+    base = n.left + n.width / 2 - r.left;
+    strike.style.setProperty('--base', `${base}px`);
+    maxDrag = Math.max(70, Math.min(r.width * 0.42, r.left + base - 14));
+    strike.style.setProperty('--max', `${maxDrag}px`);
+    maxRight = Math.max(0, r.width - base - 4); // free play to the right, along the whole bar
+    if (crackReady) buildCrack();
+  };
+  measure();
+  document.fonts?.ready.then(measure);
+  addEventListener('resize', () => { if (!done) measure(); });
+  const setOffset = (v, animate) => {
+    // Left unlocks; right just slides along the bar and does nothing.
+    dx = Math.max(-maxDrag, Math.min(maxRight, v));
+    strike.classList.toggle('springing', !!animate);
+    strike.style.setProperty('--pull', `${-dx}px`);
+    // The bar only exists where the arrow has been: no preview of the track.
+  };
+  // ---- The crack ----
+  // One long, fine, natural fissure through INGA, grown by the slide: it
+  // starts past a small threshold and lengthens with the pull; let go
+  // early and it closes up again. Built once (fractal jagged polyline from
+  // a point on the N, out to both ends, plus two hairline branches) and
+  // drawn in three layers: soft shadow, faint luminous halo, bright core.
+  const CRACK_START = 0.12;  // fraction of the travel before it starts
+  const UNLOCK_AT = 0.72;    // fraction of the travel that opens the gallery
+  const crackSvg = document.querySelector('#cracks');
+  let crackParts = [];
+  let lastCrackle = 0;
+  // Brutalist fracture: long straight runs, a few sharp angled breaks and
+  // small stepped offsets — like a crack through a poured concrete slab,
+  // not an organic zigzag.
+  function brutal(x0, y0, x1, y1, W, H) {
+    // Pure geometry: long perfectly level runs, crisp right-angle steps,
+    // and only rarely a 45° cut.
+    const pts = [[x0, y0]];
+    const dir = Math.sign(x1 - x0) || 1;
+    let x = x0, y = y0;
+    const band = H * 0.08;
+    while ((x1 - x) * dir > W * 0.03) {
+      x += dir * W * (0.08 + Math.random() * 0.12);
+      if ((x1 - x) * dir < 0) x = x1;
+      pts.push([x, y]);
+      if ((x1 - x) * dir <= W * 0.03) break;
+      const up = (y > y0 + band * 0.5) ? -1 : (y < y0 - band * 0.5) ? 1 : (Math.random() < 0.5 ? -1 : 1);
+      const rise = H * (0.015 + Math.random() * 0.03);
+      if (Math.random() < 0.75) {
+        y += up * rise;                    // right-angle step
+      } else {
+        x += dir * rise; y += up * rise;   // 45° cut
+      }
+      y = Math.max(y0 - band, Math.min(y0 + band, y));
+      pts.push([x, y]);
+    }
+    pts.push([x1, y]);
+    return pts;
+  }
+  // Branches: small clean L-shapes (a drop, then a short level run).
+  const branch = (o, W, H, up, dir) => {
+    const drop = H * (0.06 + Math.random() * 0.05) * (up ? -1 : 1);
+    const p1 = [o[0], o[1] + drop];
+    return [o, p1, [p1[0] + dir * W * (0.025 + Math.random() * 0.035), p1[1]]];
+  };
+  const toD = (pts) => 'M' + pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(' L');
+  function buildCrack() {
+    if (done) return;
+    const wm = document.querySelector('#wordmark').getBoundingClientRect();
+    const ir = intro.getBoundingClientRect();
+    crackSvg.setAttribute('viewBox', `0 0 ${ir.width} ${ir.height}`);
+    const sr = strike.getBoundingClientRect();
+    const ox = sr.left - ir.left + base, oy = wm.top - ir.top + wm.height * (0.5 + (Math.random() - 0.5) * 0.12);
+    const H = wm.height, x0 = wm.left - ir.left + wm.width * 0.06, x1 = wm.right - ir.left - wm.width * 0.08;
+    const Wd = wm.width;
+    // A fissure that nearly splits the whole page: born at the arrow, it
+    // runs right almost to the edge and, a little behind, left too;
+    // branches climb and drop far into the page.
+    const PW = ir.width, PH = ir.height;
+    const right = brutal(ox, oy, PW * 0.97, oy, PW, PH * 0.9);
+    const left = brutal(ox, oy, PW * 0.03, oy, PW, PH * 0.9);
+    const at = (pts, f) => pts[Math.max(1, Math.floor(pts.length * f))] || pts[pts.length - 1];
+    const bigBranch = (o, up, dir) => {
+      const drop = PH * (0.08 + Math.random() * 0.1) * (up ? -1 : 1);
+      const p1 = [o[0], o[1] + drop];
+      const p2 = [p1[0] + dir * PW * (0.04 + Math.random() * 0.06), p1[1]];
+      const p3 = [p2[0], p2[1] + drop * (0.3 + Math.random() * 0.4)];
+      return [o, p1, p2, p3];
+    };
+    const brA = bigBranch(at(right, 0.3), true, 1);
+    const brB = bigBranch(at(right, 0.62), false, 1);
+    const brC = bigBranch(at(right, 0.85), true, 1);
+    const brD = bigBranch(at(left, 0.55), false, -1);
+    // [path, starts at progress, ends at progress, width scale]
+    const defs = [[right, 0, 1, 1.3], [left, 0.12, 1, 1.15], [brA, 0.3, 0.75, 0.75], [brB, 0.5, 0.95, 0.7], [brC, 0.7, 1, 0.6], [brD, 0.45, 1, 0.65]];
+    crackSvg.innerHTML = `<defs>
+      <filter id="crackBlur" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="1.1"/></filter>
+      <filter id="crackGlow" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter></defs>` +
+      defs.map(([pts, , , w], i) => `<g data-i="${i}">
+        <path class="cs" d="${toD(pts)}" pathLength="1" stroke-width="${(2.2 * w).toFixed(2)}" filter="url(#crackBlur)" transform="translate(0.6 1.4)"/>
+        <path class="cg" d="${toD(pts)}" pathLength="1" stroke-width="${(4 * w).toFixed(2)}" filter="url(#crackGlow)"/>
+        <path class="cc" d="${toD(pts)}" pathLength="1" stroke-width="${(1.05 * w).toFixed(2)}"/></g>`).join('');
+    crackParts = defs.map(([, a0, a1], i) => ({ a0, a1, paths: crackSvg.querySelectorAll(`g[data-i="${i}"] path`) }));
+    setCrack(0, false);
+  }
+  function setCrack(p, animate) {
+    crackSvg.classList.toggle('healing', !!animate);
+    for (const c of crackParts) {
+      const k = Math.min(1, Math.max(0, (p - c.a0) / (c.a1 - c.a0)));
+      for (const el of c.paths) el.style.strokeDashoffset = (1 - k).toFixed(4);
+    }
+    crackSvg.style.opacity = p > 0 ? 1 : 0;
+  }
+  // Crack progress from the current pull (0 before the threshold, 1 at unlock).
+  const crackProgress = () => Math.min(1, Math.max(0, (-dx / maxDrag - CRACK_START) / (UNLOCK_AT - CRACK_START)));
+  const unlock = () => {
+    if (done) return;
+    done = true;
+    dragging = false;
+    handle.classList.remove('held');
+    setCrack(1, false);
+    bootSafe(() => windRush.exhale());
+    enter(750);
+  };
+  // Push the arrow past the right end of the bar and it FALLS: gravity,
+  // a little spin, bounces, then rests at the bottom of the page. Grab it,
+  // carry it back onto the bar (it snaps on when dropped close enough) and
+  // slide left. Dropped anywhere else, it falls again — it can be thrown.
+  const intro = document.querySelector('#intro');
+  let mode = 'bar';     // 'bar' (on the strike) | 'free' (off the bar)
+  let carried = false;
+  const P = { x: 0, y: 0, vx: 0, vy: 0, a: 0, va: 0, size: 30, resting: false };
+  let raf = 0, lastT = 0, grabX = 0, grabY = 0;
+  const trail = [];
+  const GRAVITY = 2600;
+  const place = () => {
+    handle.style.left = `${P.x}px`;
+    handle.style.top = `${P.y}px`;
+    handle.style.transform = `translate(-50%,-50%) rotate(${P.a}rad) scale(${carried ? 1.1 : 1})`;
+  };
+  const nearBar = () => {
+    const r = strike.getBoundingClientRect();
+    const cy = r.top + r.height / 2;
+    return Math.abs(P.y - cy) < Math.max(30, P.size * 0.9) && P.x > r.left - maxDrag && P.x < r.right + 8;
+  };
+  const step = (now) => {
+    raf = 0;
+    const dt = Math.min(0.033, (now - lastT) / 1000 || 0.016);
+    lastT = now;
+    if (mode !== 'free' || carried) return;
+    const W = intro.clientWidth, H = intro.clientHeight, h = P.size / 2;
+    const floor = H - 30 - h;
+    P.vy += GRAVITY * dt;
+    P.x += P.vx * dt;
+    P.y += P.vy * dt;
+    P.a += P.va * dt;
+    if (P.x < h) { P.x = h; P.vx = Math.abs(P.vx) * 0.45; P.va *= -0.6; }
+    if (P.x > W - h) { P.x = W - h; P.vx = -Math.abs(P.vx) * 0.45; P.va *= -0.6; }
+    let onFloor = false;
+    if (P.y >= floor) {
+      P.y = floor;
+      onFloor = true;
+      if (P.vy > 140) {
+        bootSafe(() => uiClick(Math.min(0.9, P.vy / 1500)));
+        P.vy = -P.vy * 0.32;
+        P.va = P.va * 0.5 + P.vx * 0.004;
+      } else P.vy = 0;
+      P.vx *= Math.max(0, 1 - 5 * dt);
+      // Settle flat on one of its sides.
+      const q = Math.PI / 2, target = Math.round(P.a / q) * q;
+      P.a += (target - P.a) * Math.min(1, dt * 9);
+      P.va *= Math.max(0, 1 - 8 * dt);
+    }
+    place();
+    if (onFloor && P.vy === 0 && Math.abs(P.vx) < 4 && Math.abs(P.va) < 0.05) { P.resting = true; return; }
+    raf = requestAnimationFrame(step);
+  };
+  const run = () => { P.resting = false; if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(step); } };
+  const detach = (vx) => {
+    const r = handle.getBoundingClientRect();
+    P.size = handle.offsetWidth;
+    P.x = r.left + r.width / 2;
+    P.y = r.top + r.height / 2;
+    P.vx = Math.max(160, Math.min(900, vx));
+    P.vy = -180;
+    P.a = 0;
+    P.va = 6 + Math.random() * 4;
+    mode = 'free';
+    dragging = false;
+    bootSafe(() => windRush.stop());
+    setCrack(0, true);
+    handle.classList.remove('held');
+    handle.classList.add('loose');
+    handle.style.width = handle.style.height = `${P.size}px`;
+    intro.appendChild(handle);
+    strike.style.setProperty('--pull', '0px');
+    strike.style.setProperty('--reveal', '0');
+    bootSafe(() => uiClick(0.5));
+    place();
+    run();
+  };
+  const snapToBar = () => {
+    mode = 'bar';
+    handle.classList.remove('loose', 'held');
+    handle.removeAttribute('style');
+    strike.appendChild(handle);
+    strike.classList.remove('near');
+    measure();
+    const r = strike.getBoundingClientRect();
+    setOffset(P.x - (r.left + base), false);
+    bootSafe(() => uiClick(0.8));
+  };
+  handle.addEventListener('pointerdown', (e) => {
+    if (done) return;
+    e.preventDefault();
+    bootSafe(() => ensureAudio());
+    handle.setPointerCapture(e.pointerId);
+    bootSafe(() => uiClick(0.35));
+    if (mode === 'free') {
+      carried = true;
+      grabX = e.clientX - P.x;
+      grabY = e.clientY - P.y;
+      trail.length = 0;
+      handle.classList.add('held');
+      place();
+      return;
+    }
+    measure();
+    dragging = true;
+    startX = e.clientX - dx;
+    handle.classList.add('held');
+    bootSafe(() => windRush.start());
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (mode === 'free') {
+      if (!carried) return;
+      P.x = e.clientX - grabX;
+      P.y = e.clientY - grabY;
+      P.a *= 0.85;
+      trail.push([e.clientX, e.clientY, performance.now()]);
+      if (trail.length > 6) trail.shift();
+      strike.classList.toggle('near', nearBar());
+      place();
+      return;
+    }
+    if (!dragging) return;
+    const raw = e.clientX - startX;
+    // Past the right end of the bar: it tips off and falls.
+    if (raw > maxRight + 28) {
+      const tr = trail.length > 1 ? trail : null;
+      handle.releasePointerCapture?.(e.pointerId);
+      detach(tr ? 0 : 320);
+      return;
+    }
+    setOffset(raw, false);
+    const cp = crackProgress();
+    setCrack(cp, false);
+    // Air rushing through the opening crack.
+    bootSafe(() => windRush.set(Math.max(0, -dx) / maxDrag, cp));
+    if (cp >= 1) unlock();
+  });
+  const release = (e) => {
+    if (mode === 'free') {
+      if (!carried) return;
+      carried = false;
+      handle.classList.remove('held');
+      strike.classList.remove('near');
+      if (nearBar()) { snapToBar(); return; }
+      // Thrown: velocity from the last pointer samples.
+      if (trail.length > 1) {
+        const [x0, y0, t0] = trail[0], [x1, y1, t1] = trail[trail.length - 1];
+        const dtt = Math.max(0.016, (t1 - t0) / 1000);
+        P.vx = Math.max(-1800, Math.min(1800, (x1 - x0) / dtt));
+        P.vy = Math.max(-1800, Math.min(1800, (y1 - y0) / dtt));
+      } else { P.vx = 0; P.vy = 0; }
+      P.va = P.vx * 0.006;
+      run();
+      return;
+    }
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('held');
+    if (crackProgress() >= 1) unlock();
+    else { setOffset(0, true); setCrack(0, true); lastCrackle = 0; bootSafe(() => windRush.stop()); }
+  };
+  handle.addEventListener('pointerup', release);
+  handle.addEventListener('pointercancel', release);
+  addEventListener('resize', () => {
+    if (mode === 'free') { P.x = Math.min(P.x, intro.clientWidth - P.size / 2); run(); }
+  });
+  crackReady = true;
+  measure();
+  handle.addEventListener('keydown', (e) => {
+    if (['ArrowLeft', 'Enter', ' '].includes(e.key)) { e.preventDefault(); bootSafe(() => ensureAudio()); measure(); unlock(); }
+  });
+}
+await nextFrame(); // l'accueil s'affiche avant la suite
+bootLast = performance.now();
+
 const scene = new THREE.Scene();
+await bootYield();
 // ---- Instances découpées par zones (optimisation sans perte) ----------------
 // Un InstancedMesh est dessiné en entier (toutes ses copies) dès qu'une seule
 // copie est dans le champ. Découpé en morceaux par zone au sol, Three.js
@@ -307,6 +636,7 @@ if (!LITE) {
   gtaoPass.blendIntensity = 0.85;
   composer.addPass(gtaoPass);
 }
+await bootYield();
 // ---- Lumière d'aube en montagne ----
 // An early-morning sun (~43° high) over the void, i.e. from the
 // glass-bay side (+z), slightly from the west. It rakes in through the bay
@@ -362,6 +692,7 @@ function paintFog(c, radius, amount) {
   }
   fogVolTex.needsUpdate = true;
 }
+await bootYield();
 // ---- Fog smoke simulation ----
 // The fog behaves like heavy smoke: it falls under gravity, and where the
 // fall is blocked (terrain, or a saturated cell below) it spreads sideways —
@@ -718,6 +1049,7 @@ composer.addPass(new OutputPass());
 let smaaPass = null;
 if (Q.smaa) { smaaPass = new SMAAPass(); composer.addPass(smaaPass); }
 
+await bootYield();
 // ---- Fog brush (F): paint fog density with a sphere, god mode (G) to fly ----
 const fogBrush = { open: false, radius: 12, strength: 4, dist: 18, btn: -1, dirty: false };
 // Panneau des sources de fumée (V) — déclaré ici pour les gardes du menu dev.
@@ -989,6 +1321,7 @@ installFloor(hallFloorMat); // une seule coulée : marbrures, pores, ciré usé
 const bedTex = noiseTexture('#4b4c47', 26);
 bedTex.repeat.set(14, 14);
 const bedMat = new THREE.MeshStandardMaterial({ map: bedTex, color: '#6e675b', roughness: 1, side: THREE.DoubleSide });
+await bootYield();
 // ---- Ruisseau intérieur ----
 const CANAL_BED_Y = -0.6; // ~50 cm of water
 const CANAL_WATER_Y = -0.09;
@@ -1199,6 +1532,7 @@ const CROSS = (() => {
   const zc = (HALL.doorZ + HALL.north) / 2;
   return { zc, z0: zc - HALL.channel / 2, z1: zc + HALL.channel / 2 };
 })();
+await bootYield();
 // ---- Le seuil (entry) ----
 // A long, calm threshold before the hall: deposit (bench, linen, shoes),
 // a walk along a thin stream under light slots, then stepping slabs over
@@ -1290,6 +1624,7 @@ waterMat.onBeforeCompile = (shader) => {
 };
 waterMat.customProgramCacheKey = () => 'inga-still-water';
 
+await bootYield();
 // ---- Le seuil : architecture ----
 {
   const { x0, x1, z0, z1, ceil, chX0 } = ENTRY;
@@ -1410,6 +1745,7 @@ for (const sx of [-1, 1]) {
   // une plaque de verre).
   box(HALL.wallT, -0.03 - HALL.wallBottom, zc2 - zb, sx * outerX, (HALL.wallBottom - 0.03) / 2, (zb + zc2) / 2, hallConcrete);
 }
+await bootYield();
 // ---- Couloirs : étroits, très hauts, une fente de lumière zénithale ----
 for (const sx of [-1, 1]) {
   const xa = outerX + HALL.wallT / 2, xb = xa + CORR.len; // |x| from the hall's outer face to the end
@@ -1678,6 +2014,7 @@ function rockRidged(x, z) {
 // wall). The island outline wobbles so the edge along the path meanders
 // organically; the edge profile is a quarter-sine so each cushion rises with
 // a rounded, bulging lip instead of a linear ramp.
+await bootYield();
 // ---- Salon de mousse ----
 // One long, flat moss floor on the west side of the gallery (replacing the
 // west hummocks): slight undulations only. It runs the length of the hall,
@@ -2452,6 +2789,7 @@ function rebuildCeiling(g) {
 }
 rebuildCeiling(chField);
 
+await bootYield();
 // ---- Plafond : plantes suspendues qui poussent (voir hangingPlants.js) ----
 // Les touffes s'accrochent aux bords des fentes de lumière, au plafond du
 // couloir d'entrée et au bord du toit du balcon ; quelques jardinières de
@@ -3221,6 +3559,7 @@ function sampleLoop(distance, out, loop = LOOP_RING) {
   out.set(s0.ax, -0.1, s0.az);
   return _loopDir.set(1, 0, 0);
 }
+await bootYield();
 // ---- Poissons ----
 // Koi-like carp and catfish from Japanese streams, built properly: a
 // spindle body with a slim tail stalk, forked caudal fin, long dorsal fin,
@@ -3434,6 +3773,7 @@ function splashAt(pos, strength, silent = false) {
 // walkways, and a warm glow at the foot of the walls.
 const hallStone = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 12), color: '#ecebe2', roughness: 0.85 });
 const HALL_OBSTACLES = [];
+await bootYield();
 // ---- Bancs où l'on s'assoit ----
 // Chaque banc enregistre son assise : E pour s'asseoir (vue à hauteur
 // d'assis, tournée vers ce que regarde le banc), E ou un pas pour se lever.
@@ -3461,6 +3801,7 @@ addSeat(-2.95, 2.6, 3.4, false, 0.42, [1, 0]);
 // sur le ciel et les îles, où la boule du temps repose sur un autel. Le
 // bassin s'ouvre au milieu pour y mener.
 const BAL_EXT = (() => { const z1 = HALL.north + HALL.wallT + TERRACE.depth; return { x0: -1.7, x1: 1.7, z0: z1 - 0.02, z1: z1 + 2.8 }; })();
+await bootYield();
 // ---- Le temps : un socle et une boule, sur l'extension du balcon ----
 // Un bloc de béton brut — avec ses imperfections et une fine craquelure d'où
 // sortent, très discrètement, quelques feuilles et un peu de mousse — et de
@@ -4076,6 +4417,7 @@ artwork('Étude minérale', 'Une recherche sur la matière, la lumière et le te
 artwork('Surface intérieure', 'Une composition silencieuse entre forme et texture.', ART_X, 2.45, 9.5, 1, '#c7b6a0', '#77766a');
 artwork('Trace', 'L’empreinte d’une présence dans un espace habité.', -ART_X, 2.45, 14.5, -1, '#aaa398', '#524c46');
 
+await bootYield();
 // ---- Grand format, mur est ----
 // Une grande toile rectangulaire (5,6 × 3,15 m), sans cadre, décollée du mur
 // de quelques centimètres (ombre portée nette sous les spots). Image provisoire
@@ -4126,6 +4468,7 @@ const bigPainting = (() => {
   return { w: Wp, h: Hp, pos: new THREE.Vector3(Xc, Yc, Zc) };
 })();
 
+await bootYield();
 // ---- Spots des œuvres ----
 // Projecteurs au plafond, chacun visant une œuvre depuis 2,6 m du mur : une
 // lumière artificielle chaude (3000 K), au faisceau à bord très doux
@@ -4164,6 +4507,7 @@ const artSpots = [];
 }
 
 
+await bootYield();
 // ---- Baie vitrée, balcon et extérieur ----
 // The north wall is a floor-to-ceiling glass bay (thin dark steel mullions,
 // one transom at door-head height). The centre bay is an open sliding door
@@ -4449,6 +4793,7 @@ function buildRoofPlants(rects, roofY) {
   cullByZone(im, 4, 0.8);
 }
 
+await bootYield();
 // ---- Mobilier & sculptures : béton brut où la nature reprend ----
 {
   const mossTexF = mossTexture(256);
@@ -4536,6 +4881,7 @@ function buildRoofPlants(rects, roofY) {
   }
 }
 
+await bootYield();
 // ---- Îles flottantes (skyIsles.js) et objets posés (props.js) ----
 // The gallery is bedded on the largest island; its north cliff stops just
 // short of the terrace's front edge: beyond the balustrade, only sky.
@@ -4593,6 +4939,7 @@ const skyHemi = new THREE.HemisphereLight('#eef2f0', '#5c5e53', 0);
 scene.add(skyHemi);
 const sunShadow0 = sun.castShadow;
 
+await bootYield();
 // ---- Bac à fumée (niveau de travail isolé) ----------------------------------
 // A plain tank on black: floor, four thick walls (mirrored into the smoke
 // sim's terrain map so the smoke pools inside), the sun, and a fixed camera.
@@ -4659,6 +5006,7 @@ smokeUI.style.display = 'none';
   mk('VIDER LE BAC <kbd>R</kbd>', () => smokeUI.clear());
   document.body.append(smokeUI);
 }
+await bootYield();
 // ---- Fluide FFT du bac (Stam, « A Simple Fluid Solver based on the FFT ») ---
 // La vitesse vit sur une grille 32³ : forces (poids de la fumée, confinement
 // de vorticité), advection semi-lagrangienne, puis diffusion et projection à
@@ -4732,6 +5080,7 @@ const bbAdd = (b, x0, x1, y0, y1, z0, z1) => {
 let dWx, dWy, dWz, dGx, dGy, dGz;
 const velDx = new Int32Array(FL.n), velDy = new Int32Array(FL.n), velDz = new Int32Array(FL.n);
 const flClamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+await bootYield();
 // ---- Algorithmes du bac ------------------------------------------------------
 // Chaque entrée est une façon différente d'obtenir des formes fines sans
 // monter la résolution de la grille. Drapeaux : mac = advection MacCormack
@@ -4951,6 +5300,7 @@ function swapSources(key) {
   srcKey = key;
   smokeSrcUI.resetSel?.();
 }
+await bootYield();
 // ---- Mannequin de test animé ---------------------------------------------------
 const mannequin = createDummy({ parent: roomRoot });
 const _dumP = new THREE.Vector3(), _dumD = new THREE.Vector3();
@@ -4964,6 +5314,7 @@ function placeDummy() {
   _dumP.x = flClamp(_dumP.x, ROOM_LO.x, ROOM_HI.x); _dumP.z = flClamp(_dumP.z, ROOM_LO.z, ROOM_HI.z); _dumP.y = hallGround(_dumP.x, _dumP.z).y;
   return mannequin.place(_dumP, camera.position);
 }
+await bootYield();
 // ---- Vue à la troisième personne (touche T) -----------------------------------
 // Toute la logique du jeu continue de raisonner avec la caméra aux yeux du
 // joueur. Juste avant le rendu, la caméra recule derrière un mannequin animé
@@ -5024,6 +5375,7 @@ function tpEnd() {
   camera.updateMatrixWorld();
 }
 let hallGpuReady = false, fireLit = false;
+await bootYield();
 // ---- Mode global des paramètres ----------------------------------------------
 // Activé, la fumée a les mêmes réglages dans tous les niveaux : la galerie et
 // l'atelier (qui partagent déjà SMOKE_SIM / SMOKE_VIEW) et le bac, qui sinon
@@ -5080,6 +5432,7 @@ const globalCheck = (parent, accent) => {
   parent.append(lab);
   return () => { inp.checked = globalParams; };
 };
+await bootYield();
 // ---- Atelier : niveau vierge à construire (outil B) ---------------------------
 // Même emprise que la galerie, monde masqué : une dalle, et ce que l'on pose.
 const ROOM_LO = new THREE.Vector3(-HALL.x + 0.2, 0.1, HALL.doorZ + 0.2);
@@ -5159,6 +5512,7 @@ const builder = createBuilder({
   releaseMouse: () => { devMenuSuppress = performance.now(); document.exitPointerLock?.(); },
 });
 builder.load('hall');
+await bootYield();
 // ---- Balles lancées (galerie) -------------------------------------------------
 // Clic gauche, souris capturée, aucun outil ouvert : une balle part dans
 // l'axe du regard, rebondit sur le sol, les murs et le plafond du hall, et
@@ -5572,6 +5926,7 @@ function paintClear() {
   paintSplats.length = 0;
 }
 let paintHeld = false, paintTimer = 0, paintOrder = 0;
+await bootYield();
 // ---- Armes : pistolet, mousquet, hadoken ---------------------------------------
 // Les projectiles suivent une vraie trajectoire (gravité pour les balles),
 // traversent la fumée en la bousculant sur tout leur parcours, et chaque tir
@@ -5818,6 +6173,7 @@ function shotsStep(dt) {
   }
   for (let i = puffs.length - 1; i >= 0; i--) { puffs[i].age += dt; if (puffs[i].age >= puffs[i].life) puffs.splice(i, 1); }
 }
+await bootYield();
 // ---- Gomme de fumée ------------------------------------------------------------
 // Un tir de nuage qui se comporte comme une boule de gomme : une sphère
 // invisible, remplie d'une fumée très visqueuse (figée dans la boule), qui
@@ -5913,6 +6269,7 @@ function gumFloor(x, z, feet) {
 }
 let gumFloorOn = null;
 function gumsClear() { gums.length = 0; gumRide = null; }
+await bootYield();
 // ---- Tornade de fumée ----------------------------------------------------------
 // Un tourbillon vertical de fumée blanche qui file droit devant en rasant le
 // sol : il enroule sa propre fumée en entonnoir, avale celle qu'il croise, et
@@ -5971,6 +6328,7 @@ function tornadosStep(dt) {
     }
   }
 }
+await bootYield();
 // ---- Outil plante : la liane des plantes (plants/src/vines), plantée où
 // l'on vise. Pendant VINE_STEER secondes sa pousse de tête suit le regard ;
 // ensuite elle pousse seule, vers la lumière. Elle sent le sol et les murs
@@ -6048,6 +6406,7 @@ function vinesStep(dt) {
   if (steering) { vineHud.style.display = 'block'; vineHud.textContent = `PLANTE · ${Math.ceil(VINE_STEER - steering.t)} s`; }
   else vineHud.style.display = 'none';
 }
+await bootYield();
 // ---- Outils du joueur : 1 à 9 ou la molette pour choisir, clic pour utiliser
 // Rangés par usage : créer (plante, peinture), fumée, jouer.
 const TOOL_GROUPS = ['CRÉER', 'FUMÉE', 'JOUER'];
@@ -6711,6 +7070,7 @@ function bacFluidTick(frameDt) {
   // Plus de fumée ni de source : le solveur s'endort jusqu'à la prochaine.
   if (left === 0 && !emitting) bacClear();
 }
+await bootYield();
 // ---- Sources de fumée (galerie) ---------------------------------------------
 // Un point posé par l'utilisateur qui alimente le fluide en continu : à chaque
 // pas, une boule de densité (débit) et un jet qui ramène la vitesse locale
@@ -7545,6 +7905,7 @@ bacControls.maxDistance = 90;
 bacControls.maxPolarAngle = Math.PI / 2 - 0.03; // jamais sous le sol
 bacControls.target.set(BAC.cx, 1.5, BAC.cz);
 
+await bootYield();
 // ---- Domaine BÉTON : pièce d'essai du sol et des murs ----------------------
 // Loin de la galerie (x = 200), avec exactement ses matériaux : régler ici,
 // c'est régler la galerie. Pas de joueur : on tourne autour à la souris.
@@ -7576,6 +7937,7 @@ scene.add(betonRoot);
 }
 // Fissures et mousse de façade : dans la pièce du domaine seulement.
 betonDomain.value.set(BETON_AT.x, BETON_AT.z, 7.2, 5.4);
+await bootYield();
 // ---- Domaine BÉTON : fissures du sol, mousse en relief et petites herbes ----
 // Les fissures sont dessinées dans le shader du sol (beton.js), dans la pièce
 // du domaine seulement ; en MOYEN et COMPLET, on y pose en plus des coussinets
@@ -7782,6 +8144,7 @@ const sky = (() => {
   return m;
 })();
 
+await bootYield();
 // ---- Atmosphère de la galerie (réglable dans l'éditeur) ----
 const ATMOS_DEFAULTS = { fogDensity: 0.0026, haze: '#d3dde5', zenith: '#5b8fc6' };
 const atmos = { ...ATMOS_DEFAULTS };
@@ -7799,6 +8162,7 @@ function applyAtmos() {
   dayCols.horizon.set(atmos.haze);
 }
 
+await bootYield();
 // ---- Temps du monde : jour, nuit, ciel, néons --------------------------------
 // Dans la galerie, l'heure avance (worldTime.js) : le soleil se lève, passe
 // au-dessus de la baie, se couche ; la nuit la lune prend le relais (ses
@@ -8069,6 +8433,7 @@ function dialStep(dt) {
   if (dialHolding) worldClock.state.hour = (worldClock.state.hour + dt * 7) % 24; // ~7 h par seconde
   timeDial.setHour(worldClock.state.hour, dialHolding, dt);
 }
+await bootYield();
 // ---- Poussière dans les rayons du soleil ----
 // Des grains très légers flottent dans tout le hall et sur la terrasse ; chacun
 // regarde dans la carte d'ombre du soleil s'il est dans la lumière directe.
@@ -8135,6 +8500,7 @@ function sunDustStep() {
 }
 const worldApi = { clock: worldClock, look: WORLD, celestial, skyLook, saveLook: saveWorldLook, applyTone };
 
+await bootYield();
 // ---- Mondes éditables et éditeur de niveau (F2) ----
 // Static meshes of the gallery: where placed objects land when clicked.
 let _hallSurf = null;
@@ -8161,6 +8527,7 @@ const hallWorld = makeWorld({
   },
 });
 hallWorld.load(hallWorld.initialDoc());
+await bootYield();
 // ---- Vie autour des îles : oiseaux et brouillard ----
 // Construits d'après l'archipel de la galerie (refaits s'il change).
 const birds = createBirds({ scene, lite: LITE });
@@ -8176,6 +8543,7 @@ function rebuildIslandLife() {
   islandFog.build(isl);
 }
 rebuildIslandLife();
+await bootYield();
 // ---- Plantes suspendues (voir hangingPlants.js) ----
 // Jardinières de béton dans la galerie, plus toutes les touffes des bords du
 // plafond (HANG_ANCHORS). Elles poussent sur leur propre horloge : dès
@@ -8377,6 +8745,7 @@ function setLevel(lv) {
   _prevCam.copy(camera.position);
 }
 
+await bootYield();
 // ---- Marche dans les domaines (T) --------------------------------------------
 // Dans les îles, la fumée et le béton, T fait descendre l'avatar : marcher,
 // courir (Maj), sauter (Espace), monter les petites marches seul et, en
@@ -8600,6 +8969,7 @@ const _fishPerp = new THREE.Vector3();
 const _fishQ = new THREE.Quaternion();
 
 function enter(fadeDelay = 0) {
+  if (!bootDone) { bootWaiters.push(() => enter(fadeDelay)); return; }
   // On entre dans la galerie à l'aube : le jour se lève.
   worldClock.state.hour = DAWN_HOUR;
   const intro = document.querySelector('#intro');
@@ -8616,313 +8986,6 @@ function enter(fadeDelay = 0) {
   if (!freeMouse() && matchMedia('(pointer:fine)').matches) { try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch { /* geste requis */ } }
 }
 
-// ---- Slide to unlock (page d'accueil) ----
-// The handle sits at the left end of the bar striking through INGA. Drag
-// it to the LEFT, into empty space (no visible track: only the arrow says
-// which way); the bar stretches with it, the word stays struck through.
-// Far enough → a soft click and the gallery opens; otherwise it springs back.
-{
-  const handle = document.querySelector('#unlock');
-  const strike = document.querySelector('#strike');
-  let dragging = false, startX = 0, dx = 0, done = false, maxDrag = 200, base = 0, maxRight = 200;
-  let crackReady = false; // the crack is (re)built once everything below exists
-  // The handle rests in the middle of the N, so there is room to slide left.
-  const measure = () => {
-    const r = strike.getBoundingClientRect();
-    const n = document.querySelector('#nLetter').getBoundingClientRect();
-    base = n.left + n.width / 2 - r.left;
-    strike.style.setProperty('--base', `${base}px`);
-    maxDrag = Math.max(70, Math.min(r.width * 0.42, r.left + base - 14));
-    strike.style.setProperty('--max', `${maxDrag}px`);
-    maxRight = Math.max(0, r.width - base - 4); // free play to the right, along the whole bar
-    if (crackReady) buildCrack();
-  };
-  measure();
-  document.fonts?.ready.then(measure);
-  addEventListener('resize', () => { if (!done) measure(); });
-  const setOffset = (v, animate) => {
-    // Left unlocks; right just slides along the bar and does nothing.
-    dx = Math.max(-maxDrag, Math.min(maxRight, v));
-    strike.classList.toggle('springing', !!animate);
-    strike.style.setProperty('--pull', `${-dx}px`);
-    // The bar only exists where the arrow has been: no preview of the track.
-  };
-  // ---- The crack ----
-  // One long, fine, natural fissure through INGA, grown by the slide: it
-  // starts past a small threshold and lengthens with the pull; let go
-  // early and it closes up again. Built once (fractal jagged polyline from
-  // a point on the N, out to both ends, plus two hairline branches) and
-  // drawn in three layers: soft shadow, faint luminous halo, bright core.
-  const CRACK_START = 0.12;  // fraction of the travel before it starts
-  const UNLOCK_AT = 0.72;    // fraction of the travel that opens the gallery
-  const crackSvg = document.querySelector('#cracks');
-  let crackParts = [];
-  let lastCrackle = 0;
-  // Brutalist fracture: long straight runs, a few sharp angled breaks and
-  // small stepped offsets — like a crack through a poured concrete slab,
-  // not an organic zigzag.
-  function brutal(x0, y0, x1, y1, W, H) {
-    // Pure geometry: long perfectly level runs, crisp right-angle steps,
-    // and only rarely a 45° cut.
-    const pts = [[x0, y0]];
-    const dir = Math.sign(x1 - x0) || 1;
-    let x = x0, y = y0;
-    const band = H * 0.08;
-    while ((x1 - x) * dir > W * 0.03) {
-      x += dir * W * (0.08 + Math.random() * 0.12);
-      if ((x1 - x) * dir < 0) x = x1;
-      pts.push([x, y]);
-      if ((x1 - x) * dir <= W * 0.03) break;
-      const up = (y > y0 + band * 0.5) ? -1 : (y < y0 - band * 0.5) ? 1 : (Math.random() < 0.5 ? -1 : 1);
-      const rise = H * (0.015 + Math.random() * 0.03);
-      if (Math.random() < 0.75) {
-        y += up * rise;                    // right-angle step
-      } else {
-        x += dir * rise; y += up * rise;   // 45° cut
-      }
-      y = Math.max(y0 - band, Math.min(y0 + band, y));
-      pts.push([x, y]);
-    }
-    pts.push([x1, y]);
-    return pts;
-  }
-  // Branches: small clean L-shapes (a drop, then a short level run).
-  const branch = (o, W, H, up, dir) => {
-    const drop = H * (0.06 + Math.random() * 0.05) * (up ? -1 : 1);
-    const p1 = [o[0], o[1] + drop];
-    return [o, p1, [p1[0] + dir * W * (0.025 + Math.random() * 0.035), p1[1]]];
-  };
-  const toD = (pts) => 'M' + pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(' L');
-  function buildCrack() {
-    if (done) return;
-    const wm = document.querySelector('#wordmark').getBoundingClientRect();
-    const ir = intro.getBoundingClientRect();
-    crackSvg.setAttribute('viewBox', `0 0 ${ir.width} ${ir.height}`);
-    const sr = strike.getBoundingClientRect();
-    const ox = sr.left - ir.left + base, oy = wm.top - ir.top + wm.height * (0.5 + (Math.random() - 0.5) * 0.12);
-    const H = wm.height, x0 = wm.left - ir.left + wm.width * 0.06, x1 = wm.right - ir.left - wm.width * 0.08;
-    const Wd = wm.width;
-    // A fissure that nearly splits the whole page: born at the arrow, it
-    // runs right almost to the edge and, a little behind, left too;
-    // branches climb and drop far into the page.
-    const PW = ir.width, PH = ir.height;
-    const right = brutal(ox, oy, PW * 0.97, oy, PW, PH * 0.9);
-    const left = brutal(ox, oy, PW * 0.03, oy, PW, PH * 0.9);
-    const at = (pts, f) => pts[Math.max(1, Math.floor(pts.length * f))] || pts[pts.length - 1];
-    const bigBranch = (o, up, dir) => {
-      const drop = PH * (0.08 + Math.random() * 0.1) * (up ? -1 : 1);
-      const p1 = [o[0], o[1] + drop];
-      const p2 = [p1[0] + dir * PW * (0.04 + Math.random() * 0.06), p1[1]];
-      const p3 = [p2[0], p2[1] + drop * (0.3 + Math.random() * 0.4)];
-      return [o, p1, p2, p3];
-    };
-    const brA = bigBranch(at(right, 0.3), true, 1);
-    const brB = bigBranch(at(right, 0.62), false, 1);
-    const brC = bigBranch(at(right, 0.85), true, 1);
-    const brD = bigBranch(at(left, 0.55), false, -1);
-    // [path, starts at progress, ends at progress, width scale]
-    const defs = [[right, 0, 1, 1.3], [left, 0.12, 1, 1.15], [brA, 0.3, 0.75, 0.75], [brB, 0.5, 0.95, 0.7], [brC, 0.7, 1, 0.6], [brD, 0.45, 1, 0.65]];
-    crackSvg.innerHTML = `<defs>
-      <filter id="crackBlur" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="1.1"/></filter>
-      <filter id="crackGlow" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter></defs>` +
-      defs.map(([pts, , , w], i) => `<g data-i="${i}">
-        <path class="cs" d="${toD(pts)}" pathLength="1" stroke-width="${(2.2 * w).toFixed(2)}" filter="url(#crackBlur)" transform="translate(0.6 1.4)"/>
-        <path class="cg" d="${toD(pts)}" pathLength="1" stroke-width="${(4 * w).toFixed(2)}" filter="url(#crackGlow)"/>
-        <path class="cc" d="${toD(pts)}" pathLength="1" stroke-width="${(1.05 * w).toFixed(2)}"/></g>`).join('');
-    crackParts = defs.map(([, a0, a1], i) => ({ a0, a1, paths: crackSvg.querySelectorAll(`g[data-i="${i}"] path`) }));
-    setCrack(0, false);
-  }
-  function setCrack(p, animate) {
-    crackSvg.classList.toggle('healing', !!animate);
-    for (const c of crackParts) {
-      const k = Math.min(1, Math.max(0, (p - c.a0) / (c.a1 - c.a0)));
-      for (const el of c.paths) el.style.strokeDashoffset = (1 - k).toFixed(4);
-    }
-    crackSvg.style.opacity = p > 0 ? 1 : 0;
-  }
-  // Crack progress from the current pull (0 before the threshold, 1 at unlock).
-  const crackProgress = () => Math.min(1, Math.max(0, (-dx / maxDrag - CRACK_START) / (UNLOCK_AT - CRACK_START)));
-  const unlock = () => {
-    if (done) return;
-    done = true;
-    dragging = false;
-    handle.classList.remove('held');
-    setCrack(1, false);
-    windRush.exhale();
-    enter(750);
-  };
-  // Push the arrow past the right end of the bar and it FALLS: gravity,
-  // a little spin, bounces, then rests at the bottom of the page. Grab it,
-  // carry it back onto the bar (it snaps on when dropped close enough) and
-  // slide left. Dropped anywhere else, it falls again — it can be thrown.
-  const intro = document.querySelector('#intro');
-  let mode = 'bar';     // 'bar' (on the strike) | 'free' (off the bar)
-  let carried = false;
-  const P = { x: 0, y: 0, vx: 0, vy: 0, a: 0, va: 0, size: 30, resting: false };
-  let raf = 0, lastT = 0, grabX = 0, grabY = 0;
-  const trail = [];
-  const GRAVITY = 2600;
-  const place = () => {
-    handle.style.left = `${P.x}px`;
-    handle.style.top = `${P.y}px`;
-    handle.style.transform = `translate(-50%,-50%) rotate(${P.a}rad) scale(${carried ? 1.1 : 1})`;
-  };
-  const nearBar = () => {
-    const r = strike.getBoundingClientRect();
-    const cy = r.top + r.height / 2;
-    return Math.abs(P.y - cy) < Math.max(30, P.size * 0.9) && P.x > r.left - maxDrag && P.x < r.right + 8;
-  };
-  const step = (now) => {
-    raf = 0;
-    const dt = Math.min(0.033, (now - lastT) / 1000 || 0.016);
-    lastT = now;
-    if (mode !== 'free' || carried) return;
-    const W = intro.clientWidth, H = intro.clientHeight, h = P.size / 2;
-    const floor = H - 30 - h;
-    P.vy += GRAVITY * dt;
-    P.x += P.vx * dt;
-    P.y += P.vy * dt;
-    P.a += P.va * dt;
-    if (P.x < h) { P.x = h; P.vx = Math.abs(P.vx) * 0.45; P.va *= -0.6; }
-    if (P.x > W - h) { P.x = W - h; P.vx = -Math.abs(P.vx) * 0.45; P.va *= -0.6; }
-    let onFloor = false;
-    if (P.y >= floor) {
-      P.y = floor;
-      onFloor = true;
-      if (P.vy > 140) {
-        uiClick(Math.min(0.9, P.vy / 1500));
-        P.vy = -P.vy * 0.32;
-        P.va = P.va * 0.5 + P.vx * 0.004;
-      } else P.vy = 0;
-      P.vx *= Math.max(0, 1 - 5 * dt);
-      // Settle flat on one of its sides.
-      const q = Math.PI / 2, target = Math.round(P.a / q) * q;
-      P.a += (target - P.a) * Math.min(1, dt * 9);
-      P.va *= Math.max(0, 1 - 8 * dt);
-    }
-    place();
-    if (onFloor && P.vy === 0 && Math.abs(P.vx) < 4 && Math.abs(P.va) < 0.05) { P.resting = true; return; }
-    raf = requestAnimationFrame(step);
-  };
-  const run = () => { P.resting = false; if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(step); } };
-  const detach = (vx) => {
-    const r = handle.getBoundingClientRect();
-    P.size = handle.offsetWidth;
-    P.x = r.left + r.width / 2;
-    P.y = r.top + r.height / 2;
-    P.vx = Math.max(160, Math.min(900, vx));
-    P.vy = -180;
-    P.a = 0;
-    P.va = 6 + Math.random() * 4;
-    mode = 'free';
-    dragging = false;
-    windRush.stop();
-    setCrack(0, true);
-    handle.classList.remove('held');
-    handle.classList.add('loose');
-    handle.style.width = handle.style.height = `${P.size}px`;
-    intro.appendChild(handle);
-    strike.style.setProperty('--pull', '0px');
-    strike.style.setProperty('--reveal', '0');
-    uiClick(0.5);
-    place();
-    run();
-  };
-  const snapToBar = () => {
-    mode = 'bar';
-    handle.classList.remove('loose', 'held');
-    handle.removeAttribute('style');
-    strike.appendChild(handle);
-    strike.classList.remove('near');
-    measure();
-    const r = strike.getBoundingClientRect();
-    setOffset(P.x - (r.left + base), false);
-    uiClick(0.8);
-  };
-  handle.addEventListener('pointerdown', (e) => {
-    if (done) return;
-    e.preventDefault();
-    ensureAudio();
-    handle.setPointerCapture(e.pointerId);
-    uiClick(0.35);
-    if (mode === 'free') {
-      carried = true;
-      grabX = e.clientX - P.x;
-      grabY = e.clientY - P.y;
-      trail.length = 0;
-      handle.classList.add('held');
-      place();
-      return;
-    }
-    measure();
-    dragging = true;
-    startX = e.clientX - dx;
-    handle.classList.add('held');
-    windRush.start();
-  });
-  handle.addEventListener('pointermove', (e) => {
-    if (mode === 'free') {
-      if (!carried) return;
-      P.x = e.clientX - grabX;
-      P.y = e.clientY - grabY;
-      P.a *= 0.85;
-      trail.push([e.clientX, e.clientY, performance.now()]);
-      if (trail.length > 6) trail.shift();
-      strike.classList.toggle('near', nearBar());
-      place();
-      return;
-    }
-    if (!dragging) return;
-    const raw = e.clientX - startX;
-    // Past the right end of the bar: it tips off and falls.
-    if (raw > maxRight + 28) {
-      const tr = trail.length > 1 ? trail : null;
-      handle.releasePointerCapture?.(e.pointerId);
-      detach(tr ? 0 : 320);
-      return;
-    }
-    setOffset(raw, false);
-    const cp = crackProgress();
-    setCrack(cp, false);
-    // Air rushing through the opening crack.
-    windRush.set(Math.max(0, -dx) / maxDrag, cp);
-    if (cp >= 1) unlock();
-  });
-  const release = (e) => {
-    if (mode === 'free') {
-      if (!carried) return;
-      carried = false;
-      handle.classList.remove('held');
-      strike.classList.remove('near');
-      if (nearBar()) { snapToBar(); return; }
-      // Thrown: velocity from the last pointer samples.
-      if (trail.length > 1) {
-        const [x0, y0, t0] = trail[0], [x1, y1, t1] = trail[trail.length - 1];
-        const dtt = Math.max(0.016, (t1 - t0) / 1000);
-        P.vx = Math.max(-1800, Math.min(1800, (x1 - x0) / dtt));
-        P.vy = Math.max(-1800, Math.min(1800, (y1 - y0) / dtt));
-      } else { P.vx = 0; P.vy = 0; }
-      P.va = P.vx * 0.006;
-      run();
-      return;
-    }
-    if (!dragging) return;
-    dragging = false;
-    handle.classList.remove('held');
-    if (crackProgress() >= 1) unlock();
-    else { setOffset(0, true); setCrack(0, true); lastCrackle = 0; windRush.stop(); }
-  };
-  handle.addEventListener('pointerup', release);
-  handle.addEventListener('pointercancel', release);
-  addEventListener('resize', () => {
-    if (mode === 'free') { P.x = Math.min(P.x, intro.clientWidth - P.size / 2); run(); }
-  });
-  crackReady = true;
-  measure();
-  handle.addEventListener('keydown', (e) => {
-    if (['ArrowLeft', 'Enter', ' '].includes(e.key)) { e.preventDefault(); ensureAudio(); measure(); unlock(); }
-  });
-}
 document.querySelector('#close').onclick = () => { panel.style.display = 'none'; };
 document.addEventListener('keydown', (e) => {
   keys[e.code] = true;
@@ -8949,6 +9012,7 @@ document.addEventListener('mousemove', (e) => {
     pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0021));
   }
 });
+await bootYield();
 // ---- S'asseoir sur un banc ----
 let seated = null; // { seat, px, pz }
 function nearestSeat() {
@@ -8986,6 +9050,7 @@ const JUMP_V = 6.0, FLOAT_FALL = 1.9;
 let jumpFloat = false;
 function jump() { if (seated) { standUp(); return; } if (godMode || !grounded || !started) return; verticalVelocity = JUMP_V; grounded = false; jumpFloat = true; }
 document.querySelector('#jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
+await bootYield();
 // ---- Téléphone : joystick sous le pouce, caméra qui suit -------------------
 // Une seule commande, d'une main : le joystick apparaît là où le pouce se
 // pose, n'importe où sur l'écran (au repos il attend en bas). Avant /
@@ -9276,6 +9341,7 @@ function uiClick(level = 1) {
   } catch (e) { /* audio indisponible */ }
 }
 
+await bootYield();
 // ---- Ambiance sonore (toujours active) ----
 // A small live mix, every layer synthesised: dawn mountain wind, nature
 // waking (rare distant birds), the outdoor stream, the indoor canal with
@@ -9681,6 +9747,7 @@ function updateAudio(dt, t) {
 
 const clock = new THREE.Clock();
 let t = 0;
+await bootYield();
 // ---- Résolution dynamique + compteur d'images -------------------------------
 // Toutes les ~1,5 s : si on tombe sous 40 i/s, la résolution interne baisse ;
 // au-dessus de 57 i/s elle remonte, dans les bornes du préréglage.
@@ -9699,6 +9766,7 @@ function fpsTick(dt) {
 }
 const QUALITY_LABEL = { low: 'LÉGER', medium: 'MOYEN', high: 'ÉLEVÉ' };
 
+await bootYield();
 // ---- Domaines, mode créatif, menu (Échap), sélecteur (Tab), aide (H) --------
 // La GALERIE expose les travaux finis ; les DOMAINES (îles, fumée, atelier,
 // ville, plantes) sont les lieux où on les prépare. Dans la galerie on est
@@ -9788,6 +9856,7 @@ function goStation(id) {
   arrivalCard(s.id);
 }
 
+await bootYield();
 // ---- Mode créatif (galerie) ----
 function setCreative(on) {
   if (CREATIVE_PAUSED && on) { flashNote('Galerie : la création est en pause pour l\'instant'); return; }
@@ -9885,6 +9954,7 @@ function keyLine() {
 const keyGroupsHtml = (groups) => groups.map(([title, rows]) => `<div class="kg"><b>${title}</b><div class="kg-rows">${rows.map(([k, l]) => `<span class="kg-k">${k}</span><span>${l}</span>`).join('')}</div></div>`).join('');
 const canHtml = (s, max = 99) => `<ul class="can">${s.can.slice(0, max).map(([what, how]) => `<li><span>${what}</span><em>${how}</em></li>`).join('')}</ul>`;
 
+await bootYield();
 // ---- HUD : domaine, mode, bouton MENU, aide H ----
 const stationChip = document.querySelector('#station');
 const creaBtn = document.querySelector('#creaBtn');
@@ -9921,6 +9991,7 @@ window.addEventListener('keydown', (e) => {
   try { localStorage.setItem('ingaHelp', helpOpen ? '1' : '0'); } catch { /* quota */ }
 });
 
+await bootYield();
 // ---- Carte d'arrivée : ce qu'on peut faire ici (première visite) ----
 const arrival = document.createElement('div');
 arrival.className = 'arrival';
@@ -9938,6 +10009,7 @@ function arrivalCard(id, force = false) {
   arrivalT = setTimeout(() => arrival.classList.remove('open'), 11000);
 }
 
+await bootYield();
 // ---- Sélecteur de domaines (Tab) ----
 // Il ne libère pas la souris : on continue de marcher, 1–6 ou ← → Entrée
 // choisissent ; l'aperçu dit ce qu'on peut faire dans le domaine visé.
@@ -10002,6 +10074,7 @@ const sw = { open: false, sel: 0 };
   window.addEventListener('pointerdown', (e) => { if (sw.open && !box.contains(e.target) && e.target !== stationChip) sw.hide(); });
 }
 
+await bootYield();
 // ---- Menu (Échap) ----
 let menuIsOpen = () => false;
 {
@@ -10903,7 +10976,17 @@ function animate() {
     });
   }
 }
+// Fin de la construction : les shaders sont compilés avant l'entrée (sinon
+// le premier pas dans la galerie gèle le temps de les compiler), puis on
+// ouvre si le visiteur a déjà glissé la flèche.
+await bootYield();
+try {
+  if (renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(scene, camera);
+  else renderer.compile(scene, camera);
+} catch { /* compilés au premier rendu */ }
+bootDone = true;
 animate();
+for (const f of bootWaiters.splice(0)) f();
 hint.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hint.setPointerCapture?.(e.pointerId); pressPrompt(); });
 hint.addEventListener('pointerup', (e) => {
   e.stopPropagation();
@@ -10918,6 +11001,7 @@ addEventListener('resize', () => {
   composer.setSize(innerWidth, innerHeight);
 });
 
+await bootYield();
 // ---- Entrée directe : /?station (dernière station) ou /?station=smoke ------
 // Le retour depuis les pages plantes, ou un lien de travail : pas de page
 // d'accueil. Le son démarre au premier geste (le navigateur l'exige).
