@@ -42,12 +42,30 @@ const isCoarse = matchMedia('(pointer:coarse)').matches;
 // 'high'   : la version complète (SSR, GTAO, god rays raymarchés…).
 // Forçable avec ?q=low|medium|high dans l'URL ; mémorisé dans le navigateur.
 const QUALITIES = ['low', 'medium', 'high'];
+// Rendu logiciel : le navigateur n'a pas accès à la carte graphique (aperçu
+// intégré d'un éditeur, accélération désactivée…) et calcule la 3D avec le
+// processeur. Tout l'ordinateur rame alors. On le détecte (le navigateur
+// refuse un contexte « sans pénalité de performance », ou le nom du rendu le
+// dit) et on passe d'office en LÉGER, à petite résolution, quoi qu'il soit
+// mémorisé.
+const SOFTWARE_GL = (() => {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2', { failIfMajorPerformanceCaveat: true }) || c.getContext('webgl', { failIfMajorPerformanceCaveat: true });
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '';
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(gpu);
+  } catch { return false; }
+})();
 const QUALITY = (() => {
   const fromUrl = new URLSearchParams(location.search).get('q');
   if (QUALITIES.includes(fromUrl)) {
     try { localStorage.setItem('inga-quality', fromUrl); } catch (e) { /* stockage indisponible */ }
     return fromUrl;
   }
+  if (SOFTWARE_GL) return 'low';
   try {
     const saved = localStorage.getItem('inga-quality');
     if (QUALITIES.includes(saved)) return saved;
@@ -77,6 +95,7 @@ const Q = {
   medium: { minScale: 0.6,  maxScale: 1.0,  shadowMap: 2048, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
   high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 1 },
 }[QUALITY];
+if (SOFTWARE_GL) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
 // ---- Ombres du soleil à pénombre variable (PCSS) ------------------------------
 // Une vraie ombre de soleil est nette au pied de l'objet et s'adoucit en
 // s'éloignant : la pénombre grandit avec la distance entre l'objet qui fait
@@ -138,6 +157,12 @@ let renderScale = Math.min(devicePixelRatio, Q.maxScale);
 
 const app = document.querySelector('#app');
 app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Glissez le pouce pour marcher · touchez pour sauter</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p style="font-size:11px;opacity:.6">Œuvre provisoire — à remplacer par une création originale.</p></div>`;
+if (SOFTWARE_GL) {
+  const note = document.createElement('div');
+  note.textContent = 'Ce navigateur n\u2019utilise pas la carte graphique : INGA tourne au ralenti. Pour la version fluide, ouvrez-le dans Firefox, Chrome ou Safari.';
+  note.style.cssText = 'position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:20;max-width:min(92vw,520px);padding:9px 16px;border-radius:20px;background:#1a1d1bcc;color:#f4f1ea;font:11px/1.45 Inter,"DM Sans",sans-serif;letter-spacing:.04em;text-align:center;pointer-events:none';
+  document.body.appendChild(note);
+}
 
 // ---- Démarrage par étapes ----------------------------------------------------
 // Tout le monde (galerie, îles, montagnes, plantes…) se construisait d'un seul
