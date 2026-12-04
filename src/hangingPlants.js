@@ -82,12 +82,16 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
   const U = { uTime: { value: 0 }, uGrow: { value: 0 } };
   const group = new THREE.Group();
   scene.add(group);
-  const segGeo = new THREE.CylinderGeometry(1, 1, 1, lite ? 3 : 5, 1, true).translate(0, 0.5, 0);
-  const pearlGeo = new THREE.IcosahedronGeometry(1, lite ? 0 : 1);
+  // Géométrie volontairement sobre : il y a des dizaines de milliers de
+  // feuilles, tiges et perles, redessinées dans plusieurs passes (ombres,
+  // reflets) ; à leur taille (quelques centimètres) plus de facettes ne se
+  // voient pas, mais coûtent cher à la carte graphique.
+  const segGeo = new THREE.CylinderGeometry(1, 1, 1, 3, 1, true).translate(0, 0.5, 0);
+  const pearlGeo = new THREE.IcosahedronGeometry(1, 0);
   // Feuille en volume (attache en haut) : pliée le long de la nervure et
   // recourbée vers la pointe, pour qu'elle accroche la lumière de deux
   // façons et ne fasse plus « carte plate » quand on tourne autour.
-  const leafGeo = new THREE.PlaneGeometry(1, 1, lite ? 2 : 4, lite ? 2 : 4).translate(0, -0.5, 0);
+  const leafGeo = new THREE.PlaneGeometry(1, 1, 2, lite ? 1 : 2).translate(0, -0.5, 0);
   {
     const lp = leafGeo.attributes.position;
     for (let i = 0; i < lp.count; i++) {
@@ -205,11 +209,12 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
           const f = j / total;
           seg(pts[j], pts[j + 1], 0.0026, f, ph, 0, g0(f));
           const hg = (j + 1) / total, gl = g0(f) + 0.02;
-          // Trois ou quatre feuilles par nœud : le rideau doit être plein.
-          for (let q = 0, nq = lite ? 3 : 4 + (rnd() < 0.5 ? 1 : 0); q < nq; q++) {
+          // Trois feuilles par nœud (un peu plus grandes) : le rideau reste
+          // plein pour un tiers de feuilles en moins à dessiner.
+          for (let q = 0, nq = lite ? 3 : 3 + (rnd() < 0.25 ? 1 : 0); q < nq; q++) {
             // Écartées de la tige tout autour (en volume), pas dans un plan.
             const ay = rnd() * Math.PI * 2, ar = 0.02 + rnd() * 0.06;
-            leaf(pts[j + 1].clone().add(new THREE.Vector3(Math.cos(ay) * ar, (rnd() - 0.5) * 0.03, Math.sin(ay) * ar)), (0.085 + rnd() * 0.05) * (1 - 0.25 * f), hg, ph, gl, 0.5 + rnd() * 0.9, -ay + Math.PI / 2 + (rnd() - 0.5) * 0.8);
+            leaf(pts[j + 1].clone().add(new THREE.Vector3(Math.cos(ay) * ar, (rnd() - 0.5) * 0.03, Math.sin(ay) * ar)), (0.085 + rnd() * 0.05) * (lite ? 1 : 1.12) * (1 - 0.25 * f), hg, ph, gl, 0.5 + rnd() * 0.9, -ay + Math.PI / 2 + (rnd() - 0.5) * 0.8);
           }
           if (rnd() < 0.025) berries(pts[j + 1], hg, ph, gl + 0.1);
         }
@@ -281,7 +286,7 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
       flower(pts[total], 1, ph);
     }
   }
-  function seg(a, b, r, hang, phase, col, gr) { stems.push({ a: a.clone(), b: b.clone(), r, hang, phase, col, grow: gr }); }
+  function seg(a, b, r, hang, phase, col, gr) { stems.push({ a: a.clone(), b2: b.clone(), r, hang, phase, col, grow: gr }); }
 
   const attrs = (geo, list) => {
     geo.setAttribute('aHang', new THREE.InstancedBufferAttribute(new Float32Array(list.map((o) => o.hang)), 1));
@@ -292,45 +297,72 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
   const FLOWER_COL = [new THREE.Color('#fbf6ee'), new THREE.Color('#f4c9d2'), new THREE.Color('#f6e7a8'), new THREE.Color('#d9c9ef')];
   return {
     build(anchors) {
-      anchors.forEach((a, i) => cluster(a, 1000 + i * 77));
-      const sm = new THREE.InstancedMesh(segGeo.clone(), swayMaterial(new THREE.MeshStandardMaterial({ roughness: 0.75 }), U), stems.length);
-      stems.forEach((st, i) => {
-        const d = st.b.clone().sub(st.a), len = d.length();
+      // Chaque touffe est rangée dans une case de 4 m (9 m en LÉGER) : une case = un jeu
+      // d'objets instanciés avec sa propre sphère englobante, que la carte
+      // graphique ignore quand elle est hors champ (dans le dos, derrière un
+      // mur ou hors du cadre d'une ombre). Un seul objet pour toute la galerie
+      // était dessiné en entier à chaque passe, même invisible.
+      anchors.forEach((a, i) => {
+        const n0 = [stems.length, leaves.length, pearls.length, flowers.length];
+        cluster(a, 1000 + i * 77);
+        const C = lite ? 9 : 4; // téléphone : cases plus grandes, moins d'appels de dessin
+        const b = Math.floor(a.x / C) + "," + Math.floor(a.z / C) + "," + Math.floor(a.y / C);
+        [stems, leaves, pearls, flowers].forEach((L, k) => { for (let j = n0[k]; j < L.length; j++) L[j].b = b; });
+      });
+      const buckets = (list) => { const m = new Map(); for (const o of list) (m.get(o.b) ?? m.set(o.b, []).get(o.b)).push(o); return [...m.values()]; };
+      const made = [];
+      const inst = (geo, mat, list, fill) => {
+        for (const part of buckets(list)) {
+          const im = new THREE.InstancedMesh(geo.clone(), mat, part.length);
+          part.forEach((o, i) => fill(im, o, i));
+          attrs(im.geometry, part);
+          im.computeBoundingSphere();
+          im.boundingSphere.radius += 0.25; // balancement
+          made.push(im);
+        }
+      };
+      const stemMat = swayMaterial(new THREE.MeshStandardMaterial({ roughness: 0.75 }), U);
+      const leafMat = swayMaterial(new THREE.MeshStandardMaterial({ map: heartTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.55 }), U);
+      const pearlMat = swayMaterial(new THREE.MeshStandardMaterial({ roughness: 0.4 }), U);
+      const flowerMat = swayMaterial(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.6, emissive: "#2a2018", emissiveIntensity: 0.15 }), U);
+      const e = new THREE.Euler(), c = new THREE.Color();
+      const pearlCol = [new THREE.Color("#7fae55"), null, new THREE.Color("#f3f0e6"), new THREE.Color("#c2311f"), new THREE.Color("#e8892c"), new THREE.Color("#f1e9d8")];
+      inst(segGeo, stemMat, stems, (im, st, i) => {
+        const d = st.b2.clone().sub(st.a), len = d.length();
         _q.setFromUnitVectors(_up, d.normalize());
         _s.set(st.r, len, st.r);
-        sm.setMatrixAt(i, _m.compose(st.a, _q, _s));
-        sm.setColorAt(i, STEM_COL[st.col]);
+        im.setMatrixAt(i, _m.compose(st.a, _q, _s));
+        im.setColorAt(i, STEM_COL[st.col]);
       });
-      attrs(sm.geometry, stems);
-      const lm = new THREE.InstancedMesh(leafGeo.clone(), swayMaterial(new THREE.MeshStandardMaterial({ map: heartTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.55 }), U), leaves.length);
-      const e = new THREE.Euler(), c = new THREE.Color();
-      leaves.forEach((lf, i) => {
-        e.set(lf.tilt, lf.yaw, 0, 'YXZ'); _q.setFromEuler(e); _s.setScalar(lf.size);
-        lm.setMatrixAt(i, _m.compose(lf.p, _q, _s));
-        lm.setColorAt(i, c.setHSL(0.22 + Math.random() * 0.07, 0.35 + Math.random() * 0.25, 0.8 + Math.random() * 0.2));
+      inst(leafGeo, leafMat, leaves, (im, lf, i) => {
+        e.set(lf.tilt, lf.yaw, 0, "YXZ"); _q.setFromEuler(e); _s.setScalar(lf.size);
+        im.setMatrixAt(i, _m.compose(lf.p, _q, _s));
+        im.setColorAt(i, c.setHSL(0.22 + Math.random() * 0.07, 0.35 + Math.random() * 0.25, 0.8 + Math.random() * 0.2));
       });
-      attrs(lm.geometry, leaves);
-      const pm = new THREE.InstancedMesh(pearlGeo.clone(), swayMaterial(new THREE.MeshStandardMaterial({ roughness: 0.4 }), U), pearls.length);
-      const pearlCol = [new THREE.Color('#7fae55'), null, new THREE.Color('#f3f0e6'), new THREE.Color('#c2311f'), new THREE.Color('#e8892c'), new THREE.Color('#f1e9d8')];
-      pearls.forEach((pl, i) => { _s.setScalar(pl.r); pm.setMatrixAt(i, _m.compose(pl.p, _q.identity(), _s)); pm.setColorAt(i, pearlCol[pl.col]); });
-      attrs(pm.geometry, pearls);
+      inst(pearlGeo, pearlMat, pearls, (im, pl, i) => { _s.setScalar(pl.r); im.setMatrixAt(i, _m.compose(pl.p, _q.identity(), _s)); im.setColorAt(i, pearlCol[pl.col]); });
       // Les fleurs : elles éclosent en dernier, tournées vers le bas.
-      const fm = new THREE.InstancedMesh(flowerGeometry(), swayMaterial(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.6, emissive: '#2a2018', emissiveIntensity: 0.15 }), U), flowers.length);
-      flowers.forEach((f, i) => {
-        e.set(Math.PI + (Math.random() - 0.5) * 0.8, f.yaw, 0, 'YXZ'); _q.setFromEuler(e); _s.setScalar(f.size);
-        fm.setMatrixAt(i, _m.compose(f.p, _q, _s));
-        fm.setColorAt(i, FLOWER_COL[f.col]);
+      const flowerGeo = flowerGeometry();
+      inst(flowerGeo, flowerMat, flowers, (im, f, i) => {
+        e.set(Math.PI + (Math.random() - 0.5) * 0.8, f.yaw, 0, "YXZ"); _q.setFromEuler(e); _s.setScalar(f.size);
+        im.setMatrixAt(i, _m.compose(f.p, _q, _s));
+        im.setColorAt(i, FLOWER_COL[f.col]);
       });
-      attrs(fm.geometry, flowers);
-      for (const m of [sm, lm, pm, fm]) {
-        m.frustumCulled = false; group.add(m);
+      // Ombres : un seul matériau d'ombre par sorte (partagé par les cases).
+      const depthOf = new Map();
+      for (const m of made) {
+        group.add(m);
         if (!shadows) continue;
         // L'ombre suit la croissance : sans ces matériaux, les plantes pas
         // encore poussées projetteraient déjà leur ombre.
-        const map = m === lm ? lm.material.map : null, at = map ? 0.5 : 0;
+        if (!depthOf.has(m.material)) {
+          const map = m.material === leafMat ? leafMat.map : null, at = map ? 0.5 : 0;
+          depthOf.set(m.material, [
+            swayMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: at }), U),
+            swayMaterial(new THREE.MeshDistanceMaterial({ map, alphaTest: at }), U),
+          ]);
+        }
         m.castShadow = true;
-        m.customDepthMaterial = swayMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: at }), U);
-        m.customDistanceMaterial = swayMaterial(new THREE.MeshDistanceMaterial({ map, alphaTest: at }), U);
+        [m.customDepthMaterial, m.customDistanceMaterial] = depthOf.get(m.material);
       }
     },
     // grow : 0 (rien) → 1 (tout a poussé, fleurs écloses).
