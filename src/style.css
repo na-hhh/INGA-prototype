@@ -299,3 +299,10 @@ ul.can li em{font-style:normal;font-size:10.5px;color:var(--bois);text-align:rig
 .im-clock{background:var(--ombre);color:var(--lumiere);border-radius:11px;padding:12px 14px;margin:4px 0 6px}
 .im-clock b{display:block;font-size:20px;font-weight:800;letter-spacing:.06em;font-variant-numeric:tabular-nums}
 .im-clock span{font-size:11px;opacity:.7}
+
+/* ---- Édition publique : la galerie seule ---------------------------------
+   Pas de domaines, de mode créatif, de menu ni d'outils : on visite. */
+body.public #hudNav, body.public #menuBtn, body.public #fps, body.public .arrival,
+body.public .isw, body.public .im, body.public .hotbar { display: none !important; }
+#resume{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.97);z-index:15;padding:11px 20px;border-radius:24px;background:#1a1d1bc4;color:#f4f1ea;font:500 11px Inter,'DM Sans',sans-serif;letter-spacing:.16em;text-transform:uppercase;pointer-events:none;opacity:0;transition:opacity .35s,transform .35s;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+#resume.on{opacity:1;transform:translate(-50%,-50%) scale(1);transition-delay:.25s}

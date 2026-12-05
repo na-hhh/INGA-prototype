@@ -44,20 +44,25 @@ function ingaEditorSave() {
   };
 }
 
-// Plusieurs pages : la galerie à la racine, les plantes (L-systèmes, liane,
-// feuille qui sèche, cellules) sous /plants/.
-export default defineConfig({
+// Deux éditions (voir src/edition.js) :
+// - PROTOTYPE (npm run dev, npm run build:proto) : la galerie à la racine et
+//   les plantes (L-systèmes, liane, feuille qui sèche, cellules) sous /plants/ ;
+// - PUBLIC (npm run build — ce que le NAS construit depuis main —, npm run
+//   dev:public) : la galerie seule, sans les pages de travail.
+export default defineConfig(({ mode }) => ({
   plugins: [ingaEditorSave()],
   build: {
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
-      input: {
-        main: 'index.html',
-        plants: 'plants/index.html',
-        vines: 'plants/vines.html',
-        leaf: 'plants/leaf.html',
-        cells: 'plants/cells.html',
-      },
+      input: mode === 'public'
+        ? { main: 'index.html' }
+        : {
+          main: 'index.html',
+          plants: 'plants/index.html',
+          vines: 'plants/vines.html',
+          leaf: 'plants/leaf.html',
+          cells: 'plants/cells.html',
+        },
     },
   },
-});
+}));

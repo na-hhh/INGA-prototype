@@ -5,7 +5,28 @@ Dernière session : 22 novembre 2026. Prochaine étape : la 3 (textures en relie
 NAS d'une amie : il ne se met à jour que lorsqu'elle le reconstruit depuis
 `main` (l'action GitHub « Deploy » échoue faute de secrets Tailscale).
 
-## PROCHAINE ÉTAPE — édition publique « galerie seule » (demandée le 4 décembre 2026)
+## Édition publique — FAITE le 5 décembre 2026 (sur inga-lele-dev, pas encore sur main)
+
+- `npm run dev` = PROTOTYPE (tout) ; `npm run dev:public` = édition publique en
+  local ; `npm run build` = PUBLIC (ce que le NAS construit) ; `npm run
+  build:proto` = prototype compilé. Drapeau : `src/edition.js` (PUBLIC).
+- Public : seules les touches de visite passent (ZQSD/WASD, flèches, Espace,
+  Maj, E, Échap) ; pas de menu, domaines, créatif, éditeur, vol, 3ᵉ personne,
+  aide H ; invite « Cliquez pour reprendre la visite » quand la souris est
+  libérée ; mémoire du navigateur isolée (préfixe inga-public:) ; pages
+  /plants/ non construites.
+- Fluidité (toutes éditions) : ombres des projecteurs et rubans éteints
+  sautés dans les shaders, filtre d'ombre léger pour les néons, soleil et
+  néons rafraîchis à tour de rôle, îles lointaines allégées (végétation et
+  roches), reflets SSR sans passe de normales, à demi-résolution.
+  Mesuré (temps carte graphique, 1600×900) : ÉLEVÉ ~33-38 ms → 13 (jour) à
+  20 (nuit) ; MOYEN 12-15 → 6-8 ms ; LÉGER ~4,5 ms.
+- Encore possible : MOYEN pourrait recevoir l'occlusion ambiante (~2 ms) et
+  le brouillard volumétrique (~1 ms) d'ÉLEVÉ ; la nuit, les 11 rubans de
+  néon coûtent ~5 ms en ÉLEVÉ (une limite de portée assombrit le plafond :
+  abandonnée).
+
+## (Archive) édition publique « galerie seule » — demande du 4 décembre 2026
 
 Beaucoup de gens ont accès au site : `main` ne doit plus montrer que la
 galerie finie. Tout le reste (fumée, béton, atelier des îles, plantes,

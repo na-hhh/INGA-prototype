@@ -339,6 +339,9 @@ export function compactDef(def, defaults, keep = ['id', 'name', 'kind', 'a', 'b'
 // ---- Kit partagé (textures, matériaux, géométries) -----------------------------
 // Built once per page, shared by every world (gallery and island workshop).
 let KIT = null;
+// Au-delà (distance au centre de la galerie, en mètres) : végétation et
+// roches scannées en version légère (voir getKit et scanRocks.js).
+const FAR_VEG = 110;
 function getKit(lite) {
   if (KIT) return KIT;
   const time = { value: 0 };
@@ -573,8 +576,12 @@ function getKit(lite) {
   // triangles au lieu de 80 — vus à plus de 100 m, la différence ne se voit
   // pas, mais il y en a des dizaines de milliers.
   const bush = bushGeometry(lite ? 0 : 1, 5), nearBush = bushGeometry(1, 3), tree = treeGeometry(lite ? 0 : 1, lite ? 3 : 5, 8);
+  // Îles lointaines (au-delà de FAR_VEG mètres) : boules de 20 triangles en
+  // toutes qualités — un buisson y fait une dizaine de pixels, mais il y en
+  // a des dizaines de milliers (des millions de triangles par passe).
+  const bushFar = lite ? bush : bushGeometry(0, 5), treeFar = lite ? tree : treeGeometry(0, 5, 8);
   nightTint(fallMat, 'gl_FragColor = vec4( vec3( 0.93, 0.96, 0.98 ), a * 0.88 );', 'gl_FragColor = vec4( vec3( 0.93, 0.96, 0.98 ) * uDayTint, a * 0.88 );');
-  KIT = { time, detailTex, ambU, makeRockMat, leafMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, nearBush, tree };
+  KIT = { time, detailTex, ambU, makeRockMat, leafMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, nearBush, tree, bushFar, treeFar };
   return KIT;
 }
 
@@ -955,8 +962,9 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
     rock.userData.ed = { kind: 'island', id: P.id };
     group.add(rock);
     const farK = isGallery || !lodCenter ? 1 : 1 + Math.max(0, dist - 120) / 220;
-    buildVegetation(group, rock, P, { isGallery, Rof, Rm, farK, rnd });
-    if (P.scans > 0) addScanRocks(group, rock, P, { isGallery, Rof, Rm, farK });
+    const far = !isGallery && lodCenter && dist > FAR_VEG;
+    buildVegetation(group, rock, P, { isGallery, Rof, Rm, farK, rnd, far });
+    if (P.scans > 0) addScanRocks(group, rock, P, { isGallery, Rof, Rm, farK, far });
     if (P.fall) addFall(group, rock, P);
     if (P.mist > 0) addMist(group, P, Rm, rnd);
     return { group, rock, mat, P, Rof, Rm };
@@ -972,7 +980,7 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
   // ---- Végétation d'une île ----
   const M = new THREE.Matrix4(), Qn = new THREE.Quaternion(), S = new THREE.Vector3(), Pv = new THREE.Vector3(), E = new THREE.Euler();
   const hue = new THREE.Color();
-  function buildVegetation(group, rock, P, { isGallery, Rof, Rm, farK, rnd }) {
+  function buildVegetation(group, rock, P, { isGallery, Rof, Rm, farK, rnd, far }) {
     const g = rock.geometry, ud = g.userData;
     const pos = g.attributes.position, nor = g.attributes.normal;
     const bushes = [], near = [], trees = [], strands = [];
@@ -1067,15 +1075,15 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       strands.push([M.clone(), (isBeard ? mossC : rootC).clone().multiplyScalar(0.8 + rnd() * 0.5)]);
     }
     instGroup(group, kit.nearBush, kit.leafMat, near, true);
-    instGroup(group, kit.bush, kit.leafMat, bushes, false);
-    instGroup(group, kit.tree, kit.leafMat, trees, false);
+    instGroup(group, far ? kit.bushFar : kit.bush, kit.leafMat, bushes, false);
+    instGroup(group, far ? kit.treeFar : kit.tree, kit.leafMat, trees, false);
     instGroup(group, kit.strandGeo, kit.strandMat, strands, false);
   }
   // ---- Roches scannées sur le dessus ----
   // Posées sur le dessus de l'île (au sol de la galerie, loin des murs), un
   // peu enfoncées, plus nombreuses vers le bord si scanRim est haut. Les îles
   // lointaines et le mode LÉGER n'ont que les pierres légères.
-  function addScanRocks(group, rock, P, { isGallery, Rof, Rm, farK }) {
+  function addScanRocks(group, rock, P, { isGallery, Rof, Rm, farK, far }) {
     const ud = rock.geometry.userData, pos = rock.geometry.attributes.position;
     const rnd = mulberry32(P.scanSeed * 104729 + P.seed * 31 + 7);
     const few = lite || farK > 1.6;
@@ -1106,7 +1114,7 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       list.push({ rock: k, matrix: M.clone() });
       n++;
     }
-    placeScanRocks(group, list, { shadow: isGallery });
+    placeScanRocks(group, list, { shadow: isGallery, far });
   }
   function instGroup(parent, geo, mat, list, shadow) {
     if (!list.length) return null;
@@ -1162,7 +1170,7 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
     const rockMesh = g.children.find((c) => c.userData.ed);
     if (rockMesh) rockMesh.material.dispose();
   }
-  const sharedGeo = new Set([kit.bush, kit.nearBush, kit.tree, kit.strandGeo]);
+  const sharedGeo = new Set([kit.bush, kit.nearBush, kit.tree, kit.bushFar, kit.treeFar, kit.strandGeo]);
 
   // ---- Lianes entre deux îles ----
   // Anchors are picked on the facing sides near the top of each island; each
@@ -1237,7 +1245,9 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       cm.userData.ed = { kind: 'link', id: L.id };
       group.add(cm);
     }
-    instGroup(group, kit.bush, kit.leafMat, bush, false);
+    // Liane loin de la galerie (milieu de la portée) : touffes légères.
+    const farLink = lodCenter && Math.hypot((ca.x + cb.x) / 2, (ca.z + cb.z) / 2) > FAR_VEG;
+    instGroup(group, farLink ? kit.bushFar : kit.bush, kit.leafMat, bush, false);
     instGroup(group, kit.strandGeo, kit.strandMat, strands, false);
     return { group, L };
   }

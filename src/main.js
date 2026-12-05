@@ -1,3 +1,4 @@
+import { PUBLIC } from './edition.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -93,7 +94,7 @@ const LITE = QUALITY !== 'high';
 const Q = {
   low:    { minScale: 0.45, maxScale: 0.8,  shadowMap: 1024, softShadows: false, bloom: false, smaa: false, shadowEvery: 3 },
   medium: { minScale: 0.6,  maxScale: 1.0,  shadowMap: 2048, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
-  high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 1 },
+  high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
 }[QUALITY];
 if (SOFTWARE_GL) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
 // ---- Ombres du soleil à pénombre variable (PCSS) ------------------------------
@@ -152,6 +153,57 @@ if (QUALITY !== 'low') {
   chunk = chunk.replace('#if defined( SHADOWMAP_TYPE_PCF )', 'return mix( 1.0, PCSS( shadowMap, shadowMapSize, shadowCoord ), shadowIntensity );\n\t\t#if defined( SHADOWMAP_TYPE_PCF )');
   THREE.ShaderChunk.shadowmap_pars_fragment = chunk;
 }
+// ---- Lumières : ne calculer que celles qui éclairent ce pixel ---------------
+// three.js écrit l'ombre en « condition ? ombre : 1 » : le pilote évalue
+// souvent les deux côtés, donc l'ombre douce de CHAQUE projecteur (13 néons,
+// des dizaines de lectures chacun) était calculée sur tous les pixels — hors
+// du faisceau, hors de portée, et même néons éteints (couleur nulle). Idem
+// pour les rubans de lumière (RectAreaLight) éteints. Ici, de vrais
+// branchements : une lumière qui n'atteint pas le pixel est sautée. Le
+// résultat est identique (sa contribution valait zéro), sans recompilation
+// quand les néons s'allument ou s'éteignent.
+{
+  // Tout ou rien : si la version de three.js change et qu'un motif manque,
+  // on garde le morceau d'origine (correct, juste plus lent).
+  let c = THREE.ShaderChunk.lights_fragment_begin, ok = true;
+  const sub = (re, to) => { const n = c.replace(re, to); if (n === c) ok = false; c = n; };
+  // Ombre des projecteurs (néons) : le filtre PCSS est réglé pour le soleil
+  // (projection orthographique) ; sur un projecteur il retombait presque
+  // toujours à son rayon minimal (~1,2 texel) pour 40 à 60 lectures. Ici le
+  // même rayon, 8 lectures tournées au hasard par pixel : même ombre, ~6×
+  // moins de travail, multiplié par 13 projecteurs.
+  const sp = THREE.ShaderChunk.shadowmap_pars_fragment;
+  const spotFn = `
+  const vec2 SPOT_TAPS[ 8 ] = vec2[ 8 ]( vec2( 0.53, 0.19 ), vec2( -0.21, 0.61 ), vec2( -0.66, -0.12 ), vec2( 0.14, -0.71 ), vec2( 0.96, -0.24 ), vec2( 0.31, 0.95 ), vec2( -0.93, 0.47 ), vec2( -0.42, -0.9 ) );
+  float spotShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+    shadowCoord.xyz /= shadowCoord.w;
+    shadowCoord.z += shadowBias;
+    if ( shadowCoord.x < 0.0 || shadowCoord.x > 1.0 || shadowCoord.y < 0.0 || shadowCoord.y > 1.0 || shadowCoord.z > 1.0 ) return 1.0;
+    float a = rand( shadowCoord.xy ) * PI2;
+    vec2 cs = vec2( cos( a ), sin( a ) ) * ( 1.3 / shadowMapSize.x );
+    float lit = 0.0;
+    for ( int i = 0; i < 8; i ++ ) {
+      vec2 o = SPOT_TAPS[ i ];
+      lit += step( shadowCoord.z, unpackRGBAToDepth( texture2D( shadowMap, shadowCoord.xy + vec2( o.x * cs.x - o.y * cs.y, o.x * cs.y + o.y * cs.x ) ) ) );
+    }
+    return mix( 1.0, lit / 8.0, shadowIntensity );
+  }
+`;
+  const spotOk = sp.includes('#ifdef USE_SHADOWMAP');
+  // Projecteurs : tout le corps de la boucle sous « la lumière atteint ce point ».
+  sub(/(getSpotLightInfo\( spotLight, geometryPosition, directLight \);)([\s\S]*?RE_Direct\( directLight,[^\n]*\n)(\s*\})/, '$1\n\t\tif ( directLight.visible ) {$2\t\t}\n$3');
+  sub(/directLight\.color \*= \( directLight\.visible && receiveShadow \) \? getShadow(\( spotShadowMap[^;]*?) : 1\.0;/, 'if ( receiveShadow ) directLight.color *= ' + (spotOk ? 'spotShadow' : 'getShadow') + '$1;');
+  // Soleil et lune : pas d'ombre (PCSS) quand la lumière est éteinte (nuit).
+  sub(/directLight\.color \*= \( directLight\.visible && receiveShadow \) \? (getShadow\( directionalShadowMap[^;]*?) : 1\.0;/, 'if ( receiveShadow && directLight.visible && any( greaterThan( directLight.color, vec3( 0.0 ) ) ) ) directLight.color *= $1;');
+  // Rubans de lumière éteints : sautés. (Allumés, ils restent calculés
+  // partout : la lueur chaude du plafond vient de leur somme, même à 15 m.)
+  sub(/(rectAreaLight = rectAreaLights\[ i \];\s*)RE_Direct_RectArea\(/, '$1if ( any( greaterThan( rectAreaLight.color, vec3( 0.0 ) ) ) ) RE_Direct_RectArea(');
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('nolightopt')) ok = false; // dev : comparer avec/sans
+  if (ok) {
+    THREE.ShaderChunk.lights_fragment_begin = c;
+    if (spotOk) THREE.ShaderChunk.shadowmap_pars_fragment = sp.replace('#ifdef USE_SHADOWMAP', '#ifdef USE_SHADOWMAP\n' + spotFn);
+  } else console.warn('INGA : lumières non optimisées (three.js a changé)');
+}
 // Résolution interne = taille CSS × renderScale (≤ devicePixelRatio).
 let renderScale = Math.min(devicePixelRatio, Q.maxScale);
 
@@ -162,6 +214,23 @@ if (SOFTWARE_GL) {
   note.textContent = 'Ce navigateur n\u2019utilise pas la carte graphique : INGA tourne au ralenti. Pour la version fluide, ouvrez-le dans Firefox, Chrome ou Safari.';
   note.style.cssText = 'position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:20;max-width:min(92vw,520px);padding:9px 16px;border-radius:20px;background:#1a1d1bcc;color:#f4f1ea;font:11px/1.45 Inter,"DM Sans",sans-serif;letter-spacing:.04em;text-align:center;pointer-events:none';
   document.body.appendChild(note);
+}
+// Édition publique : la visite seulement (marcher, regarder, sauter, E pour
+// s'asseoir, ouvrir la porte, voir les œuvres, tenir la boule du temps).
+// Les touches de travail (domaines, menu, outils, éditeur, vol libre,
+// troisième personne, aide…) n'atteignent jamais le jeu ; celles du
+// navigateur (F5, F11, Ctrl+…) gardent leur effet. Enregistré avant tous les
+// autres écouteurs : il passe en premier.
+if (PUBLIC) {
+  document.body.classList.add('public');
+  const VISIT_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyZ', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyE', 'Escape']);
+  const introEl = document.querySelector('#intro');
+  const gate = (e) => {
+    if (VISIT_KEYS.has(e.code) || (e.target instanceof Node && introEl.contains(e.target))) return;
+    e.stopImmediatePropagation();
+  };
+  window.addEventListener('keydown', gate, true);
+  window.addEventListener('keyup', gate, true);
 }
 
 // ---- Démarrage par étapes ----------------------------------------------------
@@ -626,6 +695,12 @@ if (!LITE) {
   ssrPass.maxDistance = 14;
   ssrPass.thickness = 0.02;
   ssrPass.opacity = 0.12; // réglé ensuite par le domaine BÉTON (reflets du sol)
+  // Reflets calculés à demi-résolution (4× moins de pixels, 2× moins de pas
+  // par rayon), puis flous et agrandis en douceur : ils sont discrets (12 %)
+  // et le béton est mat, la différence ne se voit pas ; le coût passe de
+  // ~5-12 ms à ~1-3 ms en ÉLEVÉ.
+  for (const rt of [ssrPass.ssrRenderTarget, ssrPass.blurRenderTarget, ssrPass.blurRenderTarget2]) rt.texture.minFilter = rt.texture.magFilter = THREE.LinearFilter;
+  if (!(import.meta.env.DEV && new URLSearchParams(location.search).has('nohalfssr'))) ssrPass.resolutionScale = 0.5;
   // SSRPass alloue un tampon de profondeur 16 bits ; avec near = 8 cm il ne
   // résout plus que ~8 cm à 20 m et ~50 cm à 50 m : toute la scène (rendue
   // dans cette cible), les reflets et le brouillard qui relisent la
@@ -660,6 +735,59 @@ if (!LITE) {
       r.autoClear = ac; r.setClearColor(cc, ca);
     };
   }
+  // Passe « normales » supprimée : SSRPass redessinait TOUTE la scène une
+  // fois de plus (≈ 4,5 ms en ÉLEVÉ) pour connaître l'orientation de chaque
+  // pixel. Or seul le sol reflète, et il est horizontal : au départ du rayon
+  // la normale vaut « vers le haut » (exacte — la passe d'origine ignorait
+  // déjà le relief des textures). Au point touché, elle ne sert qu'à écarter
+  // les faces vues de dos : reconstruite depuis la profondeur. L'occlusion
+  // ambiante (GTAO) reconstruit aussi ses normales depuis la profondeur (plus
+  // juste pour les feuilles découpées, que la passe dessinait en carrés).
+  const NORMALS_FROM_DEPTH = !(import.meta.env.DEV && new URLSearchParams(location.search).has('nonormopt'));
+  if (NORMALS_FROM_DEPTH) {
+    const m = ssrPass.ssrMaterial;
+    let fs = m.fragmentShader;
+    const a = 'vec3 viewNormal=getViewNormal( vUv );', b = 'vec3 vN=getViewNormal( uv );', at = 'void main(){';
+    if (fs.includes(a) && fs.includes(b) && fs.includes(at)) {
+      fs = fs.replace(at, `uniform vec3 uUpView;
+		vec3 ingaViewPos( const in vec2 uv ) {
+			float d = getDepth( uv );
+			float vz = getViewZ( d );
+			return getViewPosition( uv, d, cameraProjectionMatrix[2][3] * vz + cameraProjectionMatrix[3][3] );
+		}
+		vec3 ingaNormalFromDepth( const in vec2 uv ) {
+			vec2 px = 1.0 / resolution;
+			vec3 c = ingaViewPos( uv );
+			vec3 l = ingaViewPos( uv - vec2( px.x, 0.0 ) ), r = ingaViewPos( uv + vec2( px.x, 0.0 ) );
+			vec3 b = ingaViewPos( uv - vec2( 0.0, px.y ) ), t = ingaViewPos( uv + vec2( 0.0, px.y ) );
+			vec3 dx = abs( c.z - l.z ) < abs( r.z - c.z ) ? c - l : r - c;
+			vec3 dy = abs( c.z - b.z ) < abs( t.z - c.z ) ? c - b : t - c;
+			return normalize( cross( dx, dy ) );
+		}
+		${at}`)
+        .replace(a, 'vec3 viewNormal=uUpView;')
+        .replace(b, 'vec3 vN=ingaNormalFromDepth( uv );');
+      // Pas de 2 pixels (de la demi-résolution) le long du rayon, épaisseur de
+      // tolérance élargie d'autant : moitié moins de lectures de profondeur.
+      // Rayon plafonné à SSR_MAX_PX pixels (de la demi-résolution) : au-delà,
+      // reflets rasants et lointains, presque effacés par l'atténuation.
+      const stepA = 'for(float i=0.;i<float(MAX_STEP);i++){', stepB = 'minThickness*=3.;';
+      m.defines.SSR_MAX_PX = '400.';
+      if (fs.includes(stepA) && fs.includes(stepB)) fs = fs.replace(stepA, 'for(float i=0.;i<min(float(MAX_STEP), SSR_MAX_PX);i+=2.){').replace(stepB, 'minThickness*=6.;');
+      m.fragmentShader = fs;
+      m.uniforms.uUpView = { value: new THREE.Vector3(0, 1, 0) };
+      m.needsUpdate = true;
+      const renderOverride = ssrPass._renderOverride.bind(ssrPass);
+      ssrPass._renderOverride = function (r, mat, ...rest) { if (mat !== this.normalMaterial) renderOverride(r, mat, ...rest); };
+      const render = ssrPass.render.bind(ssrPass);
+      ssrPass.render = function (...args) {
+        camera.updateMatrixWorld(); // la vue de CETTE image (balancement compris)
+        m.uniforms.uUpView.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
+        return render(...args);
+      };
+      ssrPass.normalsFromDepth = true;
+    }
+  }
   composer.addPass(ssrPass);
 } else {
   composer.addPass(new RenderPass(scene, camera));
@@ -677,7 +805,7 @@ if (!LITE) {
   // (Passées après la construction : le constructeur de GTAOPass plante si
   // on les lui donne directement, three r180.)
   gtaoPass = new GTAOPass(scene, camera, innerWidth, innerHeight);
-  if (ssrPass) gtaoPass.setGBuffer(ssrPass.beautyRenderTarget.depthTexture, ssrPass.normalRenderTarget.texture);
+  if (ssrPass) gtaoPass.setGBuffer(ssrPass.beautyRenderTarget.depthTexture, ssrPass.normalsFromDepth ? undefined : ssrPass.normalRenderTarget.texture);
   // Réglages d'origine d'inga-lele-dev (rendu plus doux, plus léger sur Intel).
   gtaoPass.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.6, thickness: 0.6, scale: 1.1 });
   gtaoPass.blendIntensity = 0.85;
@@ -1225,6 +1353,9 @@ await bootYield();
 scene.add(hemiFill);
 await bootYield();
 const sun = new THREE.DirectionalLight(SUN_COLOR, 3.6);
+// Son ombre est refaite au rythme choisi dans la boucle (Q.shadowEvery), pas
+// à chaque rendu de carte d'ombre (voir « Ombres : le travail réparti »).
+sun.shadow.autoUpdate = false;
 sun.target.position.set(0, 2, 9);
 sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 45);
 await bootYield();
@@ -9459,11 +9590,14 @@ function neonsStep(dt) {
     n.mat.color.copy(NEON_OFF).lerp(_neonOn.copy(n.color).multiplyScalar(5), Math.min(1, k));
     for (const l of n.lights) l.intensity = k * (l.userData.k ?? 9);
   }
-  // Une ombre de projecteur rafraîchie par image, et seulement s'il éclaire.
+}
+// Une ombre de projecteur à rafraîchir (le suivant qui éclaire), à tour de rôle.
+function neonShadowPick() {
   for (let i = 0; i < neonShadowLights.length; i++) {
     const l = neonShadowLights[neonShadowTurn++ % neonShadowLights.length];
-    if (l.intensity > 0.01) { l.shadow.needsUpdate = true; break; }
+    if (l.intensity > 0.01) { l.shadow.needsUpdate = true; return true; }
   }
+  return false;
 }
 await bootYield();
 const _sunCol = new THREE.Color();
@@ -10143,7 +10277,7 @@ function enter(fadeDelay = 0) {
   setTimeout(() => { intro.style.display = 'none'; }, fadeDelay + 700);
   started = true;
   // Each dev resumes in the level they were working on (menu Échap).
-  try {
+  if (!PUBLIC) try {
     const sl = localStorage.getItem('inga-level');
     // La ville est lourde : on n'y revient jamais automatiquement au chargement.
     if ((sl === 'smoke' || sl === 'atelier' || sl === 'isles') && sl !== level) setLevel(sl);
@@ -11182,6 +11316,8 @@ function keyGroups() {
 }
 // La ligne courte (aide repliée) : l'essentiel du domaine.
 function keyLine() {
+  // Édition publique : la visite, rien d'autre.
+  if (PUBLIC) return [[K('ZQSD'), 'marcher'], [K('Souris'), 'regarder'], [K('Espace'), 'sauter'], [K('Maj'), 'courir'], [K('E'), 's\'asseoir · porte · œuvres']];
   if (level === 'beton' && craft.active) return [[K('1') + '–' + K('9'), 'pièce'], [K('Clic'), 'poser'], [K('Clic droit'), 'retirer'], [K('R'), 'tourner'], [K('X'), 'fin']];
   if (level === 'beton' && walkMode) return [[K('ZQSD'), 'marcher'], [K('Espace'), 'sauter'], [K('X'), 'construire'], [K('P'), 'réglages'], [K('H'), 'aide']];
   if (walkMode) return [[K('ZQSD'), 'marcher'], [K('Espace'), 'sauter'], [K('Maj'), 'courir'], [K('T'), 'caméra'], [K('H'), 'aide']];
@@ -11210,11 +11346,21 @@ await bootYield();
 const helpEl = document.querySelector('#help');
 await bootYield();
 let helpOpen = false;
-try { const v = localStorage.getItem('ingaHelp'); if (v !== null) helpOpen = v === '1'; } catch { /* stockage indisponible */ }
+if (!PUBLIC) try { const v = localStorage.getItem('ingaHelp'); if (v !== null) helpOpen = v === '1'; } catch { /* stockage indisponible */ }
 await bootYield();
 let hudSig = '';
 await bootYield();
 let arrivedOnce = false;
+// Édition publique, à la souris : quand la souris est libérée (Échap, fiche
+// d'une œuvre refermée…), une invite discrète au centre dit comment
+// reprendre — il n'y a pas de menu. Elle laisse passer le clic.
+await bootYield();
+const resumeEl = PUBLIC ? document.createElement('div') : null;
+if (resumeEl) { resumeEl.id = 'resume'; resumeEl.textContent = 'Cliquez pour reprendre la visite'; document.body.append(resumeEl); }
+function resumeTick() {
+  const show = started && finePointer && !TOUCH_UI && !lockRefused && !document.pointerLockElement && panel.style.display !== 'block';
+  resumeEl.classList.toggle('on', show);
+}
 function hudTick() {
   if (started && !arrivedOnce) { arrivedOnce = true; arrivalCard(level); }
   const sig = `${level}|${godMode}|${thirdPerson}|${editor.isOpen}|${helpOpen}|${started}|${creative}|${walkMode}|${craft.active}|${betonPanel.visible}`;
@@ -11252,6 +11398,7 @@ document.body.append(arrival);
 await bootYield();
 let arrivalT = 0;
 function arrivalCard(id, force = false) {
+  if (PUBLIC) return;
   const s = stationOf(id);
   if (!s || s.href || TOUCH_UI) return; // téléphone : écran épuré
   const key = 'ingaSeen:' + id;
@@ -11615,7 +11762,7 @@ await bootYield();
   await bootYield();
   menuIsOpen = () => dmOpen;
   function openMenu() {
-    if (!started) return;
+    if (!started || PUBLIC) return; // édition publique : pas de menu
     sw.hide?.();
     arrival.classList.remove('open');
     dmOpen = true;
@@ -11725,7 +11872,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { Q, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 function animate() {
   requestAnimationFrame(animate);
@@ -11980,6 +12127,7 @@ function animate() {
   }
   toolHud.style.display = canCreate() && started && !editor.isOpen && finePointer ? 'flex' : 'none';
   hudTick();
+  if (PUBLIC) resumeTick();
   builder.update();
   mannequin.update(dt);
   const hallGpu = !!roomSmoke() && !!SMOKE_VIEW.gpu && inRoom();
@@ -12260,8 +12408,13 @@ function animate() {
         : '';
   if (hint.textContent !== hintText) hint.textContent = hintText;
   frameCount++;
-  // Dans la ville, l'ombre (encore un rendu complet) n'est refaite qu'une image sur quatre.
-  if (frameCount % Q.shadowEvery === 0) renderer.shadowMap.needsUpdate = true;
+  // Ombres : le travail réparti. Chaque carte d'ombre redessine la scène
+  // (plantes comprises) : le soleil une image sur Q.shadowEvery, et à
+  // mi-chemin un seul projecteur de néon allumé, à tour de rôle — jamais les
+  // deux sur la même image. Le décor est presque immobile : rien ne se voit.
+  const shTurn = frameCount % Q.shadowEvery;
+  if (shTurn === 0) { sun.shadow.needsUpdate = true; renderer.shadowMap.needsUpdate = true; }
+  else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
   tpBegin(dt);
   const bobbed = applyCamBob(dt);
   composer.render();
@@ -12322,7 +12475,7 @@ await bootYield();
 // d'accueil. Le son démarre au premier geste (le navigateur l'exige).
 {
   const want = new URLSearchParams(location.search).get('station');
-  if (want !== null) {
+  if (want !== null && !PUBLIC) {
     document.querySelector('#intro').style.display = 'none';
     // Le domaine d'abord, puis l'entrée : pas de verrouillage de la souris
     // dans la galerie juste avant d'arriver dans un domaine sans joueur.

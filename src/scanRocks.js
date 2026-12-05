@@ -14,7 +14,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 // dans chaque passe. Simplifiés au chargement (meshoptimizer) à quelques
 // milliers de triangles : la photo (texture et relief normal) porte le détail,
 // la silhouette reste la même à la distance où on les voit.
-const ROCK_TRIS = 5000;
+const ROCK_TRIS = 5000, FAR_TRIS = 1200;
 async function simplify(geometry) {
   if (!geometry.index) return geometry;
   await MeshoptSimplifier.ready;
@@ -30,6 +30,16 @@ async function simplify(geometry) {
   // Toujours trop lourd (scan en triangles tous séparés) : les îles en
   // prendront un autre (voir placeScanRocks).
   if (out.length > ROCK_TRIS * 6) geometry.userData.heavy = true;
+  // Version lointaine (îles à plus de ~110 m : un bloc y fait quelques
+  // dizaines de pixels) : mêmes sommets, ~1 200 triangles.
+  let [far] = MeshoptSimplifier.simplify(out, pos, 3, FAR_TRIS * 3, 0.04);
+  if (far.length > FAR_TRIS * 6) [far] = MeshoptSimplifier.simplify(out, pos, 3, FAR_TRIS * 3, 0.1);
+  if (far.length < out.length * 0.8) {
+    const g = new THREE.BufferGeometry();
+    for (const k in geometry.attributes) g.setAttribute(k, geometry.attributes[k]);
+    g.setIndex(new THREE.BufferAttribute(far, 1));
+    geometry.userData.far = g;
+  }
   return geometry;
 }
 
@@ -57,6 +67,7 @@ export function loadScanRock(name) {
       geometry.translate(-c.x, -b.min.y, -c.z).scale(1 / size, 1 / size, 1 / size);
       try { await simplify(geometry); } catch (e) { console.warn('simplification impossible :', name, e); }
       geometry.computeBoundingSphere();
+      if (geometry.userData.far) geometry.userData.far.boundingSphere = geometry.boundingSphere.clone();
       const material = mesh.material;
       material.side = THREE.FrontSide; // un bloc fermé : ses faces arrière ne se voient jamais
       for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) if (material[k]) material[k].anisotropy = 8;
@@ -68,13 +79,13 @@ export function loadScanRock(name) {
 
 // Pose `list` = [{ rock (indice dans SCAN_ROCKS), matrix }] dans `group`, un
 // InstancedMesh par modèle, dès que les modèles sont arrivés.
-export function placeScanRocks(group, list, { shadow = false } = {}) {
+export function placeScanRocks(group, list, { shadow = false, far = false } = {}) {
   const by = new Map();
   for (const it of list) (by.get(it.rock) ?? by.set(it.rock, []).get(it.rock)).push(it.matrix);
   for (const [i, mats] of by) {
     loadScanRock(SCAN_ROCKS[i]).then((m) => m?.geometry.userData.heavy ? loadScanRock(SCAN_ROCKS[i === 2 ? 4 : 2]) : m).then((m) => {
       if (!m) return;
-      const im = new THREE.InstancedMesh(m.geometry, m.material, mats.length);
+      const im = new THREE.InstancedMesh((far && m.geometry.userData.far) || m.geometry, m.material, mats.length);
       mats.forEach((mt, k) => im.setMatrixAt(k, mt));
       im.castShadow = im.receiveShadow = shadow;
       im.computeBoundingSphere();
