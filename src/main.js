@@ -61,7 +61,9 @@ const SOFTWARE_GL = (() => {
   } catch { return false; }
 })();
 const QUALITY = (() => {
-  const fromUrl = new URLSearchParams(location.search).get('q');
+  // Édition publique : aucun réglage, pas même dans l'adresse — la qualité
+  // est choisie automatiquement (machine, puis délestage si ça rame).
+  const fromUrl = PUBLIC ? null : new URLSearchParams(location.search).get('q');
   if (QUALITIES.includes(fromUrl)) {
     try { localStorage.setItem('inga-quality', fromUrl); } catch (e) { /* stockage indisponible */ }
     return fromUrl;
@@ -106,7 +108,7 @@ if (SOFTWARE_GL) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
 // l'exemple three.js webgl_shadowmap_pcss, adapté à la projection
 // orthographique de la lumière directionnelle : profondeurs linéaires).
 // MOYEN et ÉLEVÉ seulement ; LÉGER garde le filtrage PCF, plus rapide.
-// Réglable : window.INGA_SHADOW_SOFT (taille apparente du soleil).
+// Réglage : PCSS_SOFT ci-dessous (taille apparente du soleil).
 if (QUALITY !== 'low') {
   const N = QUALITY === 'high' ? 20 : 12;
   const pcss = `
