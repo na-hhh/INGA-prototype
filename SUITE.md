@@ -7,9 +7,13 @@ NAS d'une amie : il ne se met à jour que lorsqu'elle le reconstruit depuis
 
 ## Édition publique — FAITE le 5 décembre 2026 (sur inga-lele-dev, pas encore sur main)
 
-- `npm run dev` = PROTOTYPE (tout) ; `npm run dev:public` = édition publique en
-  local ; `npm run build` = PUBLIC (ce que le NAS construit) ; `npm run
-  build:proto` = prototype compilé. Drapeau : `src/edition.js` (PUBLIC).
+- Règle des branches : `main` = site public (galerie seule, aucun réglage),
+  mis à jour seulement avec l'accord de Léandre ; on travaille sur
+  `inga-lele-dev`.
+- PUBLIC par défaut pour TOUTE compilation (`vite build`, `npm run build`,
+  quoi que lance le NAS) et `npm run dev:public`. PROTOTYPE seulement avec
+  `npm run dev` (serveur local) ou `npm run build:proto`. Drapeau :
+  `src/edition.js`.
 - Public : seules les touches de visite passent (ZQSD/WASD, flèches, Espace,
   Maj, E, Échap) ; pas de menu, domaines, créatif, éditeur, vol, 3ᵉ personne,
   aide H ; invite « Cliquez pour reprendre la visite » quand la souris est

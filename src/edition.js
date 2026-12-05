@@ -1,10 +1,12 @@
 // ---- Édition : PROTOTYPE (tout) ou PUBLIC (la galerie seule) ----------------
-// `npm run dev` → prototype : domaines, outils, éditeur, menu, tout.
-// `npm run build` (ce que construit le NAS depuis main) et `npm run dev:public`
-// → édition publique : on visite la galerie, on ne la modifie pas.
+// PUBLIC par défaut : TOUTE compilation (vite build, npm run build — ce que
+// construit le NAS depuis main —, quelle que soit la commande) donne la
+// galerie seule, et `npm run dev:public` aussi. Le PROTOTYPE (domaines,
+// outils, éditeur, menu, tout) n'existe que sur le serveur de travail local
+// (`npm run dev`) ou en le demandant exprès (`npm run build:proto`).
 // Importé en PREMIER par main.js : le stockage est isolé avant que le moindre
 // module ne lise un réglage.
-export const PUBLIC = import.meta.env.MODE === 'public';
+export const PUBLIC = import.meta.env.MODE !== 'development' && import.meta.env.MODE !== 'proto';
 
 // Le stockage du navigateur de l'édition publique vit à part (préfixe) : un
 // visiteur ne récupère jamais un brouillon, un réglage ou un domaine du

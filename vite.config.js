@@ -45,16 +45,16 @@ function ingaEditorSave() {
 }
 
 // Deux éditions (voir src/edition.js) :
-// - PROTOTYPE (npm run dev, npm run build:proto) : la galerie à la racine et
-//   les plantes (L-systèmes, liane, feuille qui sèche, cellules) sous /plants/ ;
-// - PUBLIC (npm run build — ce que le NAS construit depuis main —, npm run
-//   dev:public) : la galerie seule, sans les pages de travail.
+// - PUBLIC (toute compilation par défaut, npm run dev:public) : la galerie
+//   seule, sans les pages de travail ;
+// - PROTOTYPE (npm run dev, npm run build:proto) : la galerie et les plantes
+//   (L-systèmes, liane, feuille qui sèche, cellules) sous /plants/.
 export default defineConfig(({ mode }) => ({
   plugins: [ingaEditorSave()],
   build: {
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
-      input: mode === 'public'
+      input: mode !== 'proto'
         ? { main: 'index.html' }
         : {
           main: 'index.html',

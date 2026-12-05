@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "dev:public": "vite --mode public",
-    "build": "vite build --mode public",
-    "build:proto": "vite build",
+    "build": "vite build",
+    "build:proto": "vite build --mode proto",
     "preview": "vite preview --host 0.0.0.0",
     "fetch-scans": "node plants/scripts/fetch-assets.mjs"
   },
