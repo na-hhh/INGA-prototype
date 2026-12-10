@@ -352,3 +352,26 @@ body.public .isw, body.public .im, body.public .hotbar { display: none !importan
 #loader .ld-bar::before{content:'';position:absolute;inset:-3px 0;background:linear-gradient(90deg,transparent,#ffffff55,transparent);background-size:40% 100%;background-repeat:no-repeat;animation:ldShine2 1.7s linear infinite;pointer-events:none}
 @keyframes ldBreath{0%,100%{opacity:.75}50%{opacity:1}}
 @keyframes ldShine2{from{background-position:-40% 0}to{background-position:140% 0}}
+/* LISIBLE SUR TÉLÉPHONE : sur écran tactile ou étroit, aucun texte de
+   l'interface sous 12 px ; cartel, fiche d'œuvre et aides agrandis (lus à
+   bout de bras, en plein jour). Remplace les réductions plus haut. */
+@media (pointer:coarse), (max-width:600px){
+  #cartel .ct-in{max-width:min(74vw,290px);padding:12px 15px 13px;font-size:13px;line-height:1.5}
+  #cartel b{font-size:15px}
+  #cartel span{font-size:12.5px}
+  #cartel .ct-tech{font-size:12px}
+  #cartel em{font-size:11px}
+  #cartel.open .ct-in{max-width:min(82vw,320px)}
+  #cartel .ct-zoom{width:100%;height:auto;aspect-ratio:16/10}
+  #cartel .ct-zoom i{font-size:11px}
+  #hint{font-size:13px;padding:12px 20px;letter-spacing:.08em}
+  #looknote{font-size:12px;opacity:.9}
+  #artPanel{padding:22px}
+  #artPanel h2{font-size:22px}
+  #artPanel p{font-size:15px;line-height:1.6}
+  #artPanel .eyebrow{font-size:11px}
+  #artPanel button{font-size:13px;padding:12px 16px}
+  #loader .ld-txt{font-size:12px}
+  #subtitle{font-size:10px}
+  #station,#creaBtn,#menuBtn{font-size:12px}
+}

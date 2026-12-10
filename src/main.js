@@ -12911,7 +12911,8 @@ const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 
 const ceilAt = (x, z) => (x < PAPER.X1 + 0.3 ? PAPER.H : x > ROOM_E.X0 - 0.3 ? ROOM_E.H : z > CORR.z0 - 0.3 && z < CORR.z1 + 0.3 && Math.abs(x) > HALL.x ? CORR.height : HALL.wallTop);
 // En portrait (téléphone), une grande toile ne tient pas en largeur : on cadre
 // surtout la hauteur, et le point de vue ne recule jamais au-delà de 8 m.
-const workFit = (w) => Math.min(8, (Math.max(w.h, w.w / Math.max(camera.aspect, 0.9)) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12 + 0.25);
+// (téléphone en portrait : on recule assez pour voir l'œuvre en entier en largeur)
+const workFit = (w) => Math.min(8, (Math.max(w.h, w.w / Math.max(camera.aspect, 0.5)) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12 + 0.25);
 function viewBegin(dt) {
   // Assis : la vue reste derrière l'avatar (posé sur le banc), libre à la
   // souris ; les zones des œuvres sont en pause.
@@ -13043,11 +13044,13 @@ function artFocusStep(dt) {
   }
   // La loupe : un endroit de la toile agrandi (une fois le détail connu).
   if (best && best.detail && ctZoom.style.display === 'none') {
-    const Z = 8, bw = 272 * Z, bh = bw * (best.h / best.w);
     ctZoom.style.display = '';
+    // (la loupe prend toute la largeur du cartel sur téléphone : on la mesure)
+    const zw = ctZoom.clientWidth || 272, zh = ctZoom.clientHeight || 170;
+    const Z = 8, bw = zw * Z, bh = bw * (best.h / best.w);
     ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${QUALITY === 'low' ? '-m' : ''}.jpg)`;
     ctZoom.style.backgroundSize = `${bw}px ${bh}px`;
-    ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - 136)}px ${-(best.detail[1] * bh - 85)}px`;
+    ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - zw / 2)}px ${-(best.detail[1] * bh - zh / 2)}px`;
   }
   cartel.classList.toggle('on', !!best);
   if (!best) return;
@@ -13058,7 +13061,12 @@ function artFocusStep(dt) {
   const cw = cartel.offsetWidth || 220, ch = cartel.offsetHeight || 60;
   let x, y;
   if (open) { x = innerWidth - cw - Math.max(24, innerWidth * 0.04); y = innerHeight * 0.58; }
-  else {
+  else if (innerWidth < 640) {
+    // Écran étroit (téléphone en portrait) : l'œuvre occupe la largeur, le
+    // cartel se pose dessous, centré — il ne la recouvre jamais.
+    _ctV.set(best.center.x, best.center.y - best.h / 2, best.center.z).project(camera);
+    x = (innerWidth - cw) / 2; y = (-_ctV.y * 0.5 + 0.5) * innerHeight + 14;
+  } else {
     const n = best.normal;
     _ctV.set(best.center.x + n.z * (best.w / 2 + 0.3), best.center.y + best.h * 0.18, best.center.z - n.x * (best.w / 2 + 0.3)).project(camera);
     x = (_ctV.x * 0.5 + 0.5) * innerWidth + 8; y = (-_ctV.y * 0.5 + 0.5) * innerHeight - ch / 2;
