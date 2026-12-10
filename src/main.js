@@ -12277,7 +12277,7 @@ const antenna = (() => {
       float a = (1.0 - smoothstep(0.0, 0.8, h)) * (0.03 + 0.35 * pulse);
       gl_FragColor = vec4(vec3(0.1, 0.5, 1.0) * (1.1 + 1.6 * pulse), a * uOpacity);
     }`);
-  const stemGeo = new THREE.CylinderGeometry(0.011, 0.028, H, 10, 24, true).translate(0, H / 2, 0);
+  const stemGeo = new THREE.CylinderGeometry(0.01, 0.034, H, 12, 24, true) // un cône très léger : un peu de relief.translate(0, H / 2, 0);
   const headGeo = new THREE.SphereGeometry(HEAD, 24, 16).translate(0, H + HEAD * 0.9, 0);
   const skyGeo = new THREE.CylinderGeometry(0.0025, 0.004, 9, 6, 8, true).translate(0, H + HEAD * 1.8 + 4.5, 0);
   const group = new THREE.Group();
@@ -12295,7 +12295,7 @@ const antenna = (() => {
   group.visible = false;
   scene.add(group);
   const prev = new THREE.Vector3(), vel = new THREE.Vector3(), lean = new THREE.Vector2(), leanV = new THREE.Vector2();
-  let has = false, t = 0;
+  let has = false, t = 0, lift = 0;
   return {
     group,
     update(dt, feet, opacity, walking) {
@@ -12311,7 +12311,11 @@ const antenna = (() => {
       leanV.x += ((tx - lean.x) * 60 - leanV.x * 9) * dt; leanV.y += ((tz - lean.y) * 60 - leanV.y * 9) * dt;
       lean.x += leanV.x * dt; lean.y += leanV.y * dt;
       U.uLean.value.copy(lean);
-      head.position.set(lean.x * 1.15, walking ? Math.sin(t * 7.5) * 0.012 : 0, lean.y * 1.15);
+      // En marche, la tête se soulève (elle ne doit jamais sembler tomber) et
+      // suit le haut de la tige, toujours un peu décollée.
+      const lm = Math.hypot(lean.x, lean.y);
+      lift += ((walking ? 0.07 : 0) + lm * 0.4 - lift) * Math.min(1, dt * 4);
+      head.position.set(lean.x * 1.02, lift + (walking ? Math.sin(t * 7.5) * 0.01 : 0), lean.y * 1.02);
       sky.position.copy(head.position);
       group.position.copy(feet);
     },
