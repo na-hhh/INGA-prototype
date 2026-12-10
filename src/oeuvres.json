@@ -1,5 +1,5 @@
 {
-  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; les images sont dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = carte de relief de la matière). Dimensions en cm. mur : est ou ouest ; z : position le long du mur (m) ; centre : hauteur du centre du tableau (m, 1,55 = hauteur des musées). relief : force du relief (0 = plat, 1 = normal). a_confirmer : valeurs estimées d'après les photos. echelle : agrandissement à l'accrochage (dimensions réelles × echelle), global ou par œuvre.",
+  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; images dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = relief de la matière, brillance.jpg = satiné/mat). Dimensions réelles en cm (largeur_cm, hauteur_cm). Accrochage : mur (est, ouest, ou salle-papier), z = centre le long du mur (m), hauteur_m = hauteur affichée dans la galerie (m ; sinon dimensions réelles × echelle), centre = hauteur du centre (m). relief : force du relief (0 = plat). a_confirmer : valeurs estimées d'après les photos.",
   "echelle": 3.2,
   "oeuvres": [
     {
@@ -12,14 +12,15 @@
       "epaisseur_cm": 3.5,
       "texte": "",
       "mur": "est",
-      "z": 3.2,
-      "centre": 1.55,
+      "z": 6.8,
+      "centre": 3.55,
       "relief": 1,
       "a_confirmer": [
         "dimensions",
         "technique",
         "annee"
-      ]
+      ],
+      "hauteur_m": 6
     },
     {
       "id": "n117",
@@ -30,15 +31,16 @@
       "hauteur_cm": 80,
       "epaisseur_cm": 3.5,
       "texte": "",
-      "mur": "est",
-      "z": 9.5,
-      "centre": 1.55,
+      "mur": "ouest",
+      "z": 4.3,
+      "centre": 2.9,
       "relief": 1,
       "a_confirmer": [
         "dimensions",
         "technique",
         "annee"
-      ]
+      ],
+      "hauteur_m": 4.2
     },
     {
       "id": "img-0866",
@@ -50,15 +52,16 @@
       "epaisseur_cm": 3.5,
       "texte": "",
       "mur": "ouest",
-      "z": 3,
-      "centre": 1.55,
+      "z": 9.3,
+      "centre": 2.9,
       "relief": 1,
       "a_confirmer": [
         "titre",
         "dimensions",
         "technique",
         "annee"
-      ]
+      ],
+      "hauteur_m": 4.2
     },
     {
       "id": "img-0887",
@@ -69,7 +72,7 @@
       "hauteur_cm": 39,
       "epaisseur_cm": 1.5,
       "texte": "",
-      "mur": "ouest",
+      "mur": "salle-papier",
       "z": 14.5,
       "centre": 1.55,
       "relief": 1,
@@ -78,7 +81,9 @@
         "dimensions",
         "technique",
         "annee"
-      ]
+      ],
+      "support": "papier",
+      "hauteur_m": 1.1
     }
   ]
 }

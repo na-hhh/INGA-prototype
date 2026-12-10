@@ -613,6 +613,23 @@ await nextFrame(); // l'accueil s'affiche avant la suite
 // réglage automatique (calibrate) : pas d'accueil à glisser.
 const DIRECT_ENTRY = !PUBLIC && new URLSearchParams(location.search).get('station') !== null;
 const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter'); sessionStorage.removeItem('inga-enter'); return v === '1'; } catch { return false; } })();
+// Pendant l'accueil : on télécharge déjà (réseau seulement, sans rien
+// décoder ni calculer : l'accueil reste fluide) les fichiers lourds de la
+// galerie, les œuvres d'abord. Une fois la barre glissée, ils sont déjà là.
+{
+  const B = import.meta.env.BASE_URL + 'assets/';
+  const urls = [];
+  for (const o of oeuvresData.oeuvres || []) for (const f of ['couleur', 'relief', 'brillance']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
+  for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
+  for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
+  for (const r of ['rock_07', 'rock_09']) urls.push(`${B}galerie/rock/${r}/${r}.gltf`, `${B}galerie/rock/${r}/${r}.bin`, ...['diff', 'nor_gl', 'arm'].map((k) => `${B}galerie/rock/${r}/textures/${r}_${k}_2k.jpg`));
+  urls.push(`${B}galerie/surface/rock_face_03_Diffuse.jpg`, `${B}galerie/surface/rock_face_03_nor_gl.jpg`);
+  let next = 0;
+  const lane = async () => { while (next < urls.length) { const u = urls[next++]; try { const r = await fetch(u, { priority: 'low' }); if (r.ok) await r.blob(); } catch { /* sera chargé plus tard */ } } };
+  // Deux téléchargements à la fois, une fois l'accueil affiché.
+  setTimeout(() => { lane(); lane(); }, 400);
+}
 if (!DIRECT_ENTRY && !RELOAD_ENTRY) await introUnlocked;
 showLoader();
 await nextFrame(); // l'écran de chargement s'affiche avant la construction
@@ -5108,10 +5125,11 @@ await bootYield();
 const artBackMat = new THREE.MeshStandardMaterial({ color: '#3a352d', roughness: 0.95 });
 await bootYield();
 const artPieces = [];
+const artLoads = []; // l'écran de chargement attend les œuvres
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
   // murs font 7,4 m de haut ; à taille réelle les toiles s'y perdaient).
-  const k = o.echelle ?? oeuvresData.echelle ?? 1;
+  const k = o.hauteur_m ? o.hauteur_m / (o.hauteur_cm / 100) : o.echelle ?? oeuvresData.echelle ?? 1;
   const w = o.largeur_cm / 100 * k, h = o.hauteur_cm / 100 * k, d = (o.epaisseur_cm || 3.5) / 100 * Math.sqrt(k);
   const side = o.mur === 'ouest' ? -1 : 1; // +1 : mur est (x > 0)
   const geo = new THREE.BoxGeometry(w, h, d);
@@ -5124,7 +5142,7 @@ function hangPainting(o) {
   band(3, (u, v) => [u, ev * v]); // dessous
   const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.72, metalness: 0 });
   const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
-  artTexLoader.load(base + 'couleur.jpg', (t) => {
+  artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur.jpg', (t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso;
     mat.map = t; mat.color.set('#ffffff');
     // Un peu de lumière propre à la toile : ses couleurs restent celles de
@@ -5132,11 +5150,15 @@ function hangPainting(o) {
     // cinéma, assombrissaient et brunissaient les tableaux).
     mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.22;
     mat.needsUpdate = true;
-  });
-  if ((o.relief ?? 1) > 0) artTexLoader.load(base + 'relief.jpg', (t) => {
+    done();
+  }, undefined, done)));
+  if ((o.relief ?? 1) > 0) artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief.jpg', (t) => {
     t.anisotropy = artAniso;
-    mat.normalMap = t; mat.normalScale.set(0.55 * o.relief, 0.55 * o.relief); mat.needsUpdate = true;
-  });
+    mat.normalMap = t; mat.normalScale.set(0.9 * o.relief, 0.9 * o.relief); mat.needsUpdate = true;
+    done();
+  }, undefined, done)));
+  // Brillance : les crêtes de peinture un peu satinées, les creux mats.
+  artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1; mat.needsUpdate = true; }, undefined, () => {});
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, mat, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
   // Accrochée à 1,5 cm du mur (l'ombre portée la décolle).
@@ -5152,7 +5174,7 @@ function hangPainting(o) {
   works.push({ name: o.titre || 'Sans titre', desc: o.texte || '', meta, pos: new THREE.Vector3(x - side * 0.3, Math.min(cy, 1.6) - 0.2, o.z) });
 }
 await bootYield();
-for (const o of OEUVRES) hangPainting(o);
+for (const o of OEUVRES) if (o.mur === 'est' || o.mur === 'ouest') hangPainting(o);
 
 await bootYield();
 // ---- Spots des œuvres ----
@@ -5174,11 +5196,11 @@ await bootYield();
   await bootYield();
   const housingGeo = new THREE.CylinderGeometry(0.06, 0.075, 0.2, 20).rotateX(Math.PI / 2);
   await bootYield();
-  const spot = (tx, ty, tz, side, halfSize) => {
-    const from = new THREE.Vector3(tx - side * 2.6, HALL.wallTop - 0.45, tz);
+  const spot = (tx, ty, tz, side, halfSize, off = 2.6, multi = false) => {
+    const from = new THREE.Vector3(tx - side * off, HALL.wallTop - 0.45, tz);
     const target = new THREE.Vector3(tx, ty, tz);
     const d = from.distanceTo(target);
-    const sp = new THREE.SpotLight('#ffd3a3', 0, 0, Math.min(0.75, Math.atan(halfSize / d) * 1.25), 0.82, 2);
+    const sp = new THREE.SpotLight('#ffe4c4', 0, 0, Math.min(0.75, Math.atan(halfSize / d) * 1.25), 0.82, 2); // blanc chaud de musée (~3500 K)
     sp.position.copy(from);
     sp.target.position.copy(target);
     artLights.add(sp, sp.target);
@@ -5186,12 +5208,16 @@ await bootYield();
     housing.position.copy(from);
     housing.lookAt(target);
     artLights.add(housing);
-    artSpots.push({ light: sp, base: 1 });
+    artSpots.push({ light: sp, base: multi ? 0.75 : 1 });
   };
   await bootYield();
   // Un spot par tableau, faisceau un peu plus large que la toile : la
   // lumière la couvre entière et lave doucement le béton autour.
-  for (const p of artPieces) spot(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z, p.side, Math.max(p.w, p.h) * 0.75 + 0.25);
+  // Les grands formats ont plusieurs spots répartis sur leur largeur.
+  for (const p of artPieces) {
+    const n = Math.max(1, Math.round(p.w / 2.6)), seg = p.w / n;
+    for (let i = 0; i < n; i++) spot(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z - p.w / 2 + seg * (i + 0.5), p.side, Math.max(seg, p.h) * 0.62 + 0.25, p.h > 3 ? 3.6 : 2.6, n > 1);
+  }
   await bootYield();
   if (LITE) for (const a of artSpots) a.base = 1.35; // moins de spots : un peu plus forts
 }
@@ -9712,8 +9738,12 @@ function worldStep(dt) {
   // l'ombre du mur) ; au soir, avec les néons, ils montent et prennent le
   // relais de la lumière du jour.
   const night = WORLD.neon === 'on' ? 1 : WORLD.neon === 'off' ? 0 : neonSchedule(worldClock.state.hour);
-  const spotK = 0.85 + 0.3 * night;
+  // La nuit, l'exposition monte (×1,8) : les spots baissent d'autant pour que
+  // la toile garde ses couleurs (sinon tout tirait vers le blanc), et la
+  // lumière propre des toiles s'efface.
+  const spotK = 0.9 - 0.3 * night;
   for (const a of artSpots) a.light.intensity = 70 * a.base * WORLD.spotGain * spotK; // (visibles toujours : pas de recompilation)
+  for (const p of artPieces) p.mesh.material[0].emissiveIntensity = 0.22 * (1 - 0.75 * night);
   sunDustStep();
 }
 // La boule du temps : maintenir E (ou le doigt sur le message) fait défiler
@@ -10334,6 +10364,9 @@ function frameMs(ms) {
 // galerie qui tourne, sans réglage à faire.
 const QUALITY_FROM_URL = !PUBLIC && QUALITIES.includes(new URLSearchParams(location.search).get('q'));
 async function calibrate() {
+  // Les œuvres doivent être là (au plus 20 s d'attente).
+  setLoad(0.88, 'Arrivée des œuvres');
+  await Promise.race([Promise.all(artLoads), new Promise((r) => setTimeout(r, 20000))]);
   setLoad(0.9, 'Réglage pour votre écran');
   await frameMs(600); // premières images : les dernières compilations
   if (QUALITY_FROM_URL) return;

@@ -44,7 +44,14 @@ export function haveLocalScans() {
 
 // Where to load a scanned model from: the .gltf, and a map from the paths it
 // names (buffers, textures) to where those really are.
+// Ce que la GALERIE utilise est livré avec le site (public/assets/galerie/,
+// versionné) : aucun appel à Poly Haven pour les visiteurs, et les fichiers
+// peuvent être préchargés pendant la page d'accueil.
+export const GALLERY_MODELS = ['rock_07', 'rock_09'];
+export const GALLERY_SURFACES = { rock_face_03: ['Diffuse', 'nor_gl'] };
+const GALLERY = '/assets/galerie/';
 export async function modelSource(name) {
+  if (GALLERY_MODELS.includes(name)) return { url: `${GALLERY}rock/${name}/${name}.gltf`, files: null };
   if (await haveLocalScans()) return { url: `${LOCAL}rock/${name}/${name}.gltf`, files: null };
   const g = (await polyHavenFiles(name)).gltf[MODELS[name]].gltf;
   return { url: g.url, files: Object.fromEntries(Object.entries(g.include).map(([rel, inc]) => [rel, inc.url])) };
@@ -52,6 +59,7 @@ export async function modelSource(name) {
 
 // Where to load one map of a scanned surface from.
 export async function surfaceMapUrl(name, kind) {
+  if (GALLERY_SURFACES[name]?.includes(kind)) return `${GALLERY}surface/${name}_${kind}.jpg`;
   if (await haveLocalScans()) return `${LOCAL}surface/${name}_${kind}.jpg`;
   return (await polyHavenFiles(name))[kind][TEXTURES[name][kind]].jpg.url;
 }
