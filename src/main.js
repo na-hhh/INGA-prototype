@@ -2081,41 +2081,154 @@ await bootYield();
   }
   await bootYield();
   box(x1 - x0, slab, z1 - zs, 0, ceil + slab / 2, (zs + z1) / 2, hallConcrete);
-  // Long low stone bench, linen draped over one end.
+  // ---- Le dépôt : on se met à l'aise avant d'entrer ----
+  // Banc de pierre ; au-dessus, une étagère de chêne avec des serviettes
+  // d'éponge pliées ; au bout du banc, des serviettes roulées sur un plateau ;
+  // devant, un caillebotis de chêne et des chaussons fourrés (daim, col et
+  // semelle intérieure en peau lainée), prêts à enfiler.
   await bootYield();
   const stoneMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 12), color: '#ecebe2', roughness: 0.85 });
   await bootYield();
   box(0.55, 0.42, 3.6, x0 + 0.42, 0.21, -12.4, stoneMat);
   await bootYield();
-  const drape = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1, 14, 16), linen);
-  await bootYield();
-  { const dp = drape.geometry.attributes.position; for (let i = 0; i < dp.count; i++) { const x = dp.getX(i), y = dp.getY(i); dp.setZ(i, Math.sin(x * 11 + y * 7) * 0.025 + (y < -0.2 ? (y + 0.2) * 0.9 : 0)); } drape.geometry.computeVertexNormals(); }
-  await bootYield();
-  drape.rotation.set(-Math.PI / 2 + 0.05, 0, 0.1);
-  await bootYield();
-  drape.position.set(x0 + 0.44, 0.43, -13.6);
-  await bootYield();
-  // (le linge drapé sur le banc est retiré)
-  // Shoes left at the foot of the bench: you walk on in slippers.
-  await bootYield();
-  const shoeMat = new THREE.MeshStandardMaterial({ color: '#3a3029', roughness: 0.73 });
-  await bootYield();
-  for (const [sx, sz] of []) { // (les « chaussures » sont retirées)
-    const sh = sphere(0.15, sx, 0.07, sz, shoeMat);
-    sh.scale.set(0.62, 0.42, 1.55);
-  }
-  // Two tall hangings on the left wall: pale linen, then a dark one.
-  await bootYield();
-  for (const [hz, col] of [[-15.6, '#ecebe2'], [-8.8, '#4f5550']]) {
-    const g = new THREE.PlaneGeometry(1.3, 2.7, 16, 24);
-    const hp = g.attributes.position;
-    for (let i = 0; i < hp.count; i++) hp.setZ(i, Math.sin(hp.getX(i) * 9) * 0.03 + Math.sin(hp.getY(i) * 3 + hp.getX(i) * 2) * 0.012);
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: col, roughness: 1, side: THREE.DoubleSide }));
-    m.rotation.y = Math.PI / 2;
-    m.position.set(x0 + 0.05, 1.75, hz);
-    m.castShadow = true;
-    scene.add(m);
+  {
+    const TL = new THREE.TextureLoader(), TX = `${import.meta.env.BASE_URL}assets/galerie/textiles/`;
+    const tex = (n, srgb, rx, ry = rx) => {
+      const t = TL.load(TX + n + '.jpg');
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 4;
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    const oakMat = new THREE.MeshStandardMaterial({ map: tex('oak_veneer_01_Diffuse', true, 1), normalMap: tex('oak_veneer_01_nor_gl', false, 1), roughness: 0.6, color: '#efe4d4' });
+    const terryD = tex('terry_cloth_Diffuse', true, 1.4), terryN = tex('terry_cloth_nor_gl', false, 1.4);
+    const towelMats = new Map();
+    const towelMat = (c) => towelMats.get(c) || towelMats.set(c, new THREE.MeshStandardMaterial({ color: c, map: terryD, normalMap: terryN, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 1 })).get(c);
+    // L'étagère flottante (fixations cachées) au-dessus du banc.
+    box(0.3, 0.045, 2.5, x0 + 0.15, 1.5, -12.4, oakMat);
+    await bootYield();
+    // Piles de serviettes pliées : bords arrondis, pli visible sur l'avant.
+    const STACKS = [[-13.25, ['#f4e9d6', '#e2c9a5', '#f4e9d6']], [-12.4, ['#d2b28a', '#e9d8bc']], [-11.55, ['#b7b48c', '#f4e9d6', '#c6c29e']]];
+    const towelGeo = new RoundedBoxGeometry(0.26, 0.05, 0.36, 3, 0.022);
+    { // le pli : l'avant gonfle un peu, le dessus se creuse au milieu
+      const p = towelGeo.attributes.position;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); p.setY(i, y * (1 + 0.25 * Math.max(0, x / 0.13)) - 0.004 * (1 - (z / 0.18) ** 2) * (y > 0 ? 1 : 0)); }
+      towelGeo.computeVertexNormals();
+    }
+    for (const [sz, cols] of STACKS) {
+      let y = 1.5 + 0.0225;
+      cols.forEach((c, k) => {
+        const m = new THREE.Mesh(towelGeo, towelMat(c));
+        const sc = 1 - k * 0.03;
+        m.scale.set(sc, 1, sc);
+        m.position.set(x0 + 0.165 + (Math.random() - 0.5) * 0.012, y + 0.025, sz + (Math.random() - 0.5) * 0.02);
+        m.rotation.y = (Math.random() - 0.5) * 0.06;
+        m.castShadow = true; m.receiveShadow = true;
+        scene.add(m);
+        y += 0.05;
+      });
+    }
+    await bootYield();
+    // Serviettes roulées (spirale sur la tranche) sur un plateau de chêne.
+    box(0.4, 0.022, 0.52, x0 + 0.42, 0.431, -11.05, oakMat);
+    const spiral = (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
+      g.strokeStyle = 'rgba(70,60,50,0.55)'; g.lineWidth = 2.2; g.beginPath();
+      for (let a = 0; a < Math.PI * 2 * 4.2; a += 0.05) { const r = 6 + a * 2.15; g.lineTo(64 + Math.cos(a) * r, 64 + Math.sin(a) * r); }
+      g.stroke();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const rollGeo = new THREE.CylinderGeometry(0.052, 0.052, 0.3, 28, 1).rotateZ(Math.PI / 2);
+    const ROLLS = [[-1, 0, '#f4e9d6'], [0, 0, '#d2b28a'], [1, 0, '#f4e9d6'], [-0.5, 1, '#b7b48c'], [0.5, 1, '#f4e9d6']];
+    for (const [k, row, c] of ROLLS) {
+      const capM = new THREE.MeshStandardMaterial({ color: c, map: spiral, roughness: 1 });
+      const m = new THREE.Mesh(rollGeo, [towelMat(c), capM, capM]);
+      m.position.set(x0 + 0.42, 0.442 + 0.052 + row * 0.09, -11.05 + k * 0.106);
+      m.rotation.x = Math.random() * 6;
+      m.castShadow = true; m.receiveShadow = true;
+      scene.add(m);
+    }
+    await bootYield();
+    // Le caillebotis : lattes de chêne sur deux traverses.
+    const RX = x0 + 1.06, RZ = -12.45, RL = 1.95;
+    for (const dz of [-RL / 2 + 0.12, RL / 2 - 0.12]) box(0.3, 0.022, 0.05, RX, 0.011, RZ + dz, oakMat);
+    for (let k = 0; k < 5; k++) box(0.052, 0.02, RL, RX - 0.15 + 0.026 + k * 0.0615, 0.032, RZ, oakMat);
+    await bootYield();
+    // Les chaussons.
+    const suedeD = tex('scuba_suede_Diffuse', true, 2.5, 1.2), suedeN = tex('scuba_suede_nor_gl', false, 2.5, 1.2);
+    const teddyD = tex('curly_teddy_natural_Diffuse', true, 3), teddyN = tex('curly_teddy_natural_nor_gl', false, 3);
+    const teddyDT = teddyD.clone(), teddyNT = teddyN.clone(); teddyDT.repeat.set(9, 0.8); teddyNT.repeat.set(9, 0.8);
+    const teddy = new THREE.MeshStandardMaterial({ color: '#f3e9da', map: teddyD, normalMap: teddyN, roughness: 1 });
+    const teddyIn = new THREE.MeshStandardMaterial({ color: '#efe2cd', map: teddyD, normalMap: teddyN, roughness: 1, side: THREE.BackSide });
+    const teddyTube = new THREE.MeshStandardMaterial({ color: '#f5ecdf', map: teddyDT, normalMap: teddyNT, normalScale: new THREE.Vector2(1.4, 1.4), roughness: 1 });
+    const soleMat = new THREE.MeshStandardMaterial({ color: '#e3d6bf', roughness: 0.85 });
+    const suedeMats = new Map();
+    const suede = (c) => suedeMats.get(c) || suedeMats.set(c, new THREE.MeshPhysicalMaterial({ color: c, map: suedeD, normalMap: suedeN, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.95, sheen: 0.7, sheenRoughness: 0.75, sheenColor: new THREE.Color(c).lerp(new THREE.Color('#ffffff'), 0.45) })).get(c);
+    const SL = 0.275, SW = 0.112, SOLE = 0.034;
+    const halfW = (x) => { const t = THREE.MathUtils.clamp((x / (SL / 2) + 1) / 2, 0, 1); return SW / 2 * (0.76 + 0.24 * Math.sin(Math.min(1, t * 1.3) * Math.PI * 0.6)); };
+    const outline = (th, side, s = 1) => { const x = Math.cos(th) * SL / 2; return new THREE.Vector3(x * s, 0, (Math.sin(th) * halfW(x) + side * 0.01 * Math.max(0, Math.cos(th)) ** 3) * s); };
+    const slipperParts = (side) => {
+      // Semelle : le contour extrudé, bords arrondis.
+      const shape = new THREE.Shape();
+      for (let i = 0; i <= 64; i++) { const p = outline(i / 64 * Math.PI * 2, side); i ? shape.lineTo(p.x, -p.z) : shape.moveTo(p.x, -p.z); }
+      const sole = new THREE.ExtrudeGeometry(shape, { depth: SOLE - 0.012, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 3, curveSegments: 4 }).rotateX(-Math.PI / 2).translate(0, 0.006, 0);
+      const bed = new THREE.ShapeGeometry(shape, 4).rotateX(-Math.PI / 2).translate(0, SOLE + 0.002, 0);
+      { const u = bed.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 4, u.getY(i) * 4); }
+      bed.scale(0.94, 1, 0.9);
+      // Dessus : de la semelle au bord de l'ouverture (talon) ou à la ligne du
+      // cou-de-pied (avant, dôme bombé). Bézier quadratique par méridien.
+      const N = 72, M = 16, pos = [], uv = [], idx = [], ring = [];
+      const B = new THREE.Vector3(), C = new THREE.Vector3(), T = new THREE.Vector3(), P = new THREE.Vector3();
+      for (let i = 0; i <= N; i++) {
+        const th = i / N * Math.PI * 2;
+        B.copy(outline(th, side)); B.y = SOLE;
+        const hw = halfW(0), sx = Math.sin(th);
+        let rim = 0.078 + 0.016 * THREE.MathUtils.smoothstep(-B.x, 0.04, 0.13);
+        if (Math.cos(th) > 0) T.set(0.012, rim + 0.04 * (1 - sx * sx), hw * 0.88 * sx);
+        else T.set(B.x * 0.95 + 0.004, rim, B.z * 0.9);
+        const cf = 0.5 + 0.5 * THREE.MathUtils.smoothstep(B.x, -0.03, 0.05);
+        // (avant : le bout se gonfle, rond et douillet)
+        C.set(B.x * (1 + 0.07 * cf), SOLE + (T.y - SOLE) * (cf * 1.12 + 0.1), B.z * (1 + 0.1 * cf));
+        if (i < N) ring.push(T.clone());
+        for (let j = 0; j <= M; j++) {
+          const v = j / M, a = (1 - v) * (1 - v), b = 2 * v * (1 - v), c = v * v;
+          P.set(a * B.x + b * C.x + c * T.x, a * B.y + b * C.y + c * T.y, a * B.z + b * C.z + c * T.z);
+          pos.push(P.x, P.y, P.z); uv.push(i / N, v);
+        }
+      }
+      for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
+        const a = i * (M + 1) + j, b = a + M + 1;
+        idx.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+      const upper = new THREE.BufferGeometry();
+      upper.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      upper.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      upper.setIndex(idx); upper.computeVertexNormals();
+      { // couture UV au bout : on moyenne les normales (pas de pli visible)
+        const n = upper.attributes.normal;
+        for (let j = 0; j <= M; j++) { const a = j, b = N * (M + 1) + j; const x = n.getX(a) + n.getX(b), y = n.getY(a) + n.getY(b), z = n.getZ(a) + n.getZ(b), l = Math.hypot(x, y, z) || 1; n.setXYZ(a, x / l, y / l, z / l); n.setXYZ(b, x / l, y / l, z / l); }
+      }
+      // Le col en peau lainée, ébouriffé, le long de l'ouverture.
+      const curve = new THREE.CatmullRomCurve3(ring.map((p) => p.clone().setY(p.y + 0.003)), true, 'centripetal');
+      const collar = new THREE.TubeGeometry(curve, 120, 0.016, 12, true);
+      { const p = collar.attributes.position, n = collar.attributes.normal;
+        for (let i = 0; i < p.count; i++) { const k = 0.005 * (Math.sin(p.getX(i) * 310) * Math.sin(p.getZ(i) * 270 + p.getY(i) * 190) * 0.5 + 0.5); p.setXYZ(i, p.getX(i) + n.getX(i) * k, p.getY(i) + n.getY(i) * k, p.getZ(i) + n.getZ(i) * k); }
+        collar.computeVertexNormals(); }
+      return { sole, bed, upper, collar };
+    };
+    const PARTS = { [-1]: slipperParts(-1), [1]: slipperParts(1) };
+    const PAIRS = [['#9a5e2e', -13.15], ['#cf9f68', -12.7], ['#80766c', -12.22], ['#e6cfa8', -11.75]];
+    for (const [col, pz] of PAIRS) {
+      const yaw = (Math.random() - 0.5) * 0.12;
+      for (const side of [-1, 1]) {
+        const P = PARTS[side], g = new THREE.Group();
+        g.add(new THREE.Mesh(P.sole, soleMat), new THREE.Mesh(P.bed, teddy), new THREE.Mesh(P.upper, suede(col)), new THREE.Mesh(P.upper, teddyIn), new THREE.Mesh(P.collar, teddyTube));
+        g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        g.position.set(RX + 0.005 + (side > 0 ? 0.012 : 0), 0.042, pz + side * 0.068);
+        g.rotation.y = yaw + side * 0.05;
+        scene.add(g);
+      }
+    }
   }
   // A warm glow at the foot of the walls (fake light: emissive line + soft
   // additive wash up the wall — no real lights, light on the GPU).
@@ -2169,6 +2282,7 @@ for (const sx of [-1, 1]) {
 }
 await bootYield();
 // ---- Couloirs : étroits, très hauts, une fente de lumière zénithale ----
+const corrGlow = {};
 await bootYield();
 for (const sx of [-1, 1]) {
   const xa = outerX + HALL.wallT / 2, xb = xa + CORR.len; // |x| from the hall's outer face to the end
@@ -2199,6 +2313,23 @@ for (const sx of [-1, 1]) {
   }
   // Underside, bedded on the island's rock.
   box(L, 1.7, CORR.w + wt * 2, xm, -0.95, CORR.zc, hallConcrete, false);
+  // Comme l'entrée : une lueur chaude au pied du mur sud (ligne émissive et
+  // voile additif qui monte sur le béton), sans vraie lumière.
+  {
+    if (!corrGlow.mat) {
+      const gc = document.createElement('canvas'); gc.width = 8; gc.height = 128;
+      const x = gc.getContext('2d'), gr = x.createLinearGradient(0, 128, 0, 0);
+      gr.addColorStop(0, 'rgba(255,214,160,0.9)'); gr.addColorStop(0.35, 'rgba(255,214,160,0.25)'); gr.addColorStop(1, 'rgba(255,214,160,0)');
+      x.fillStyle = gr; x.fillRect(0, 0, 8, 128);
+      const t = new THREE.CanvasTexture(gc); t.colorSpace = THREE.SRGBColorSpace;
+      corrGlow.mat = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+      corrGlow.line = new THREE.MeshBasicMaterial({ color: '#ffe2bd' });
+    }
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(L - 0.4, 1.3), corrGlow.mat);
+    w.position.set(xm, 0.65, CORR.z0 + 0.02); w.renderOrder = 2; scene.add(w);
+    const ln = new THREE.Mesh(new THREE.BoxGeometry(L - 0.4, 0.02, 0.03), corrGlow.line);
+    ln.position.set(xm, 0.012, CORR.z0 + 0.04); scene.add(ln);
+  }
 }
 
 // North wall replaced by a floor-to-ceiling glass bay (see "Baie vitrée"):
@@ -5370,8 +5501,9 @@ await bootYield();
   // Les œuvres sur papier s'y accrochent dans l'ordre du catalogue (face à
   // l'entrée) ; les dalles vides attendent les suivantes.
   const papers = OEUVRES.filter((o) => o.mur === 'salle-papier');
-  const SLABS = [[X1 - 4.2, cz - 1.6, 0.18], [X1 - 7.6, cz + 2.4, -0.22], [X1 - 10.8, cz - 2.6, 0.12], [X1 - 13.8, cz + 1.8, -0.15], [X1 - 16.0, cz - 3.4, 0.2]];
-  const SW = 2.6, SH = 3.4, SD = 0.28;
+  // Trois dalles seulement (moins de façades) : de l'air entre elles.
+  const SLABS = [[X1 - 5.0, cz - 1.9, 0.16], [X1 - 9.8, cz + 2.5, -0.2], [X1 - 14.2, cz - 1.0, 0.1]];
+  const SW = 2.4, SH = 3.0, SD = 0.28;
   SLABS.forEach(([x, z, rot], i) => {
     const slab = box(SD, SH, SW, x, SH / 2, z, benchMat());
     slab.rotation.y = rot;
@@ -5758,6 +5890,9 @@ await bootYield();
     // (pas un portail), le chemin reste ouvert par des tiges plus courtes.
     for (let k = 0; k < 5; k++) patch(ENTRY.x0 + 0.5 + R() * (ENTRY.x1 - ENTRY.x0 - 1), ENTRY.z1 - 0.4 - R() * 2.6, 1.0 + R() * 1.6, 2.6 + R() * 1.4, 0.8 + R() * 0.5, (R() - 0.5) * 1.4);
     // Touffes fournies (pothos, perles, baies), semées irrégulièrement.
+    // Couloirs : des rideaux de lierre tombent des fentes, au-dessus du ruisseau
+    // (jamais sur le passage).
+    for (const sx of [-1, 1]) for (let k = 0; k < 5; k++) HANG_ANCHORS.push({ x: sx * (outerX + HALL.wallT / 2 + 1.3 + k * 2.7 + R() * 0.5), z: CORR.z1 - 0.22, y: CORR.height, width: 0.9 + R() * 0.8, len: 0.8 + R() * 1.1, dens: 0.8 + R() * 0.3, grown: true });
     for (let k = 0; k < 6; k++) HANG_ANCHORS.push({ x: ENTRY.x0 + 0.4 + R() * 1.2, z: ENTRY.z0 + 1 + R() * (eL - 2), y: ENTRY.ceil, rot: Math.PI / 2 + (R() - 0.5), width: 0.9 + R() * 1.0, len: 0.7 + R() * 0.6, dens: 0.8 + R() * 0.4, grown: true });
   }
 
@@ -5912,6 +6047,37 @@ await bootYield();
     // Collée au pilier : l'ombre du pilier la noircissait (biais d'ombre).
     skin.receiveShadow = false;
     scene.add(skin);
+  }
+  // La mousse gagne aussi la margelle des ruisseaux des couloirs : des
+  // coussins plats, par endroits, qui débordent un peu vers l'eau.
+  if (hallMossMat) {
+    const gs = [], c = new THREE.Color(), deep = new THREE.Color(1.35, 0.82, 0.48), bright = new THREE.Color(2.2, 1.3, 0.75);
+    const zc = CORR.z0 + (CORR.w - CORR.stream - 0.12) + 0.06;
+    for (const sx of [-1, 1]) {
+      const xa = outerX + HALL.wallT / 2 + 0.3, xb = xa + CORR.len - 0.6;
+      for (let x = xa; x < xb;) {
+        const len = 0.25 + Math.random() * 0.7;
+        if (Math.random() < 0.72) {
+          const g = new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+          const w = 0.08 + Math.random() * 0.07, h = 0.018 + Math.random() * 0.03;
+          g.scale(len / 2, h, w).translate(sx * (x + len / 2), -0.004, zc + (Math.random() - 0.3) * 0.05);
+          const p = g.attributes.position, col = new Float32Array(p.count * 3), uv = new Float32Array(p.count * 2);
+          for (let i = 0; i < p.count; i++) {
+            p.setY(i, p.getY(i) + 0.006 * Math.sin(p.getX(i) * 41 + p.getZ(i) * 37));
+            c.copy(deep).lerp(bright, rockFbm(p.getX(i) * 2, p.getZ(i) * 2 + 9)).multiplyScalar(3.6 * 0.95);
+            col.set([c.r, c.g, c.b], i * 3); uv[i * 2] = p.getX(i) * 0.85; uv[i * 2 + 1] = p.getZ(i) * 0.85;
+          }
+          g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+          g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          g.setAttribute('moss', new THREE.BufferAttribute(new Float32Array(p.count).fill(1), 1));
+          g.computeVertexNormals();
+          gs.push(g);
+        }
+        x += len + Math.random() * 0.5;
+      }
+    }
+    const m = new THREE.Mesh(mergeGeometries(gs), hallMossMat);
+    m.receiveShadow = true; scene.add(m);
   }
   if (false) {
     const col = TERRACE.column;
@@ -10533,7 +10699,7 @@ function canOccupy(x, z, free = false) {
   if (z > CORR.z0 + 0.3 && z < CORR.z1 - CORR.stream - 0.35 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + (x < 0 ? 0.8 : -0.3)) return true;
   // Salle papier : tout l'intérieur, sauf les présentoirs.
   if (x > PAPER.X0 + 0.3 && x < PAPER.X1 - 0.3 && z > PAPER.Z0 + 0.3 && z < PAPER.Z1 - 0.3) return free || !PAPER.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
-  if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + 0.85 && z > -14.4 && z < -10.4); // (bench)
+  if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + (z > -13.55 && z < -11.35 ? 1.35 : 0.85) && z > -14.4 && z < -10.4); // (banc, caillebotis et chaussons)
   const onBridge = Math.abs(x) <= WALK.bridgeHalf && z >= WALK.bridgeZMin && z <= WALK.bridgeZMax;
   const ax = Math.abs(x);
   const m = WALK.islandMargin;
@@ -12282,7 +12448,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -12456,7 +12622,7 @@ const workFit = (w) => Math.min(8, (Math.max(w.h, w.w / Math.max(camera.aspect, 
 function viewBegin(dt) {
   // Assis : la vue reste derrière l'avatar (posé sur le banc), libre à la
   // souris ; les zones des œuvres sont en pause.
-  viewSt.on = level === 'hall' && started && !godMode && !editor.isOpen && !walkMode;
+  viewSt.on = level === 'hall' && started && !godMode && !editor.isOpen && !walkMode && !viewSt.forceOff;
   if (!viewSt.on) { antenna.update(dt, _vFeet.set(camera.position.x, camera.position.y - 1.58, camera.position.z), 0, false); viewSt.init = false; return false; }
   const eye = viewSt.eye.copy(camera.position), eyeQ = viewSt.eyeQ.copy(camera.quaternion);
   // Les zones des œuvres.
