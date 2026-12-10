@@ -10473,6 +10473,7 @@ async function calibrate() {
   // Les œuvres doivent être là (au plus 20 s d'attente).
   setLoad(0.88, 'Arrivée des œuvres');
   await Promise.race([Promise.all([...artLoads, ...PROP_LOADS]), new Promise((r) => setTimeout(r, 20000))]);
+  if (!roomGroups.length) groupRooms();
   ldBar.style.transition = ''; ldPct.style.opacity = '';
   setLoad(0.9, 'Réglage pour votre écran');
   await frameMs(600); // premières images : les dernières compilations
@@ -12359,8 +12360,36 @@ function artFocusStep(dt) {
   cartel.style.transform = `translate(${ctX.toFixed(1)}px, ${ctY.toFixed(1)}px)`;
 }
 
+// Les salles du bout des couloirs ne sont dessinées que si on peut les voir :
+// depuis la salle, son couloir, ou le hall dans l'axe du couloir (un tube de
+// 3 m sur 14 : la vue y passe sous une pente d'environ 1/4). Ailleurs, la
+// carte graphique ne dessine ni leurs murs, ni leurs dalles, ni leur mousse.
+const roomGroups = [];
+function groupRooms() {
+  for (const R of ROOMS) {
+    const g = new THREE.Group(); g.name = 'salle'; g.userData.R = R;
+    const m = 0.6, box3 = new THREE.Box3(), c = new THREE.Vector3();
+    for (const o of [...scene.children]) {
+      if (!o.isMesh) continue;
+      box3.setFromObject(o).getCenter(c);
+      if (c.x > R.X0 - m && c.x < R.X1 + m && c.z > R.Z0 - m && c.z < R.Z1 + m) g.add(o);
+    }
+    scene.add(g); roomGroups.push(g);
+  }
+}
+function roomsVisibility() {
+  const p = camera.position;
+  for (const g of roomGroups) {
+    const R = g.userData.R, sx = R.sx, ax = sx * p.x;
+    const inSide = ax > HALL.x - 0.5; // couloir ou salle
+    const dx = Math.max(0, outerX - ax); // distance à la bouche du couloir (depuis le hall)
+    const inAxis = Math.abs(p.z - CORR.zc) < CORR.w / 2 + 1.0 + 0.3 * dx;
+    g.visible = level === 'hall' && (inSide || inAxis);
+  }
+}
 function animate() {
   requestAnimationFrame(animate);
+  roomsVisibility();
 
   const rawDt = clock.getDelta();
   const dt = Math.min(rawDt, 0.045);
