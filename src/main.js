@@ -1703,7 +1703,10 @@ function addCaustics(mat, strength = 0.45) {
         '  float c = sin( q.x * 1.7 + sin( q.y * 1.3 + t * 0.9 ) * 1.3 + t * 0.6 );',
         '  c += sin( q.y * 1.9 + sin( q.x * 1.1 - t * 0.7 ) * 1.5 - t * 0.5 );',
         '  c += 0.6 * sin( ( q.x + q.y ) * 2.3 + t * 0.8 );',
-        '  return pow( 1.0 - clamp( abs( c ) * 0.5, 0.0, 1.0 ), 14.0 );',
+        // (plus doux qu'avant : des voiles de lumière, pas des fils blancs ;
+        // un lent battement à grande échelle casse le réseau trop régulier)
+        '  float patchy = 0.45 + 0.55 * smoothstep( -0.6, 0.9, sin( p.x * 0.55 + t * 0.12 ) * sin( p.y * 0.7 - t * 0.09 ) );',
+        '  return pow( 1.0 - clamp( abs( c ) * 0.5, 0.0, 1.0 ), 7.0 ) * patchy;',
         '}'].join('\n'))
       .replace('#include <emissivemap_fragment>', ['#include <emissivemap_fragment>',
         `{ float under = smoothstep( ${(CANAL_WATER_Y - 0.03).toFixed(2)}, ${(CANAL_WATER_Y - 0.12).toFixed(2)}, vCauWP.y );`,
@@ -1712,6 +1715,22 @@ function addCaustics(mat, strength = 0.45) {
   mat.customProgramCacheKey = () => prevKey() + '|caustic';
 }
 addCaustics(bedMat, 0.12);
+// Le lit des ruisseaux : de vrais galets de rivière (texture CC0 Poly Haven,
+// « ganges_river_pebbles »), un peu assombris sous l'eau. Deux variantes
+// d'échelle : les bandes du canal (UV 0,08/m) et les boîtes (UV 0,4/m).
+const riverBedMat = (() => {
+  const TLr = new THREE.TextureLoader(), base = import.meta.env.BASE_URL + 'assets/galerie/surface/ganges_river_pebbles_';
+  const mk = (uvPerM) => {
+    const rep = 1 / (uvPerM * 1.1); // une dalle de texture ≈ 1,1 m
+    const d = TLr.load(base + 'Diffuse.jpg'), n = TLr.load(base + 'nor_gl.jpg');
+    for (const t of [d, n]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); t.anisotropy = 4; }
+    d.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.MeshStandardMaterial({ map: d, normalMap: n, normalScale: new THREE.Vector2(1.1, 1.1), color: '#8f8b84', roughness: 0.62 });
+    addCaustics(m, 0.045);
+    return m;
+  };
+  return { strip: mk(0.08), box: mk(0.4) }; // (0,4 = TEX_DENSITY, déclaré plus loin)
+})();
 // Light bounced off the canal surface, wavering on the foot of the walls.
 await bootYield();
 {
@@ -2304,7 +2323,7 @@ for (const sx of [-1, 1]) {
   box(L, 0.25, walkW, xm, -0.125, CORR.z0 + walkW / 2, hallFloorMat);
   // Le ruisseau, côté nord, et sa margelle.
   box(L, 0.1, 0.12, xm, -0.05, CORR.z0 + walkW + 0.06, hallConcrete);
-  box(L, 0.05, ST, xm, -0.32, CORR.z1 - ST / 2, bedMat, false);
+  box(L, 0.05, ST, xm, -0.32, CORR.z1 - ST / 2, riverBedMat.box, false);
   CORR_STREAMS.push([L, ST, xm, CORR.z1 - ST / 2]); // l'eau, posée plus loin (matériau de l'eau)
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z0 - wt / 2, hallConcrete);
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z1 + wt / 2, hallConcrete);
@@ -2466,15 +2485,26 @@ ssrSelects.push(tileMesh);
 
 // River stones: instanced squashed ellipsoids, dry + wet (clearcoat) variants.
 await bootYield();
-const stoneGeo = LITE ? new THREE.SphereGeometry(1, 6, 4) : new THREE.SphereGeometry(1, 9, 7);
+// Un galet de rivière : sphère lissée, bosselée en basse fréquence (formes
+// usées par l'eau), normales lisses — plus de facettes « pierre précieuse ».
+const stoneGeo = (() => {
+  const g = mergeVertices(new THREE.IcosahedronGeometry(1, LITE ? 1 : 2));
+  const p = g.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).normalize();
+    const k = 1 + 0.1 * Math.sin(v.x * 2.3 + 1.1) * Math.sin(v.y * 1.9 + 0.4) + 0.07 * Math.sin(v.z * 3.1 + v.x * 1.4) - 0.12 * Math.max(0, -v.y) ** 2;
+    p.setXYZ(i, v.x * k, v.y * k, v.z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+})();
 await bootYield();
 const stoneDryMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
 await bootYield();
 const stoneWetMat = new THREE.MeshPhysicalMaterial({
-  roughness: 0.13,
-  clearcoat: QUALITY === 'low' ? 0 : 1,
-  clearcoatRoughness: 0.1,
-  envMapIntensity: 1.15,
+  roughness: 0.55,
+  clearcoat: 0,
+  envMapIntensity: 0.5,
 });
 await bootYield();
 const stonePalette = [
@@ -2553,21 +2583,26 @@ const bedStrips = [
 ];
 await bootYield();
 {
-  const PEBBLE_TONES = ['#c8c9ca', '#dcd9cf', '#ecebe2', '#a9a59b', '#8d8a82', '#76604f', '#353b37', '#b9b3a6'];
+  // Teintes de vrais galets de rivière (gris, ocres, ardoise), rien de blanc pur.
+  const PEBBLE_TONES = ['#8f8a80', '#a39d92', '#6f6a62', '#7d725f', '#5b5650', '#9b8f7c', '#b3aca0', '#4a4743', '#867a68'];
   await bootYield();
   const area = bedStrips.reduce((a, [x0, x1, z0, z1]) => a + (x1 - x0) * (z1 - z0), 0);
   await bootYield();
-  const count = LITE ? 380 : 900;
+  const count = LITE ? 520 : 1500;
   await bootYield();
   const c = new THREE.Color();
   await bootYield();
   for (let k = 0; k < count; k++) {
     let pick = Math.random() * area, st = bedStrips[0];
     for (const b of bedStrips) { const w = (b[1] - b[0]) * (b[3] - b[2]); if (pick <= w) { st = b; break; } pick -= w; }
-    const x = st[0] + 0.08 + Math.random() * (st[1] - st[0] - 0.16);
-    const z = st[2] + 0.08 + Math.random() * (st[3] - st[2] - 0.16);
-    const big = Math.random() < 0.22;
-    const r = big ? 0.08 + Math.random() * 0.08 : 0.03 + Math.pow(Math.random(), 1.4) * 0.06;
+    // Les galets s'amassent au pied des parois (le courant les y pousse) :
+    // tirage biaisé vers les bords du lit, par petites grappes.
+    const ed = (a, b) => { const u = Math.random(), e = Math.pow(u, 2.2) * 0.5; return Math.random() < 0.5 ? a + 0.06 + e * (b - a - 0.12) : b - 0.06 - e * (b - a - 0.12); };
+    const wide = st[1] - st[0] > st[3] - st[2];
+    const x = wide ? st[0] + 0.08 + Math.random() * (st[1] - st[0] - 0.16) : ed(st[0], st[1]);
+    const z = wide ? ed(st[2], st[3]) : st[2] + 0.08 + Math.random() * (st[3] - st[2] - 0.16);
+    const big = Math.random() < 0.1;
+    const r = big ? 0.07 + Math.random() * 0.07 : 0.018 + Math.pow(Math.random(), 1.6) * 0.045;
     stoneS.set(r * (0.7 + Math.random() * 0.9), r * (0.35 + Math.random() * 0.3), r * (0.7 + Math.random() * 0.9));
     stoneP.set(x, CANAL_BED_Y + stoneS.y * 0.55, z);
     stoneE.set((Math.random() - 0.5) * 0.3, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.3);
@@ -2575,7 +2610,7 @@ await bootYield();
     wetXf.push(new THREE.Matrix4().compose(stoneP, stoneQ, stoneS));
     c.set(PEBBLE_TONES[(Math.random() * PEBBLE_TONES.length) | 0]).offsetHSL(0, 0, (Math.random() - 0.5) * 0.08);
     // Under water: a touch darker and cooler.
-    wetCol.push(c.r * 0.82, c.g * 0.84, c.b * 0.86);
+    wetCol.push(c.r * 0.62, c.g * 0.63, c.b * 0.64);
     // Some big pebbles carry a cap of aquatic moss.
     if (big && Math.random() < 0.45) {
       const capS = stoneS.clone().multiply(new THREE.Vector3(0.82, 0.55, 0.82));
@@ -2597,7 +2632,7 @@ function buildStones(xf, col, mat) {
   cullByZone(im, 4, 0.8);
 }
 buildStones(dryXf, dryCol, stoneDryMat);
-addCaustics(stoneWetMat, 0.1);
+addCaustics(stoneWetMat, 0.035);
 buildStones(wetXf, wetCol, stoneWetMat);
 if (mossCapXf.length) {
   const capMesh = new THREE.InstancedMesh(stoneGeo, new THREE.MeshStandardMaterial({ color: '#4f6a2c', roughness: 1 }), mossCapXf.length);
@@ -3889,7 +3924,7 @@ canalNormal.repeat.set(1, 1);
 canalNormal.needsUpdate = true;
 await bootYield();
 const canalWaterMat = new THREE.MeshPhysicalMaterial({
-  color: '#2b3a37',
+  color: '#3a4f47',
   roughness: 0.03,
   metalness: 0,
   transparent: true,
@@ -3957,7 +3992,7 @@ canalWaterMat.onBeforeCompile = (sh) => {
     .replace('#include <opaque_fragment>', [
       '#include <opaque_fragment>',
       '{ float fres = pow( 1.0 - clamp( abs( dot( normalize( vViewPosition ), normal ) ), 0.0, 1.0 ), 3.0 );',
-      '  gl_FragColor.a = mix( 0.24, 0.8, fres ); }',
+      '  gl_FragColor.a = mix( 0.13, 0.78, fres ); }',
     ].join('\n'));
 };
 canalWaterMat.customProgramCacheKey = () => 'inga-canal-water';
@@ -4017,7 +4052,7 @@ await bootYield();
   }
 }
 await bootYield();
-const bed = new THREE.Mesh(canalStrips(0.6), bedMat);
+const bed = new THREE.Mesh(canalStrips(0.6), riverBedMat.strip);
 bed.position.y = CANAL_BED_Y;
 await bootYield();
 const canalLifeUniforms = { uTime: { value: 0 } };
@@ -4039,7 +4074,7 @@ await bootYield();
   await bootYield();
   const ew = mk(canalWaterMat, CANAL_WATER_Y, 1.2); await bootYield(); ew.renderOrder = 1; await bootYield(); scene.add(ew);
   await bootYield();
-  const eb = mk(bedMat, CANAL_BED_Y, 0.6); await bootYield(); eb.receiveShadow = true; await bootYield(); scene.add(eb);
+  const eb = mk(riverBedMat.strip, CANAL_BED_Y, 0.6); await bootYield(); eb.receiveShadow = true; await bootYield(); scene.add(eb);
   // Inner side wall, coping with its overflow slot.
   await bootYield();
   const sideMat = hallConcrete.clone(); await bootYield(); addCaustics(sideMat, 0.14);
@@ -4055,21 +4090,22 @@ await bootYield();
   box(0.012, 0.004, len - 0.4, chX0 - 0.035, -0.028, zm - 0.15, new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 }), false);
   // A few pebbles on its bed.
   await bootYield();
-  const n = LITE ? 45 : 90;
+  const n = LITE ? 110 : 260;
   await bootYield();
   const pm = new THREE.InstancedMesh(stoneGeo, stoneWetMat, n);
   await bootYield();
   const d = new THREE.Object3D(), c = new THREE.Color();
   await bootYield();
-  const tones = ['#c8c9ca', '#dcd9cf', '#ecebe2', '#8d8a82', '#76604f', '#a9a59b'];
+  const tones = ['#8f8a80', '#a39d92', '#6f6a62', '#7d725f', '#5b5650', '#9b8f7c', '#b3aca0', '#4a4743'];
   await bootYield();
   for (let i = 0; i < n; i++) {
-    const r = 0.025 + Math.pow(Math.random(), 1.5) * 0.08;
-    d.position.set(chX0 + 0.08 + Math.random() * (chX1 - chX0 - 0.1), CANAL_BED_Y + r * 0.25, z0 + 0.2 + Math.random() * (len - 0.4));
+    const r = Math.random() < 0.1 ? 0.06 + Math.random() * 0.06 : 0.018 + Math.pow(Math.random(), 1.6) * 0.045;
+    const side = Math.random() < 0.5 ? chX0 + 0.06 + Math.pow(Math.random(), 2) * 0.3 : chX1 - 0.04 - Math.pow(Math.random(), 2) * 0.3;
+    d.position.set(side, CANAL_BED_Y + r * 0.25, z0 + 0.2 + Math.random() * (len - 0.4));
     d.rotation.set(0, Math.random() * 6.28, 0);
     d.scale.set(r * (0.8 + Math.random() * 0.6), r * 0.45, r * (0.8 + Math.random() * 0.6));
     d.updateMatrix(); pm.setMatrixAt(i, d.matrix);
-    c.set(tones[i % tones.length]).multiplyScalar(0.82); pm.setColorAt(i, c);
+    c.set(tones[i % tones.length]).offsetHSL(0, 0, (Math.random() - 0.5) * 0.06).multiplyScalar(0.4); pm.setColorAt(i, c); // (les néons du bord les éclairent fort)
   }
   await bootYield();
   scene.add(pm);
