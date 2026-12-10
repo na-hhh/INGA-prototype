@@ -32,6 +32,7 @@ import { createCelestialSky } from './sky.js';
 import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { makeWorld, createPresetStore } from './worlds.js';
 import './style.css';
+import oeuvresData from './oeuvres.json';
 
 const isCoarse = matchMedia('(pointer:coarse)').matches;
 
@@ -213,7 +214,7 @@ if (QUALITY !== 'low') {
 let renderScale = Math.min(devicePixelRatio, Q.maxScale);
 
 const app = document.querySelector('#app');
-app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Glissez le pouce pour marcher · touchez pour sauter</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p style="font-size:11px;opacity:.6">Œuvre provisoire — à remplacer par une création originale.</p></div>`;
+app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Glissez le pouce pour marcher · touchez pour sauter</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p id="artMeta" style="font-size:11px;opacity:.6"></p></div>`;
 if (SOFTWARE_GL) {
   const note = document.createElement('div');
   note.textContent = 'Ce navigateur n\u2019utilise pas la carte graphique : INGA tourne au ralenti. Pour la version fluide, ouvrez-le dans Firefox, Chrome ou Safari.';
@@ -5088,93 +5089,70 @@ for (let i = 0; i < 6; i++) {
 }
 
 await bootYield();
+// ---- Les œuvres (catalogue : src/oeuvres.json) ----------------------------
+// Chaque tableau est une toile tendue à sa vraie taille : la photo redressée
+// sur la face, la peinture qui tourne sur la tranche (les bords de l'image
+// étirés sur l'épaisseur du châssis, comme une vraie toile), le dos en lin
+// sombre. Une carte de relief tirée des détails de la photo fait accrocher
+// la lumière des spots aux empâtements et aux traits de couteau ; la
+// peinture est un peu satinée, le reflet glisse quand on se déplace.
+// Images : public/assets/oeuvres/<id>/couleur.jpg et relief.jpg.
 const works = [];
-function artwork(name, desc, x, y, z, side, color1, color2) {
-  const group = new THREE.Group();
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.13, 2.7, 2.1), wood);
-  frame.castShadow = true;
-  group.add(frame);
-  const c = document.createElement('canvas');
-  c.width = 320;
-  c.height = 420;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = color1;
-  ctx.fillRect(0, 0, 320, 420);
-  ctx.fillStyle = color2;
-  ctx.globalAlpha = 0.75;
-  ctx.beginPath();
-  ctx.ellipse(165, 210, 83, 125, 0.35, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = 0.3;
-  for (let i = 0; i < 50; i++) ctx.fillRect(Math.random() * 320, Math.random() * 420, Math.random() * 50, 1);
-  const art = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.02, 2.55),
-    new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(c), roughness: 1, side: THREE.DoubleSide })
-  );
-  art.rotation.y = Math.PI / 2;
-  art.position.x = side === -1 ? 0.075 : -0.075;
-  group.add(art);
-  group.position.set(x, y, z);
-  scene.add(group);
-  works.push({ name, desc, pos: new THREE.Vector3(x, y, z) });
+await bootYield();
+const OEUVRES = oeuvresData.oeuvres || [];
+await bootYield();
+const artTexLoader = new THREE.TextureLoader();
+await bootYield();
+const artAniso = renderer.capabilities.getMaxAnisotropy(); // net même vu de biais
+await bootYield();
+const artBackMat = new THREE.MeshStandardMaterial({ color: '#3a352d', roughness: 0.95 });
+await bootYield();
+const artPieces = [];
+function hangPainting(o) {
+  // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
+  // murs font 7,4 m de haut ; à taille réelle les toiles s'y perdaient).
+  const k = o.echelle ?? oeuvresData.echelle ?? 1;
+  const w = o.largeur_cm / 100 * k, h = o.hauteur_cm / 100 * k, d = (o.epaisseur_cm || 3.5) / 100 * Math.sqrt(k);
+  const side = o.mur === 'ouest' ? -1 : 1; // +1 : mur est (x > 0)
+  const geo = new THREE.BoxGeometry(w, h, d);
+  // Tranches : une fine bande du bord de l'image étirée sur l'épaisseur.
+  const uv = geo.attributes.uv, eu = Math.min(0.03, d / w), ev = Math.min(0.03, d / h);
+  const band = (face, f) => { for (let k = 0; k < 4; k++) { const i = face * 4 + k; const [u, v] = f(uv.getX(i), uv.getY(i)); uv.setXY(i, u, v); } };
+  band(0, (u, v) => [1 - eu * (1 - u), v]); // droite
+  band(1, (u, v) => [eu * u, v]); // gauche
+  band(2, (u, v) => [u, 1 - ev * (1 - v)]); // dessus
+  band(3, (u, v) => [u, ev * v]); // dessous
+  const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.72, metalness: 0 });
+  const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
+  artTexLoader.load(base + 'couleur.jpg', (t) => {
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso;
+    mat.map = t; mat.color.set('#ffffff');
+    // Un peu de lumière propre à la toile : ses couleurs restent celles de
+    // la photo quelle que soit l'heure (le mur dans l'ombre, le rendu
+    // cinéma, assombrissaient et brunissaient les tableaux).
+    mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.22;
+    mat.needsUpdate = true;
+  });
+  if ((o.relief ?? 1) > 0) artTexLoader.load(base + 'relief.jpg', (t) => {
+    t.anisotropy = artAniso;
+    mat.normalMap = t; mat.normalScale.set(0.55 * o.relief, 0.55 * o.relief); mat.needsUpdate = true;
+  });
+  const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, mat, artBackMat]);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  // Accrochée à 1,5 cm du mur (l'ombre portée la décolle).
+  const x = side * (HALL.x - d / 2 - 0.015);
+  // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
+  // le bas de la toile reste à 45 cm du sol au moins.
+  const cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
+  mesh.position.set(x, cy, o.z);
+  mesh.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
+  scene.add(mesh);
+  artPieces.push({ o, mesh, w, h, side });
+  const meta = [o.annee, o.technique, `${String(o.largeur_cm).replace('.', ',')} × ${String(o.hauteur_cm).replace('.', ',')} cm`].filter(Boolean).join(' · ');
+  works.push({ name: o.titre || 'Sans titre', desc: o.texte || '', meta, pos: new THREE.Vector3(x - side * 0.3, Math.min(cy, 1.6) - 0.2, o.z) });
 }
 await bootYield();
-const ART_X = HALL.x - 0.3;
-artwork('Étude minérale', 'Une recherche sur la matière, la lumière et le temps.', -ART_X, 2.45, 3, -1, '#aca79a', '#5f6456');
-artwork('Surface intérieure', 'Une composition silencieuse entre forme et texture.', ART_X, 2.45, 9.5, 1, '#c7b6a0', '#77766a');
-artwork('Trace', 'L’empreinte d’une présence dans un espace habité.', -ART_X, 2.45, 14.5, -1, '#aaa398', '#524c46');
-
-await bootYield();
-// ---- Grand format, mur est ----
-// Une grande toile rectangulaire (5,6 × 3,15 m), sans cadre, décollée du mur
-// de quelques centimètres (ombre portée nette sous les spots). Image provisoire
-// peinte ici ; pour mettre une vraie œuvre : déposer public/assets/oeuvres/
-// grand-format.jpg (16:9), elle remplace l'image provisoire au chargement.
-await bootYield();
-const bigPainting = (() => {
-  const Wp = 5.6, Hp = 3.15, Zc = 3.2, Yc = 3.25, Xc = HALL.x - 0.05;
-  const c = document.createElement('canvas'); c.width = 2048; c.height = 1152;
-  const x = c.getContext('2d');
-  // Gesso chaud, voiles d'outremer et d'ocre, un geste au fusain : une
-  // abstraction calme, en attendant l'œuvre.
-  x.fillStyle = '#e9e3d6'; x.fillRect(0, 0, 2048, 1152);
-  const wash = (cx, cy, rx, ry, col, a) => {
-    const gr = x.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry));
-    gr.addColorStop(0, col + Math.round(a * 255).toString(16).padStart(2, '0')); gr.addColorStop(1, col + '00');
-    x.save(); x.translate(cx, cy); x.scale(rx / Math.max(rx, ry), ry / Math.max(rx, ry)); x.translate(-cx, -cy);
-    x.fillStyle = gr; x.fillRect(cx - Math.max(rx, ry), cy - Math.max(rx, ry), Math.max(rx, ry) * 2, Math.max(rx, ry) * 2); x.restore();
-  };
-  wash(620, 560, 760, 520, '#1d3a6b', 0.85);
-  wash(1380, 640, 640, 460, '#b8873f', 0.55);
-  wash(1650, 300, 420, 260, '#d9c7a1', 0.6);
-  wash(900, 900, 700, 240, '#2b2a28', 0.35);
-  x.strokeStyle = '#1b1a18cc'; x.lineCap = 'round';
-  for (let k = 0; k < 3; k++) {
-    x.lineWidth = 14 - k * 4; x.beginPath(); x.moveTo(260 + k * 30, 880 - k * 20);
-    x.bezierCurveTo(700, 420 + k * 40, 1150, 980 - k * 30, 1780, 380 + k * 25); x.stroke();
-  }
-  const img = x.getImageData(0, 0, 2048, 1152);
-  for (let i = 0; i < img.data.length; i += 4) { const n = (Math.random() - 0.5) * 14; img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n; }
-  x.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-  // Toile mate : rugosité de peinture sur toile, réagit doucement aux spots.
-  const canvasMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0 });
-  new THREE.TextureLoader().load(import.meta.env.BASE_URL + 'assets/oeuvres/grand-format.jpg', (t) => {
-    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; canvasMat.map = t; canvasMat.needsUpdate = true;
-  }, undefined, () => { /* pas d'œuvre déposée : image provisoire */ });
-  const g = new THREE.Group();
-  g.position.set(Xc, Yc, Zc);
-  g.rotation.y = -Math.PI / 2; // face au hall (vers −x)
-  const edge = new THREE.Mesh(new THREE.BoxGeometry(Wp, Hp, 0.045), new THREE.MeshStandardMaterial({ color: '#d8d2c4', roughness: 0.9 }));
-  edge.position.z = 0.0225; edge.castShadow = true; edge.receiveShadow = true;
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(Wp, Hp), canvasMat);
-  face.position.z = 0.046; face.receiveShadow = true;
-  g.add(edge, face);
-  scene.add(g);
-  works.push({ name: 'Grand format', desc: 'Une grande toile — image provisoire, en attendant l’œuvre.', pos: new THREE.Vector3(Xc - 0.3, Yc - 0.8, Zc) });
-  return { w: Wp, h: Hp, pos: new THREE.Vector3(Xc, Yc, Zc) };
-})();
+for (const o of OEUVRES) hangPainting(o);
 
 await bootYield();
 // ---- Spots des œuvres ----
@@ -5211,15 +5189,9 @@ await bootYield();
     artSpots.push({ light: sp, base: 1 });
   };
   await bootYield();
-  for (const w of works) {
-    if (w.name === 'Grand format') continue;
-    spot(w.pos.x, w.pos.y, w.pos.z, Math.sign(w.pos.x), 1.7);
-  }
-  await bootYield();
-  const bp = bigPainting.pos;
-  await bootYield();
-  if (LITE) spot(bp.x, bp.y, bp.z, 1, bigPainting.w * 0.55);
-  else { spot(bp.x, bp.y, bp.z - bigPainting.w * 0.26, 1, bigPainting.w * 0.32); spot(bp.x, bp.y, bp.z + bigPainting.w * 0.26, 1, bigPainting.w * 0.32); }
+  // Un spot par tableau, faisceau un peu plus large que la toile : la
+  // lumière la couvre entière et lave doucement le béton autour.
+  for (const p of artPieces) spot(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z, p.side, Math.max(p.w, p.h) * 0.75 + 0.25);
   await bootYield();
   if (LITE) for (const a of artSpots) a.base = 1.35; // moins de spots : un peu plus forts
 }
@@ -9714,9 +9686,12 @@ function worldStep(dt) {
   }
   neonsStep(dt);
   dialStep(dt);
-  // Les spots des œuvres suivent les néons : éteints le jour (la lumière du
-  // jour suffit, et ils cassaient l'ambiance), ils s'allument au soir.
-  const spotK = WORLD.neon === 'on' ? 1 : WORLD.neon === 'off' ? 0 : neonSchedule(worldClock.state.hour);
+  // Les spots des œuvres : comme dans un musée, une œuvre est toujours
+  // éclairée. Le jour, un éclairage doux (la toile reste lisible même dans
+  // l'ombre du mur) ; au soir, avec les néons, ils montent et prennent le
+  // relais de la lumière du jour.
+  const night = WORLD.neon === 'on' ? 1 : WORLD.neon === 'off' ? 0 : neonSchedule(worldClock.state.hour);
+  const spotK = 0.85 + 0.3 * night;
   for (const a of artSpots) a.light.intensity = 70 * a.base * WORLD.spotGain * spotK; // (visibles toujours : pas de recompilation)
   sunDustStep();
 }
@@ -10611,6 +10586,7 @@ function interact() {
   if (!activeWork) return;
   document.querySelector('#artTitle').textContent = activeWork.name;
   document.querySelector('#artText').textContent = activeWork.desc;
+  document.querySelector('#artMeta').textContent = activeWork.meta || '';
   panel.style.display = 'block';
   devMenuSuppress = performance.now();
   document.exitPointerLock?.();

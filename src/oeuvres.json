@@ -1,0 +1,84 @@
+{
+  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; les images sont dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = carte de relief de la matière). Dimensions en cm. mur : est ou ouest ; z : position le long du mur (m) ; centre : hauteur du centre du tableau (m, 1,55 = hauteur des musées). relief : force du relief (0 = plat, 1 = normal). a_confirmer : valeurs estimées d'après les photos. echelle : agrandissement à l'accrochage (dimensions réelles × echelle), global ou par œuvre.",
+  "echelle": 3.2,
+  "oeuvres": [
+    {
+      "id": "dondotto",
+      "titre": "Dondotto tottotto, dondotto tottotto",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 90,
+      "hauteur_cm": 60,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "est",
+      "z": 3.2,
+      "centre": 1.55,
+      "relief": 1,
+      "a_confirmer": [
+        "dimensions",
+        "technique",
+        "annee"
+      ]
+    },
+    {
+      "id": "n117",
+      "titre": "N°117",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 80,
+      "hauteur_cm": 80,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "est",
+      "z": 9.5,
+      "centre": 1.55,
+      "relief": 1,
+      "a_confirmer": [
+        "dimensions",
+        "technique",
+        "annee"
+      ]
+    },
+    {
+      "id": "img-0866",
+      "titre": "Sans titre",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 80,
+      "hauteur_cm": 80,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "ouest",
+      "z": 3,
+      "centre": 1.55,
+      "relief": 1,
+      "a_confirmer": [
+        "titre",
+        "dimensions",
+        "technique",
+        "annee"
+      ]
+    },
+    {
+      "id": "img-0887",
+      "titre": "Sans titre",
+      "annee": null,
+      "technique": "Acrylique sur panneau",
+      "largeur_cm": 30,
+      "hauteur_cm": 39,
+      "epaisseur_cm": 1.5,
+      "texte": "",
+      "mur": "ouest",
+      "z": 14.5,
+      "centre": 1.55,
+      "relief": 1,
+      "a_confirmer": [
+        "titre",
+        "dimensions",
+        "technique",
+        "annee"
+      ]
+    }
+  ]
+}
