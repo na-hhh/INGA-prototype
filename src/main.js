@@ -12268,10 +12268,10 @@ const antenna = (() => {
       float dn = exp(-pow((fract(vY * 0.7 + uTime * 0.8 - w + 0.37) - 0.5) * 8.0, 2.0));
       float pulse = up;
       // Bleu électrique : plus profond au pied, plus vif vers la tête.
-      vec3 col = mix(vec3(0.03, 0.28, 1.0), vec3(0.12, 0.6, 1.0), smoothstep(0.0, uH, vY));
+      vec3 col = mix(vec3(0.05, 0.34, 1.0), vec3(0.16, 0.66, 1.0), smoothstep(0.0, uH, vY));
       gl_FragColor = vec4(col * (0.9 + 2.4 * fr) * flick + vec3(0.3, 0.85, 1.0) * up * 2.0 + vec3(0.55, 0.45, 1.0) * dn * 1.8
         + vec3(0.7, 0.92, 1.0) * (exp(-pow((uH - vY) * 9.0, 2.0)) * (0.6 + 4.0 * uSpark)),
-        (0.4 + 0.6 * fr + 0.3 * (up + dn) + smoothstep(uH * 0.55, uH, vY) * 0.35 + uSpark * exp(-pow((uH - vY) * 6.0, 2.0))) * uOpacity);
+        (0.62 + 0.38 * fr + 0.3 * (up + dn) + uSpark * exp(-pow((uH - vY) * 6.0, 2.0))) * uOpacity);
     }`);
   const headMat = glowMat(`void main() {
       float fr = pow(1.0 - abs(dot(vN, vV)), 2.0);
@@ -12287,7 +12287,9 @@ const antenna = (() => {
       float a = (1.0 - smoothstep(0.0, 0.8, h)) * (0.03 + 0.35 * pulse);
       gl_FragColor = vec4(vec3(0.1, 0.5, 1.0) * (1.1 + 1.6 * pulse), a * uOpacity);
     }`);
-  const stemGeo = new THREE.CylinderGeometry(0.01, 0.034, H, 12, 24, true) // un cône très léger : un peu de relief.translate(0, H / 2, 0);
+  // Un cône très léger ; la tige monte 4 cm DANS la tête : au repos, elles se
+  // touchent (seule la marche soulève la tête).
+  const stemGeo = new THREE.CylinderGeometry(0.017, 0.036, H + 0.04, 12, 24, true).translate(0, (H + 0.04) / 2, 0);
   const headGeo = new THREE.SphereGeometry(HEAD, 24, 16).translate(0, H + HEAD * 0.9, 0);
   const skyGeo = new THREE.CylinderGeometry(0.0025, 0.004, 9, 6, 8, true).translate(0, H + HEAD * 1.8 + 4.5, 0);
   const group = new THREE.Group();

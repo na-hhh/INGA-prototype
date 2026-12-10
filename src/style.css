@@ -341,3 +341,14 @@ body.public .isw, body.public .im, body.public .hotbar { display: none !importan
   #cartel.open .ct-in{max-width:210px}
   #cartel .ct-zoom{width:188px;height:118px}
 }
+/* Chargement : pas de pourcentage ; la barre vit en permanence (balayage
+   lumineux plus franc et souffle de la barre), animée par le navigateur même
+   quand la page est occupée : on voit que rien n'est figé. */
+#loader .ld-txt b{display:none}
+#loader .ld-txt{justify-content:center}
+#loader .ld-bar{height:3px;overflow:visible}
+#loader .ld-bar i{box-shadow:0 0 10px #35403a55;animation:ldBreath 1.6s ease-in-out infinite}
+#loader .ld-bar::after{width:34%;background:linear-gradient(90deg,transparent,#fff,#cfe6ff,transparent);filter:blur(.5px);animation:ldShine 1.1s cubic-bezier(.45,0,.55,1) infinite}
+#loader .ld-bar::before{content:'';position:absolute;inset:-3px 0;background:linear-gradient(90deg,transparent,#ffffff55,transparent);background-size:40% 100%;background-repeat:no-repeat;animation:ldShine2 1.7s linear infinite;pointer-events:none}
+@keyframes ldBreath{0%,100%{opacity:.75}50%{opacity:1}}
+@keyframes ldShine2{from{background-position:-40% 0}to{background-position:140% 0}}
