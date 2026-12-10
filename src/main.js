@@ -477,6 +477,9 @@ function setLoad(p, txt) {
     handle.classList.remove('held');
     setCrack(1, false);
     bootSafe(() => windRush.exhale());
+    // Le geste d'entrée sert aussi à prendre la souris : on arrive dans la
+    // galerie en contrôlant déjà la caméra (sans clic de plus).
+    if (matchMedia('(pointer:fine)').matches) { try { document.querySelector('#app canvas, canvas')?.requestPointerLock?.()?.catch?.(() => {}); } catch { /* geste trop ancien */ } }
     resolveUnlock();
     enter(750);
   };
@@ -1320,7 +1323,10 @@ if (!LITE) {
             col = col * sTrans + sIn;
           }
         }
-        gl_FragColor = vec4(col, sceneCol.a);
+        // Garde-fou : un pixel invalide (NaN) ou démesuré ne doit jamais
+        // passer au halo (il s'y étale en tache blanche d'une image).
+        if (col.r != col.r || col.g != col.g || col.b != col.b) col = vec3(0.0);
+        gl_FragColor = vec4(min(col, vec3(48.0)), sceneCol.a);
       }`,
   };
   fogPass = new ShaderPass(VolumetricFogShader);
@@ -1337,6 +1343,13 @@ await bootYield();
 let bloomPass = null;
 if (Q.bloom) {
   bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.55, 0.82);
+  // FLASHS BLANCS : un seul pixel aberrant (reflet spéculaire extrême du sol
+  // verni ou de l'eau, NaN d'un effet) était étalé par le halo sur une large
+  // tache blanche, le temps d'une image. Le filtre d'entrée du halo écarte les
+  // NaN et plafonne l'intensité.
+  { const m = bloomPass.materialHighPassFilter;
+    m.fragmentShader = m.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv );\n\t\t\tif ( texel.r != texel.r || texel.g != texel.g || texel.b != texel.b ) texel = vec4( 0.0 );\n\t\t\ttexel.rgb = clamp( texel.rgb, 0.0, 8.0 );');
+    m.needsUpdate = true; }
   composer.addPass(bloomPass);
 }
 composer.addPass(new OutputPass());
@@ -10869,6 +10882,11 @@ function reveal() {
 document.querySelector('#close').onclick = () => { panel.style.display = 'none'; };
 document.addEventListener('keydown', (e) => {
   keys[e.code] = true;
+  // Pas encore de souris verrouillée (geste d'entrée trop ancien, retour de
+  // menu…) : la première touche de jeu la prend, sans clic.
+  if (started && !e.repeat && !document.pointerLockElement && !lockRefused && !freeMouse() && !/^(Escape|Tab|F\d+|Meta|Alt|Control)/.test(e.code) && !typingIn(e) && matchMedia('(pointer:fine)').matches && panel.style.display !== 'block') {
+    try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch { /* refusé */ }
+  }
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.code === 'KeyE' && !e.repeat) { if (panel.style.display === 'block') panel.style.display = 'none'; else pressPrompt(); }
   if (e.code === 'Escape') panel.style.display = 'none';
