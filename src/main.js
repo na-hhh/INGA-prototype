@@ -2319,6 +2319,15 @@ for (const sx of [-1, 1]) {
     const ln = new THREE.Mesh(new THREE.BoxGeometry(L - 0.4, 0.02, 0.03), corrGlow.line);
     ln.position.set(xm, 0.012, CORR.z0 + 0.04); scene.add(ln);
   }
+  // Comme les niches de l'entrée : deux tablettes de béton qui sortent du
+  // mur sud, un vase de grès sur chacune, un trait de lumière chaude dessous.
+  for (const [f, vase] of [[0.3, sx < 0 ? 'ceramic_vase_04' : 'ceramic_vase_02'], [0.72, 'ceramic_vase_03']]) {
+    const lx = sx * (xa + L * f), lz = CORR.z0 + 0.14;
+    box(1.1, 0.07, 0.28, lx, 1.05, lz, hallConcrete);
+    const under = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.012, 0.02), corrGlow.line);
+    under.position.set(lx, 1.01, lz + 0.11); scene.add(under);
+    placeProp(vase, 0, lx + 0.18, 1.085, lz, { rot: f * 7, scale: 1.05 });
+  }
 }
 
 // North wall replaced by a floor-to-ceiling glass bay (see "Baie vitrée"):
@@ -5089,7 +5098,7 @@ function buildRoom(R, opt) {
     for (const zc of cuts) for (let k = 0; k < opt.ivy; k++) {
       const u = 1.5 + Math.random() * (W - 3);
       if (Math.abs(zc - cz) < D * 0.2 && Math.random() < 0.6) continue;
-      HANG_ANCHORS.push({ x: wx(u), z: zc, y: H, width: 0.8 + Math.random() * 1.0, len: 0.7 + Math.random() * 1.3, dens: 0.75 + Math.random() * 0.3, grown: true });
+      HANG_ANCHORS.push({ x: wx(u), z: zc, y: H, width: 0.8 + Math.random() * 1.0, len: 0.6 + Math.random() * 0.9, dens: 0.75 + Math.random() * 0.3, grown: true });
     }
   }
   // La baie (mur du fond) : verre du sol au plafond, montants d'acier, seuil.
@@ -5592,7 +5601,7 @@ await bootYield();
     // Touffes fournies (pothos, perles, baies), semées irrégulièrement.
     // Couloirs : des rideaux de lierre tombent des fentes, au-dessus du ruisseau
     // (jamais sur le passage).
-    for (const sx of [-1, 1]) for (let k = 0; k < 5; k++) HANG_ANCHORS.push({ x: sx * (outerX + HALL.wallT / 2 + 1.3 + k * 2.7 + R() * 0.5), z: CORR.z1 - 0.22, y: CORR.height, width: 0.9 + R() * 0.8, len: 0.8 + R() * 1.1, dens: 0.8 + R() * 0.3, grown: true });
+    for (const sx of [-1, 1]) for (let k = 0; k < 5; k++) HANG_ANCHORS.push({ x: sx * (outerX + HALL.wallT / 2 + 1.3 + k * 2.7 + R() * 0.5), z: CORR.z1 - 0.2, y: CORR.height, width: 0.8 + R() * 0.7, len: 0.45 + R() * 0.55, dens: 0.8 + R() * 0.3, grown: true });
     for (let k = 0; k < 6; k++) HANG_ANCHORS.push({ x: ENTRY.x0 + 0.4 + R() * 1.2, z: ENTRY.z0 + 1 + R() * (eL - 2), y: ENTRY.ceil, rot: Math.PI / 2 + (R() - 0.5), width: 0.9 + R() * 1.0, len: 0.7 + R() * 0.6, dens: 0.8 + R() * 0.4, grown: true });
   }
 
