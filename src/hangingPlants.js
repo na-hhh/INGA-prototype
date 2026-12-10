@@ -141,7 +141,9 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
     // fleurie (rangs négatifs, toujours visibles).
     const pre = a.grown ? -2 : 0, delay = pre + rnd() * 0.12;
     const g0 = (f) => delay + f * 0.72; // rang de croissance le long d'une tige
-    const flower = (p, hang, ph) => { if (rnd() < 0.6) flowers.push({ p, hang, phase: ph, grow: pre + 0.84 + rnd() * 0.14, size: 0.035 + rnd() * 0.025, col: (rnd() * 4) | 0, yaw: rnd() * 6.28 }); };
+    // Moins de fleurs qu'avant (galerie plus sobre, moins à dessiner) : la
+    // mousse et le feuillage dominent, quelques fleurs ponctuent.
+    const flower = (p, hang, ph) => { if (rnd() < (lite ? 0.1 : 0.22)) flowers.push({ p, hang, phase: ph, grow: pre + 0.84 + rnd() * 0.14, size: 0.035 + rnd() * 0.025, col: (rnd() * 4) | 0, yaw: rnd() * 6.28 }); };
     const leaf = (p, size, hang, ph, gr, tilt = 0.5 + rnd() * 0.6, yaw = rnd() * Math.PI * 2) => leaves.push({ p, size, yaw, tilt, hang, phase: ph, grow: gr });
     // Grappe de baies (rouges, orangées ou blanches) qui pendent d'un nœud.
     const berries = (p, hang, ph, gr) => {

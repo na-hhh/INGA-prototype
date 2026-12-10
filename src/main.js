@@ -1939,6 +1939,9 @@ const ENTRY = { x0: -2.7, x1: 2.7, z0: -17.6, z1: HALL.doorZ - HALL.wallT, ceil:
 // Bridge decks: walking out of the water you can't pass through them.
 await bootYield();
 const BRIDGE_DECKS = [];
+// Coussins de mousse posés sur le béton (bords des canaux, pied de la baie) :
+// [x0, x1, z0, z1] — on y marche en entendant la mousse.
+const MOSS_PADS = [];
 // The small brutalist bridge over it on the central path.
 await bootYield();
 const MIDBRIDGE = { half: 1.3, z0: CROSS.z0 - 0.32, z1: CROSS.z1 + 0.32, top: 0.07 };
@@ -2691,10 +2694,19 @@ await bootYield();
 // crosses the north canal on a thin slab, passes under the glass bay and
 // carries on across the terrace around the big column.
 await bootYield();
-const LOUNGE = { x0: -(13.5 - 0.88 - 1.8), x1: -3.85, z0: (-4.85 + 0.88) + 2.2, z1: 18.4 + 0.46 + 9 - 1.95 };
+// x1 : la mousse gagne la galerie — sa lisière avance en langues
+// irrégulières jusqu'à ~1 m de l'axe (voir loungeEdgeX).
+const LOUNGE = { x0: -(13.5 - 0.88 - 1.8), x1: -0.7, z0: (-4.85 + 0.88) + 2.2, z1: 18.4 + 0.46 + 9 - 1.95 };
+// La lisière est du tapis de mousse : de grandes langues qui avancent vers
+// le centre (jusqu'à x ≈ −1), et des baies où le béton reprend (x ≈ −3,6).
+function loungeEdgeX(z) {
+  const a = rockFbm(z * 0.31 + 47, 1.3), b = rockFbm(z * 0.9 + 5, 2.7);
+  const t = Math.min(1, Math.max(0, (a - 0.3) / 0.36));
+  return -3.9 + 3.0 * t * t * (3 - 2 * t) + 0.25 * (b - 0.5);
+}
 function loungeFade(x, z) {
   const dW = x - (LOUNGE.x0 + 0.5 * Math.max(0, rockFbm(z * 0.27 + 61, 5.1) - 0.3));
-  const dE = (LOUNGE.x1 - 0.1 - 1.2 * Math.max(0, rockFbm(z * 0.3 + 47, 1.3) - 0.32)) - x;
+  const dE = loungeEdgeX(z) - x;
   const dS = z - (LOUNGE.z0 + 0.8 * Math.max(0, rockFbm(x * 0.35 + 22, 9) - 0.3));
   const dN = LOUNGE.z1 - 0.6 * Math.max(0, rockFbm(x * 0.35 + 6, 7) - 0.3) - z;
   // (le canal du milieu n'existe plus : la mousse est d'un seul tenant)
@@ -3074,9 +3086,11 @@ await bootYield();
     const lounge = sideSign < 0;
     const hf = lounge ? loungeHeight : rockHeight;
     const dLen = lounge ? LOUNGE.z1 - LOUNGE.z0 : stripD;
-    const geo = new THREE.PlaneGeometry(stripW, dLen, segX, Math.round(segZ * dLen / stripD));
+    // (le tapis du salon s'étend jusqu'à x = LOUNGE.x1 : même densité de maille)
+    const sw = lounge ? LOUNGE.x1 - LOUNGE.x0 + 0.2 : stripW;
+    const geo = new THREE.PlaneGeometry(sw, dLen, Math.round(segX * sw / stripW), Math.round(segZ * dLen / stripD));
     geo.rotateX(-Math.PI / 2);
-    const cx = sideSign * (PATH_HALF + stripW / 2);
+    const cx = lounge ? (LOUNGE.x0 - 0.1 + LOUNGE.x1 + 0.1) / 2 : sideSign * (PATH_HALF + stripW / 2);
     const czm = lounge ? (LOUNGE.z0 + LOUNGE.z1) / 2 : (ISLAND.z0 + ISLAND.z1) / 2;
     const pos = geo.attributes.position;
     const uvA = geo.attributes.uv;
@@ -6110,6 +6124,58 @@ await bootYield();
     // Collée au pilier : l'ombre du pilier la noircissait (biais d'ombre).
     skin.receiveShadow = false;
     scene.add(skin);
+  }
+  // La mousse gagne la galerie : des coussins plats, en relief, qui
+  // longent le bord intérieur des canaux (côté est et pied de la baie), par
+  // endroits, en laissant libres les plateformes des œuvres et les passages.
+  if (hallMossMat) {
+    const gs = [], c = new THREE.Color(), deep = new THREE.Color(1.35, 0.82, 0.48), bright = new THREE.Color(2.2, 1.3, 0.75);
+    const blocked = (x, z) => BRIDGE_DECKS.some(([a0, a1, b0, b1]) => x > a0 - 0.5 && x < a1 + 0.5 && z > b0 - 0.5 && z < b1 + 0.5)
+      || (z > CORR.z0 - 0.6 && z < CORR.z1 + 0.6 && Math.abs(x) > CHANNEL.ix1 - 1.2) // bouches des couloirs
+      || (Math.abs(x) < DOOR_HALF + 0.8 && z > CHANNEL.iz1 - 1.6) // la porte de la baie
+      || loungeHeight(x, z) > 0.01;
+    // Une bande continue le long d'un bord : sa largeur ondule (de rien à
+    // ~1,3 m là où la mousse prospère), son profil est un coussin bombé au
+    // bord fondu, granuleux. Les trous laissent le béton reparaître.
+    const band = (ax, az, bx, bz, nx, nz) => {
+      const L = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / L, tz = (bz - az) / L;
+      const NU = Math.ceil(L / 0.09), NV = 7, pos = [], col = [], uv = [], idx = [];
+      const width = (u) => { const x = ax + tx * u, z = az + tz * u; const g = rockFbm(x * 0.33 + 11, z * 0.33 + 3) * 0.75 + rockFbm(x * 1.1, z * 1.1 + 7) * 0.25; return blocked(x + nx * 0.3, z + nz * 0.3) ? 0 : Math.max(0, (g - 0.4) * 3.4); };
+      const W = []; for (let i = 0; i <= NU; i++) W.push(width(i * L / NU));
+      // (un léger lissage : pas de marches entre deux pas voisins)
+      const Ws = W.map((w, i) => (W[Math.max(0, i - 1)] + 2 * w + W[Math.min(NU, i + 1)]) / 4);
+      for (let i = 0; i <= NU; i++) {
+        const u = i * L / NU, w = Ws[i];
+        for (let j = 0; j <= NV; j++) {
+          const v = j / NV, off = 0.1 + v * w, x = ax + tx * u + nx * off, z = az + tz * u + nz * off;
+          const prof = Math.pow(Math.sin(Math.PI * Math.min(1, v * 1.15)), 0.7) * Math.min(1, w / 0.35);
+          const y = -0.01 + prof * (0.028 + 0.03 * rockFbm(x * 2.6, z * 2.6 + 9)) + 0.006 * (rockFbm(x * 9, z * 9) - 0.5) * prof;
+          pos.push(x, y, z); uv.push(x * 0.85, z * 0.85);
+          c.copy(deep).lerp(bright, rockFbm(x * 0.9, z * 0.9 + 17)).multiplyScalar(3.6 * (0.85 + 0.1 * prof));
+          col.push(c.r, c.g, c.b);
+        }
+        if (w > 0.08) MOSS_PADS.push([Math.min(ax + tx * u + nx * 0.1, ax + tx * u + nx * (0.1 + w)) - 0.05, Math.max(ax + tx * u + nx * 0.1, ax + tx * u + nx * (0.1 + w)) + 0.05, Math.min(az + tz * u + nz * 0.1, az + tz * u + nz * (0.1 + w)) - 0.05, Math.max(az + tz * u + nz * 0.1, az + tz * u + nz * (0.1 + w)) + 0.05]);
+      }
+      for (let i = 0; i < NU; i++) {
+        if (Ws[i] < 0.06 && Ws[i + 1] < 0.06) continue;
+        for (let j = 0; j < NV; j++) { const a = i * (NV + 1) + j, b = a + NV + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+      }
+      if (!idx.length) return;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setAttribute('moss', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(1), 1));
+      g.setIndex(idx); g.computeVertexNormals();
+      // (normales tournées vers le haut : l'ordre des sommets dépend du sens du bord)
+      { const n = g.attributes.normal; let up = 0; for (let i = 0; i < n.count; i++) up += n.getY(i); if (up < 0) { const ix = g.index.array; for (let k = 0; k < ix.length; k += 3) { const t = ix[k + 1]; ix[k + 1] = ix[k + 2]; ix[k + 2] = t; } g.computeVertexNormals(); } }
+      gs.push(g);
+    };
+    band(CHANNEL.ix1, CHANNEL.iz0 + 0.3, CHANNEL.ix1, CHANNEL.iz1 - 0.3, -1, 0); // bord est
+    band(0.6, CHANNEL.iz1, CHANNEL.ix1 - 0.3, CHANNEL.iz1, 0, -1); // pied de la baie (est)
+    band(LOUNGE.x0, CHANNEL.iz1, -0.6, CHANNEL.iz1, 0, -1); // pied de la baie (ouest)
+    band(3.2, CHANNEL.iz0, CHANNEL.ix1 - 0.3, CHANNEL.iz0, 0, 1); // bord sud, à l'est de l'entrée
+    if (gs.length) { const m = new THREE.Mesh(mergeGeometries(gs), hallMossMat); m.receiveShadow = true; scene.add(m); }
   }
   // La mousse gagne aussi la margelle des ruisseaux des couloirs : des
   // coussins plats, par endroits, qui débordent un peu vers l'eau.
@@ -10728,6 +10794,7 @@ function hallGround(x, z) {
   if (inCanal) return { y: CANAL_BED_Y + 0.04, surface: 'water' };
   const h = loungeHeight(x, z);
   if (h > 0.015) return { y: ROCK_BASE_Y + h, surface: 'moss' };
+  for (const [a0, a1, b0, b1] of MOSS_PADS) if (x > a0 && x < a1 && z > b0 && z < b1) return { y: 0.02, surface: 'moss' };
   return { y: 0, surface: 'stone' };
 }
 // Distance from (x, z) to the pivoting door leaf (a segment through the pivot).
