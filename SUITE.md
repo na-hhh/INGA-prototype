@@ -5,6 +5,26 @@ Dernière session : 22 novembre 2026. Prochaine étape : la 3 (textures en relie
 NAS d'une amie : il ne se met à jour que lorsqu'elle le reconstruit depuis
 `main` (l'action GitHub « Deploy » échoue faute de secrets Tailscale).
 
+## Session du 10 décembre 2026
+
+- Œuvres : catalogue src/oeuvres.json, photos redressées + relief (hauts/bas),
+  brillance, ombre des creux, loupe de détail (meta.json). Dondotto seul sur
+  le mur est, N°117 + bleu sur le mur ouest, IMG_0887 en salle papier
+  (au bout du couloir ouest, présentoir). Sous chaque œuvre au mur, une
+  plateforme de béton au-dessus du canal.
+- Vue : avatar-antenne bleu (3ᵉ personne) ; devant une œuvre, zone
+  spectateur (cadrage idéal, avatar effacé) puis première personne de près
+  — mélange selon la seule position (viewBegin / viewEnd).
+- Sol : canal transversal du milieu retiré (NO_CROSS) ; eau non
+  franchissable sauf ponts/plateformes ; canal nord prolongé sur le balcon
+  (rigole x = -10) jusqu'à une cascade dans le vide.
+- Chargement : accueil sans calcul, écran de chargement réel, autotest de
+  qualité (calibrate), éclairage en boucle (compilation 1ʳᵉ visite ~92 s →
+  ~21 s), préchargement pendant l'accueil, roches/textures livrées.
+- À FAIRE : réduire encore la 1ʳᵉ compilation ; retirer complètement béton /
+  fumée de l'édition publique ; refaire l'entrée ; vraies dimensions,
+  textes, titres, photo originale d'IMG_0887 ; tester sur téléphone.
+
 ## Édition publique — FAITE le 5 décembre 2026 (sur inga-lele-dev, pas encore sur main)
 
 - Règle des branches : `main` = site public (galerie seule, aucun réglage),

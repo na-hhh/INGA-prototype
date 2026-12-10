@@ -1888,13 +1888,12 @@ const PAPER = (() => {
   const Z0 = CORR.zc - 7, Z1 = CORR.zc + 7, H = 6.2, T = 0.3;
   return { X0, X1, Z0, Z1, H, T, cx: (X0 + X1) / 2, cz: (Z0 + Z1) / 2, stands: [] };
 })();
-// Cross canal: the stream also runs straight across the middle of the
-// hall, joining the west and east canals (same width as the ring).
-await bootYield();
-const CROSS = (() => {
-  const zc = (HALL.doorZ + HALL.north) / 2;
-  return { zc, z0: zc - HALL.channel / 2, z1: zc + HALL.channel / 2 };
-})();
+// Le canal transversal (au milieu du hall) est retiré : le sol est d'un seul
+// tenant d'un mur à l'autre. CROSS reste défini, plat, au bord nord du sol
+// (là où le canal du nord passe déjà), pour que tout ce qui s'y référait
+// se replie sans rien construire au milieu.
+const NO_CROSS = true;
+const CROSS = { zc: HALL.north - HALL.channel, z0: HALL.north - HALL.channel, z1: HALL.north - HALL.channel };
 await bootYield();
 // ---- Le seuil (entry) ----
 // A long, calm threshold before the hall: deposit (bench, linen, shoes),
@@ -2259,7 +2258,7 @@ const floorCenterZ = (CHANNEL.iz0 + CHANNEL.iz1) / 2;
 await bootYield();
 const gravelBedMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#4a4843', 14), roughness: 1 });
 box(floorW, 0.1, CROSS.z0 - CHANNEL.iz0, 0, -0.17, (CHANNEL.iz0 + CROSS.z0) / 2, gravelBedMat, false);
-box(floorW, 0.1, CHANNEL.iz1 - CROSS.z1, 0, -0.17, (CROSS.z1 + CHANNEL.iz1) / 2, gravelBedMat, false);
+if (!NO_CROSS) box(floorW, 0.1, CHANNEL.iz1 - CROSS.z1, 0, -0.17, (CROSS.z1 + CHANNEL.iz1) / 2, gravelBedMat, false);
 
 // Sol de béton coulé d'un seul tenant : aucune dalle, aucun joint (une seule
 // pièce de part et d'autre du canal transversal).
@@ -2531,7 +2530,7 @@ function rockFade(x, z) {
   const dS = z - (ISLAND.z0 + 0.9 * Math.max(0, rockFbm(ax * 0.35 + 2, 9) - 0.3));
   const dN = ISLAND.z1 - 0.9 * Math.max(0, rockFbm(ax * 0.35 + 6, 4) - 0.3) - z;
   // Keep clear of the cross canal (and its coping), with a soft wobble.
-  const dX = Math.abs(z - CROSS.zc) - (HALL.channel / 2 + 0.34 + 0.6 * Math.max(0, rockFbm(ax * 0.4 + 12, 3) - 0.35));
+  const dX = NO_CROSS ? 9 : Math.abs(z - CROSS.zc) - (HALL.channel / 2 + 0.34 + 0.6 * Math.max(0, rockFbm(ax * 0.4 + 12, 3) - 0.35));
   const d = Math.min(dPath, dOut, dS, dN, dX);
   if (d <= 0) return 0;
   return Math.sin(Math.min(1, d / 1.3) * Math.PI / 2);
@@ -3818,7 +3817,7 @@ function canalStrips(segPerM = 1.2) {
   strip(CHANNEL.x0, CHANNEL.x1, CHANNEL.iz1, CHANNEL.z1);
   strip(CHANNEL.x0, CHANNEL.ix0, CHANNEL.iz0, CHANNEL.iz1);
   strip(CHANNEL.ix1, CHANNEL.x1, CHANNEL.iz0, CHANNEL.iz1);
-  strip(CHANNEL.ix0, CHANNEL.ix1, CROSS.z0, CROSS.z1);
+  if (!NO_CROSS) strip(CHANNEL.ix0, CHANNEL.ix1, CROSS.z0, CROSS.z1);
   return mergeGeometries(parts);
 }
 await bootYield();
@@ -3844,14 +3843,15 @@ await bootYield();
   await bootYield();
   box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CHANNEL.iz1 + sd / 2, sideMat, false);
   await bootYield();
-  for (const [za, zb] of [[CHANNEL.iz0, CROSS.z0], [CROSS.z1, CHANNEL.iz1]]) {
+  for (const [za, zb] of NO_CROSS ? [[CHANNEL.iz0, CHANNEL.iz1]] : [[CHANNEL.iz0, CROSS.z0], [CROSS.z1, CHANNEL.iz1]]) {
     box(sd, h, zb - za, CHANNEL.ix0 - sd / 2, ym, (za + zb) / 2, sideMat, false);
     box(sd, h, zb - za, CHANNEL.ix1 + sd / 2, ym, (za + zb) / 2, sideMat, false);
   }
   await bootYield();
-  box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CROSS.z0 - sd / 2, sideMat, false);
-  await bootYield();
-  box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CROSS.z1 + sd / 2, sideMat, false);
+  if (!NO_CROSS) {
+    box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CROSS.z0 - sd / 2, sideMat, false);
+    box(CHANNEL.ix1 - CHANNEL.ix0, h, sd, 0, ym, CROSS.z1 + sd / 2, sideMat, false);
+  }
 }
 await bootYield();
 const bed = new THREE.Mesh(canalStrips(0.6), bedMat);
@@ -3955,7 +3955,7 @@ function twinBridge({ x0, x1, z0, z1, walk = 'z', supports, top = 0.07, shift = 
 }
 // Petit pont sur le canal transversal : la même famille que celui de
 // l'entrée (deux tabliers décalés).
-twinBridge({ x0: -MIDBRIDGE.half, x1: MIDBRIDGE.half, z0: MIDBRIDGE.z0, z1: MIDBRIDGE.z1, walk: 'z', supports: [CROSS.z0 + 0.1, CROSS.z1 - 0.1], top: MIDBRIDGE.top });
+if (!NO_CROSS) twinBridge({ x0: -MIDBRIDGE.half, x1: MIDBRIDGE.half, z0: MIDBRIDGE.z0, z1: MIDBRIDGE.z1, walk: 'z', supports: [CROSS.z0 + 0.1, CROSS.z1 - 0.1], top: MIDBRIDGE.top });
 // Stone coping between the marble floor and the water: a thin, slightly
 // raised band of warm stone with a fine overflow slot running along it
 // (it catches the water before it can spill onto the floor).
@@ -3990,9 +3990,8 @@ await bootYield();
   await bootYield();
   band(ix0, ix1, iz0, iz0 + W); await bootYield(); band(ix0, ix1, iz1 - W, iz1);
   await bootYield();
-  band(ix0, ix1, cz0 - W, cz0); await bootYield(); band(ix0, ix1, cz1, cz1 + W);
-  await bootYield();
-  for (const [za, zb] of [[iz0 + W, cz0 - W], [cz1 + W, iz1 - W]]) { band(ix0, ix0 + W, za, zb); band(ix1 - W, ix1, za, zb); }
+  if (!NO_CROSS) { band(ix0, ix1, cz0 - W, cz0); band(ix0, ix1, cz1, cz1 + W); }
+  for (const [za, zb] of NO_CROSS ? [[iz0 + W, iz1 - W]] : [[iz0 + W, cz0 - W], [cz1 + W, iz1 - W]]) { band(ix0, ix0 + W, za, zb); band(ix1 - W, ix1, za, zb); }
   await bootYield();
   const o = 0.035;
   await bootYield();
@@ -5231,6 +5230,17 @@ function hangPainting(o) {
 }
 await bootYield();
 for (const o of OEUVRES) if (o.mur === 'est' || o.mur === 'ouest') hangPainting(o);
+// Sous chaque œuvre au mur, le sol s'avance : une plateforme de béton, de
+// plain-pied et aussi large que l'œuvre, passe au-dessus du canal jusqu'au
+// mur (l'eau continue dessous). On vient tout près de la toile.
+for (const p of artPieces) {
+  const bw = Math.max(2.4, p.w + 0.6), z = p.mesh.position.z;
+  const x0 = p.side > 0 ? CHANNEL.ix1 - 0.05 : CHANNEL.x0 + 0.02, x1 = p.side > 0 ? CHANNEL.x1 - 0.02 : CHANNEL.ix0 + 0.05;
+  const T = 0.22;
+  box(x1 - x0, T, bw, (x0 + x1) / 2, -T / 2, z, hallFloorMat);
+  box(x1 - x0 - 0.06, 0.03, bw - 0.06, (x0 + x1) / 2, -T - 0.015, z, bedMat, false); // dessous sombre (joint d'ombre)
+  BRIDGE_DECKS.push([x0, x1, z - bw / 2, z + bw / 2, 0]);
+}
 
 await bootYield();
 // ---- Spots des œuvres ----
@@ -5366,6 +5376,35 @@ const BAL = {
   z1: HALL.north + HALL.wallT + TERRACE.depth,
   halfW: HALL.x + HALL.wallT,
 };
+// Le canal du nord se prolonge sous la baie, traverse le balcon dans une
+// rigole de béton et se déverse dans le vide : une cascade qui tombe vers le
+// ciel en s'effilochant.
+const RUNNEL = { x: -10, w: 0.56 };
+{
+  const { x, w } = RUNNEL, za = HALL.north, zb = BAL.z1, L = zb - za;
+  for (const sx of [-1, 1]) box(0.08, 0.12, L, x + sx * (w / 2 + 0.04), 0.06, za + L / 2, hallConcrete);
+  box(w, 0.02, L, x, 0.005, za + L / 2, bedMat, false);
+  const wm = new THREE.Mesh(new THREE.PlaneGeometry(w, L).rotateX(-Math.PI / 2), canalWaterMat);
+  wm.position.set(x, 0.07, za + L / 2); wm.renderOrder = 1;
+  scene.add(wm);
+  const fallMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: canalLifeUniforms.uTime }, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; vec3 p = position; p.x *= 1.0 + (1.0 - uv.y) * 1.6; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }',
+    fragmentShader: `uniform float uTime; varying vec2 vUv;
+      float h(float n) { return fract(sin(n) * 43758.5453); }
+      void main() {
+        float x = vUv.x * 14.0, col = floor(x), fx = fract(x);
+        float speed = 0.55 + 0.45 * h(col);
+        float streak = smoothstep(0.5, 0.0, abs(fx - 0.5)) * (0.55 + 0.45 * sin((vUv.y * 9.0 + uTime * 6.0 * speed) + h(col) * 6.28));
+        float fade = smoothstep(0.0, 0.55, vUv.y) * (1.0 - smoothstep(0.92, 1.0, vUv.y) * 0.3);
+        float edge = smoothstep(0.0, 0.15, vUv.x) * smoothstep(1.0, 0.85, vUv.x);
+        gl_FragColor = vec4(vec3(0.86, 0.93, 0.98), (0.12 + 0.5 * streak) * fade * edge);
+      }`,
+  });
+  const fall = new THREE.Mesh(new THREE.PlaneGeometry(w, 34), fallMat);
+  fall.position.set(x, 0.07 - 17, zb + 0.06); fall.renderOrder = 2;
+  scene.add(fall);
+}
 // Glass bay after the reference photo: very large panes, slender dark steel
 // mullions (6 cm face, 16 cm deep), a single broader transom at sill/rail
 // height, thin head and floor frames. Five 4.8 m bays; the centre bay holds
@@ -9714,7 +9753,7 @@ await bootYield();
   alongX(iz1 - IN, GAP, ix1 - 0.3, [], [0, 1], LIT2);
   // Le ruisseau du milieu : seulement sur son bord côté baie.
   await bootYield();
-  alongX(CROSS.z1 + IN, ix0 + 0.05, ix1 - 0.05, [], [0, -1]); // vers le ruisseau du milieu
+  if (!NO_CROSS) alongX(CROSS.z1 + IN, ix0 + 0.05, ix1 - 0.05, [], [0, -1]); // vers le ruisseau du milieu
   // Le balcon : un banc de béton (un simple parallélépipède, comme celui de
   // la galerie) et un lampadaire — un fût de béton fin, une tête plate dont le
   // dessous s'allume en néon. Sur le même circuit que les néons.
@@ -10370,7 +10409,8 @@ function hallGround(x, z) {
   if (z > CORR.z0 && z < CORR.z1 && ax > CHANNEL.ix1 - 0.1) return { y: ax <= HALL.x ? 0.07 : 0, surface: 'stone' };
   if (z <= HALL.doorZ - 0.6) return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
   // Bridge decks first: exactly where the concrete is, you stand on it.
-  for (const [a0, a1, b0, b1, top] of BRIDGE_DECKS) if (x >= a0 && x <= a1 && z >= b0 && z <= b1) return { y: top, surface: 'stone' };
+  // (5 cm de tolérance : la fente entre les deux tabliers d'un pont se franchit)
+  for (const [a0, a1, b0, b1, top] of BRIDGE_DECKS) if (x >= a0 - 0.05 && x <= a1 + 0.05 && z >= b0 - 0.05 && z <= b1 + 0.05) return { y: top, surface: 'stone' };
   // Beyond the glass: the terrace slab (with the moss lounge on it).
   if (z > HALL.north + 0.05) {
     const ht = loungeHeight(x, z);
@@ -10421,7 +10461,10 @@ function canOccupy(x, z, free = false) {
   const inIsland = ax > PATH_HALF - m && ax < ISLAND.x1 + m && z > ISLAND.z0 - m && z < ISLAND.z1 + m;
   // The whole interior is walkable now: marble, moss islands, and the canal
   // itself (you wade in it), right up to the walls and the glass.
+  // L'eau des canaux ne se traverse plus : on passe par les ponts (devant
+  // chaque œuvre, à l'entrée).
   const onFloor = ax <= HALL.x - 0.3 && z >= HALL.doorZ + 0.3 && z <= HALL.north - 0.1
+    && (free || hallGround(x, z).surface !== 'water')
     && (free || !HALL_OBSTACLES.some(([a0, a1, b0, b1, top]) => top === undefined && x > a0 && x < a1 && z > b0 && z < b1));
   // Through the open sliding door and out onto the balcony.
   const onDoor = door.angle > DOOR_OPEN_ANGLE * 0.35 && ax <= DOOR_HALF - 0.3 && z >= WALK.floorZMax - 0.2 && z <= BAL.z0 + 0.2
@@ -12159,7 +12202,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -12210,10 +12253,15 @@ const antenna = (() => {
   const stemMat = glowMat(`void main() {
       float fr = pow(1.0 - abs(dot(vN, vV)), 1.6);
       float flick = 0.82 + 0.18 * sin(vY * 47.0 - uTime * 11.0) * sin(vY * 13.0 + uTime * 3.7);
-      float pulse = smoothstep(0.9, 1.0, fract(vY * 0.55 - uTime * 0.45));
+      // Un fluide d'énergie monte de la terre, un autre descend du ciel : deux
+      // trains d'ondes qui se croisent dans la tige, ondulants.
+      float w = 0.08 * sin(vY * 9.0 + uTime * 2.3);
+      float up = exp(-pow((fract(vY * 0.85 - uTime * 0.62 + w) - 0.5) * 7.0, 2.0));
+      float dn = exp(-pow((fract(vY * 0.7 + uTime * 0.8 - w + 0.37) - 0.5) * 8.0, 2.0));
+      float pulse = up;
       // Bleu électrique : plus profond au pied, plus vif vers la tête.
       vec3 col = mix(vec3(0.03, 0.28, 1.0), vec3(0.12, 0.6, 1.0), smoothstep(0.0, uH, vY));
-      gl_FragColor = vec4(col * (0.9 + 2.4 * fr) * flick + vec3(0.3, 0.75, 1.0) * pulse * 2.2, (0.4 + 0.6 * fr) * uOpacity);
+      gl_FragColor = vec4(col * (0.9 + 2.4 * fr) * flick + vec3(0.3, 0.85, 1.0) * up * 2.0 + vec3(0.55, 0.45, 1.0) * dn * 1.8, (0.4 + 0.6 * fr + 0.3 * (up + dn)) * uOpacity);
     }`);
   const headMat = glowMat(`void main() {
       float fr = pow(1.0 - abs(dot(vN, vV)), 2.0);
@@ -12223,13 +12271,15 @@ const antenna = (() => {
   // Le fil vers le ciel : de plus en plus ténu en montant, des impulsions.
   const skyMat = glowMat(`void main() {
       float h = (vY - uH) / 9.0;
-      float pulse = smoothstep(0.85, 1.0, fract(h * 2.2 - uTime * 0.35));
-      float a = (1.0 - smoothstep(0.0, 1.0, h)) * (0.18 + 0.6 * pulse);
+      // Le lien au ciel : presque invisible, seules des gouttes d'énergie qui
+      // descendent vers la tête le trahissent.
+      float pulse = exp(-pow((fract(h * 3.0 + uTime * 0.5) - 0.5) * 9.0, 2.0));
+      float a = (1.0 - smoothstep(0.0, 0.8, h)) * (0.03 + 0.35 * pulse);
       gl_FragColor = vec4(vec3(0.1, 0.5, 1.0) * (1.1 + 1.6 * pulse), a * uOpacity);
     }`);
   const stemGeo = new THREE.CylinderGeometry(0.011, 0.028, H, 10, 24, true).translate(0, H / 2, 0);
   const headGeo = new THREE.SphereGeometry(HEAD, 24, 16).translate(0, H + HEAD * 0.9, 0);
-  const skyGeo = new THREE.CylinderGeometry(0.004, 0.006, 9, 6, 8, true).translate(0, H + HEAD * 1.8 + 4.5, 0);
+  const skyGeo = new THREE.CylinderGeometry(0.0025, 0.004, 9, 6, 8, true).translate(0, H + HEAD * 1.8 + 4.5, 0);
   const group = new THREE.Group();
   const stem = new THREE.Mesh(stemGeo, stemMat), head = new THREE.Mesh(headGeo, headMat), sky = new THREE.Mesh(skyGeo, skyMat);
   for (const m of [stem, head, sky]) { m.renderOrder = 3; m.frustumCulled = false; group.add(m); }
@@ -12297,8 +12347,10 @@ function viewBegin(dt) {
     if (along < 0.15) continue;
     const lat = Math.abs(dx * w.normal.z - dz * w.normal.x);
     const F = workFit(w);
-    const gate = sstep(w.w / 2 + 1.8, w.w / 2 + 0.3, lat);
-    const s = gate * sstep(F * 1.75 + 1.4, F * 1.2, along);
+    // Zone spectateur resserrée : bien en face, et pas trop loin (on en sort
+    // en quelques pas en arrière ou de côté).
+    const gate = sstep(w.w / 2 + 0.6, w.w / 2 - Math.min(0.6, w.w * 0.15), lat);
+    const s = gate * sstep(F * 1.3 + 0.5, F * 1.05, along);
     if (s <= 0.001) continue;
     f = Math.max(f, gate * sstep(Math.max(1.1, F * 0.62), Math.max(0.75, F * 0.4), along));
     _vP.copy(w.center).addScaledVector(w.normal, F);
@@ -12306,12 +12358,20 @@ function viewBegin(dt) {
     _vS.addScaledVector(_vP, s); _vT.addScaledVector(w.center, s); sw += s;
     if (s > sMax) { sMax = s; best = w; }
   }
-  const sE = sMax * (1 - f);
-  viewSt.s = sMax; viewSt.f = f; viewSt.sE = sE; viewSt.best = best;
+  // Les poids des zones, adoucis (ils restent fonction de la position, mais
+  // un pas ne fait jamais sauter la caméra).
+  const kz = viewSt.init ? 1 - Math.exp(-dt / 0.3) : 1;
+  viewSt.sS = (viewSt.sS ?? sMax) + (sMax - (viewSt.sS ?? sMax)) * kz;
+  viewSt.fS = (viewSt.fS ?? f) + (f - (viewSt.fS ?? f)) * kz;
+  const fz = viewSt.fS, sE = viewSt.sS * (1 - fz);
+  viewSt.s = sMax; viewSt.f = fz; viewSt.sE = sE; viewSt.best = best;
   // Derrière l'avatar : recule à l'horizontale, s'arrête avant les murs.
   const bx = Math.sin(yaw), bz = Math.cos(yaw);
   let dist = 3.1;
-  for (let d = 0.4; d <= 3.1; d += 0.3) if (!canOccupy(eye.x + bx * d, eye.z + bz * d, true)) { dist = Math.max(0.6, d - 0.45); break; }
+  for (let d = 0.3; d <= 3.1; d += 0.1) if (!canOccupy(eye.x + bx * d, eye.z + bz * d, true)) { dist = Math.max(0.6, d - 0.4); break; }
+  // Recul adouci : se rapproche vite devant un mur, repart lentement.
+  viewSt.dist = viewSt.init ? viewSt.dist + (dist - viewSt.dist) * (1 - Math.exp(-dt / (dist < viewSt.dist ? 0.06 : 0.45))) : dist;
+  dist = viewSt.dist;
   // Au-dessus de l'épaule droite : l'avatar à gauche du centre, la vue dégagée.
   const rx = Math.cos(yaw), rz = -Math.sin(yaw);
   let side = 0.5;
@@ -12324,15 +12384,16 @@ function viewBegin(dt) {
     _vC.lerp(_vS, sE);
     _vM.lookAt(_vS, _vT, _vUp); _vQs.setFromRotationMatrix(_vM).slerp(eyeQ, 0.12);
   }
-  _vC.lerp(eye, f);
+  _vC.lerp(eye, fz);
   const tq = sw > 0 ? eyeQ.clone().slerp(_vQs, sE) : eyeQ;
   if (!viewSt.init) { viewSt.pos.copy(_vC); viewSt.quat.copy(tq); viewSt.init = true; }
-  const k = 1 - Math.exp(-dt / 0.16);
-  viewSt.pos.lerp(_vC, k); viewSt.quat.slerp(tq, k);
+  // Position glissée, regard qui suit vite (la souris reste vive).
+  viewSt.pos.lerp(_vC, 1 - Math.exp(-dt / 0.13));
+  viewSt.quat.slerp(tq, 1 - Math.exp(-dt / 0.045));
   // L'avatar : visible derrière lui, il s'efface vers le spectateur et la
   // première personne (et si la caméra le frôle).
   const camD = Math.hypot(viewSt.pos.x - eye.x, viewSt.pos.z - eye.z);
-  const opacity = (1 - sE) * (1 - f) * sstep(0.5, 1.1, camD);
+  const opacity = (1 - sE) * (1 - fz) * sstep(0.5, 1.1, camD);
   antenna.update(dt, _vFeet.set(eye.x, eye.y - 1.58, eye.z), opacity, playerSpeed > 0.4 && grounded);
   camera.position.copy(viewSt.pos);
   camera.quaternion.copy(viewSt.quat);
