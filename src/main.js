@@ -5333,6 +5333,19 @@ await bootYield();
 const artBackMat = new THREE.MeshStandardMaterial({ color: '#3a352d', roughness: 0.95 });
 await bootYield();
 const artPieces = [];
+// Les toiles doivent paraître telles qu'elles sont : le rendu cinéma (ACES)
+// et les spots chauds poussaient les couleurs (trop vives, un peu jaunes).
+// Lumière propre faible, et la saturation de la photo légèrement retenue
+// avant l'éclairage pour compenser la courbe ACES.
+const ART_SELF = 0.1;
+function artTrue(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), diffuseColor.rgb, 0.84 );')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance = mix( vec3( dot( totalEmissiveRadiance, vec3( 0.2126, 0.7152, 0.0722 ) ) ), totalEmissiveRadiance, 0.84 );');
+  };
+  mat.customProgramCacheKey = () => 'inga-art-true';
+  return mat;
+}
 const artLoads = []; // l'écran de chargement attend les œuvres
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
@@ -5349,6 +5362,7 @@ function hangPainting(o) {
   band(2, (u, v) => [u, 1 - ev * (1 - v)]); // dessus
   band(3, (u, v) => [u, ev * v]); // dessous
   const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.72, metalness: 0 });
+  artTrue(mat);
   const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
   // LÉGER (téléphones, iPhone) : images allégées (1 536 px), pas de cartes de
   // brillance ni d'ombre — la mémoire d'un téléphone ne tiendrait pas les
@@ -5360,7 +5374,7 @@ function hangPainting(o) {
     // Un peu de lumière propre à la toile : ses couleurs restent celles de
     // la photo quelle que soit l'heure (le mur dans l'ombre, le rendu
     // cinéma, assombrissaient et brunissaient les tableaux).
-    mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.22;
+    mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF;
     mat.needsUpdate = true;
     done();
   }, undefined, done)));
@@ -5427,7 +5441,7 @@ await bootYield();
     const from = new THREE.Vector3(tx - side * off, HALL.wallTop - 0.45, tz);
     const target = new THREE.Vector3(tx, ty, tz);
     const d = from.distanceTo(target);
-    const sp = new THREE.SpotLight('#ffe4c4', 0, 0, Math.min(0.75, Math.atan(halfSize / d) * 1.25), 0.82, 2); // blanc chaud de musée (~3500 K)
+    const sp = new THREE.SpotLight('#fff0e0', 0, 0, Math.min(0.75, Math.atan(halfSize / d) * 1.25), 0.82, 2); // blanc chaud de musée (~3500 K)
     sp.position.copy(from);
     sp.target.position.copy(target);
     artLights.add(sp, sp.target);
@@ -5512,10 +5526,10 @@ await bootYield();
     const o = papers[i];
     if (!o) return;
     const ph = o.hauteur_m || o.hauteur_cm / 100, pw = ph * o.largeur_cm / o.hauteur_cm;
-    const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.85 });
+    const mat = artTrue(new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.85 }));
     const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
     const sfx = QUALITY === 'low' ? '-m' : '';
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.22; mat.needsUpdate = true; done(); }, undefined, done)));
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
     // La feuille, sur la face de la dalle tournée vers l'entrée (+x), 1,5 cm devant.
     const n = new THREE.Vector3(c, 0, -sn);
@@ -5526,7 +5540,7 @@ await bootYield();
     sh.castShadow = true; sh.receiveShadow = true;
     scene.add(sh);
     artPieces.push({ o, mesh: sh, w: pw, h: ph, side: -1, paper: true });
-    const sp = new THREE.SpotLight('#ffe4c4', 0, 0, 0.5, 0.85, 2);
+    const sp = new THREE.SpotLight('#fff0e0', 0, 0, 0.5, 0.85, 2);
     sp.position.set(sh.position.x + n.x * 2.4, H - 0.25, sh.position.z + n.z * 2.4); sp.target.position.copy(sh.position);
     scene.add(sp, sp.target);
     artSpots.push({ light: sp, base: 0.55 });
@@ -10170,8 +10184,8 @@ function worldStep(dt) {
   // la toile garde ses couleurs (sinon tout tirait vers le blanc), et la
   // lumière propre des toiles s'efface.
   const spotK = 0.9 - 0.3 * night;
-  for (const a of artSpots) a.light.intensity = 70 * a.base * WORLD.spotGain * spotK; // (visibles toujours : pas de recompilation)
-  for (const p of artPieces) (p.mesh.material[0] || p.mesh.material).emissiveIntensity = 0.22 * (1 - 0.75 * night);
+  for (const a of artSpots) a.light.intensity = 50 * a.base * WORLD.spotGain * spotK; // (visibles toujours : pas de recompilation)
+  for (const p of artPieces) (p.mesh.material[0] || p.mesh.material).emissiveIntensity = ART_SELF * (1 - 0.75 * night);
   sunDustStep();
 }
 // La boule du temps : maintenir E (ou le doigt sur le message) fait défiler

@@ -13,14 +13,14 @@
       "texte": "",
       "mur": "est",
       "z": 6.8,
-      "centre": 3.55,
+      "centre": 3.1,
       "relief": 1,
       "a_confirmer": [
         "dimensions",
         "technique",
         "annee"
       ],
-      "hauteur_m": 6
+      "hauteur_m": 5.1
     },
     {
       "id": "n117",
@@ -33,14 +33,14 @@
       "texte": "",
       "mur": "ouest",
       "z": 2.6,
-      "centre": 2.9,
+      "centre": 2.6,
       "relief": 1,
       "a_confirmer": [
         "dimensions",
         "technique",
         "annee"
       ],
-      "hauteur_m": 4.2
+      "hauteur_m": 3.6
     },
     {
       "id": "img-0866",
@@ -53,7 +53,7 @@
       "texte": "",
       "mur": "ouest",
       "z": 11.4,
-      "centre": 2.9,
+      "centre": 2.6,
       "relief": 1,
       "a_confirmer": [
         "titre",
@@ -61,7 +61,7 @@
         "technique",
         "annee"
       ],
-      "hauteur_m": 4.2
+      "hauteur_m": 3.6
     },
     {
       "id": "img-0887",
