@@ -306,3 +306,14 @@ body.public #hudNav, body.public #menuBtn, body.public #fps, body.public .arriva
 body.public .isw, body.public .im, body.public .hotbar { display: none !important; }
 #resume{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.97);z-index:15;padding:11px 20px;border-radius:24px;background:#1a1d1bc4;color:#f4f1ea;font:500 11px Inter,'DM Sans',sans-serif;letter-spacing:.16em;text-transform:uppercase;pointer-events:none;opacity:0;transition:opacity .35s,transform .35s;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 #resume.on{opacity:1;transform:translate(-50%,-50%) scale(1);transition-delay:.25s}
+
+/* ---- Chargement de la galerie (après la barre) ---------------------------- */
+#loader{margin-top:2.4em;width:min(320px,64vw);opacity:0;transform:translateY(6px);transition:opacity .45s ease .2s,transform .45s ease .2s;pointer-events:none}
+#intro.loading #loader{opacity:1;transform:none}
+#intro.loading #unlock{opacity:0;pointer-events:none;transition:opacity .35s}
+#loader .ld-bar{position:relative;height:2px;background:#2a2d2a22;overflow:hidden;border-radius:2px}
+#loader .ld-bar i{position:absolute;inset:0;background:var(--ombre);transform-origin:left center;transform:scaleX(0);transition:transform .4s ease;will-change:transform}
+#loader .ld-bar::after{content:'';position:absolute;top:0;bottom:0;left:0;width:28%;background:linear-gradient(90deg,transparent,#ffffffaa,transparent);animation:ldShine 1.5s linear infinite;will-change:transform}
+@keyframes ldShine{from{transform:translateX(-100%)}to{transform:translateX(460%)}}
+#loader .ld-txt{display:flex;justify-content:space-between;margin-top:12px;font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--bois)}
+#loader .ld-txt b{font-weight:500;font-variant-numeric:tabular-nums;color:var(--ombre)}

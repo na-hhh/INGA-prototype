@@ -98,7 +98,10 @@ const Q = {
   medium: { minScale: 0.6,  maxScale: 1.0,  shadowMap: 2048, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
   high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
 }[QUALITY];
-if (SOFTWARE_GL) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
+// Mode secours : rendu logiciel détecté, ou machine trop lente même en LÉGER
+// (retenu par calibrate) — petite résolution, ombres espacées.
+const SAFE_MODE = SOFTWARE_GL || (() => { try { return localStorage.getItem('inga-safe') === '1'; } catch { return false; } })();
+if (SAFE_MODE) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
 // ---- Ombres du soleil à pénombre variable (PCSS) ------------------------------
 // Une vraie ombre de soleil est nette au pied de l'objet et s'adoucit en
 // s'éloignant : la pénombre grandit avec la distance entre l'objet qui fait
@@ -253,14 +256,48 @@ bootCh.port1.onmessage = () => bootQ.shift()?.();
 const yieldTask = () => new Promise((r) => { bootQ.push(r); bootCh.port2.postMessage(0); });
 let bootFrameAt = performance.now();
 requestAnimationFrame(function bootTick(t) { bootFrameAt = performance.now(); if (!bootDone) requestAnimationFrame(bootTick); });
+let bootSteps = 0;
+let BOOT_TOTAL = 1500;
+try { BOOT_TOTAL = +localStorage.getItem('inga-boot-steps') || BOOT_TOTAL; } catch { /* stockage indisponible */ }
 async function bootYield() {
+  bootSteps++;
   if (performance.now() - bootLast < 10) return;
+  setLoad(0.04 + 0.68 * Math.min(1, bootSteps / BOOT_TOTAL));
   // Une image n'a pas pu être dessinée depuis longtemps : on lui laisse sa place.
   if (performance.now() - bootFrameAt > 40) await nextFrame(); else await yieldTask();
   bootLast = performance.now();
 }
 // Pendant la construction, les sons de l'accueil peuvent ne pas exister encore.
 function bootSafe(f) { try { f(); } catch (e) { if (bootDone) throw e; } }
+
+// ---- Chargement de la galerie (après la barre) -------------------------------
+// L'accueil ne fait RIEN d'autre que s'afficher : il reste parfaitement
+// fluide. La galerie ne se construit qu'une fois la barre glissée, sous un
+// écran de chargement dont la barre avance vraiment (construction, puis
+// préparation des shaders, puis un essai de quelques images qui règle la
+// qualité sur la machine du visiteur — voir calibrate()).
+let resolveUnlock;
+const introUnlocked = new Promise((r) => { resolveUnlock = r; });
+const loaderEl = document.createElement('div');
+loaderEl.id = 'loader';
+loaderEl.innerHTML = '<div class="ld-bar"><i></i></div><div class="ld-txt"><span>Préparation de la galerie</span><b>0 %</b></div>';
+document.querySelector('#intro .intro-center').append(loaderEl);
+const ldBar = loaderEl.querySelector('i'), ldTxt = loaderEl.querySelector('span'), ldPct = loaderEl.querySelector('b');
+let ldShown = false, ldP = 0, ldPctShown = -1;
+function showLoader() {
+  if (ldShown) return;
+  ldShown = true;
+  document.querySelector('#intro').classList.add('loading');
+}
+function setLoad(p, txt) {
+  if (import.meta.env.DEV) (window.__ldLog ||= []).push([Math.round(performance.now()), +p.toFixed(3), bootSteps, txt || '']);
+  ldP = Math.max(ldP, Math.min(1, p));
+  if (txt) ldTxt.textContent = txt;
+  if (!ldShown) return;
+  ldBar.style.transform = `scaleX(${ldP.toFixed(3)})`;
+  const pc = Math.floor(ldP * 100);
+  if (pc !== ldPctShown) { ldPctShown = pc; ldPct.textContent = pc + ' %'; }
+}
 
 // ---- Slide to unlock (page d'accueil) ----
 // The handle sits at the left end of the bar striking through INGA. Drag
@@ -395,6 +432,7 @@ function bootSafe(f) { try { f(); } catch (e) { if (bootDone) throw e; } }
     handle.classList.remove('held');
     setCrack(1, false);
     bootSafe(() => windRush.exhale());
+    resolveUnlock();
     enter(750);
   };
   // Push the arrow past the right end of the bar and it FALLS: gravity,
@@ -570,6 +608,13 @@ function bootSafe(f) { try { f(); } catch (e) { if (bootDone) throw e; } }
   });
 }
 await nextFrame(); // l'accueil s'affiche avant la suite
+// Entrée directe (prototype : /?station) ou rechargement décidé par le
+// réglage automatique (calibrate) : pas d'accueil à glisser.
+const DIRECT_ENTRY = !PUBLIC && new URLSearchParams(location.search).get('station') !== null;
+const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter'); sessionStorage.removeItem('inga-enter'); return v === '1'; } catch { return false; } })();
+if (!DIRECT_ENTRY && !RELOAD_ENTRY) await introUnlocked;
+showLoader();
+await nextFrame(); // l'écran de chargement s'affiche avant la construction
 bootLast = performance.now();
 
 await bootYield();
@@ -10262,21 +10307,71 @@ const _fishPerp = new THREE.Vector3();
 await bootYield();
 const _fishQ = new THREE.Quaternion();
 
+let entering = false;
 function enter(fadeDelay = 0) {
+  showLoader();
   if (!bootDone) { bootWaiters.push(() => enter(fadeDelay)); return; }
-  if (!loopOn) {
-    loopOn = true;
-    // Compiler seulement (ne dessine rien) ; la première image vient de la
-    // boucle, avec tous ses réglages à jour.
-    if (!warmed) { warmed = true; try { renderer.compile(scene, camera); } catch { /* compilés au premier rendu */ } }
-    clock.getDelta(); // pas de saut de temps après la préparation
-    animate();
-  }
+  if (entering) return;
+  entering = true;
   // On entre dans la galerie à l'aube : le jour se lève.
   worldClock.state.hour = DAWN_HOUR;
+  if (!loopOn) {
+    loopOn = true;
+    clock.getDelta(); // pas de saut de temps après la préparation
+    animate(); // la galerie tourne déjà sous l'écran de chargement
+  }
+  calibrate().then(reveal);
+}
+// Durée médiane d'une image (ms) sur une fenêtre de temps.
+function frameMs(ms) {
+  return new Promise((res) => {
+    const ts = [], t0 = performance.now();
+    const f = (t) => { ts.push(t); if (t - t0 < ms || ts.length < 4) requestAnimationFrame(f); else { const d = []; for (let i = 1; i < ts.length; i++) d.push(ts[i] - ts[i - 1]); d.sort((x, y) => x - y); res(d[d.length >> 1]); } };
+    requestAnimationFrame(f);
+  });
+}
+// Réglage automatique, sous l'écran de chargement : quelques vraies images de
+// la galerie, chronométrées. Trop lent (< 25 i/s) → résolution au plus bas ;
+// toujours trop lent → un cran de qualité en dessous (retenu, rechargement
+// direct sans accueil) ; déjà au plus bas → mode secours (petite résolution,
+// ombres espacées), retenu aussi. Chaque appareil finit par avoir une
+// galerie qui tourne, sans réglage à faire.
+const QUALITY_FROM_URL = !PUBLIC && QUALITIES.includes(new URLSearchParams(location.search).get('q'));
+async function calibrate() {
+  setLoad(0.9, 'Réglage pour votre écran');
+  await frameMs(600); // premières images : les dernières compilations
+  if (QUALITY_FROM_URL) return;
+  let med = await frameMs(1200);
+  setLoad(0.95);
+  if (med > 40 && renderScale > Q.minScale + 0.01) {
+    renderScale = Q.minScale;
+    renderer.setPixelRatio(renderScale);
+    composer.setPixelRatio(renderScale);
+    med = await frameMs(900);
+  }
+  if (med <= 40) return;
+  const i = QUALITIES.indexOf(QUALITY);
+  if (i > 0) {
+    try { localStorage.setItem('inga-quality-auto', QUALITIES[i - 1]); sessionStorage.setItem('inga-enter', '1'); } catch { /* stockage indisponible */ }
+    setLoad(0.97, 'Adaptation à votre appareil');
+    location.reload();
+    await new Promise(() => {}); // la page se recharge
+  }
+  // Déjà en LÉGER : mode secours, retenu pour la prochaine visite.
+  try { localStorage.setItem('inga-safe', '1'); } catch { /* quota */ }
+  applySafeMode();
+}
+function applySafeMode() {
+  Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6;
+  renderScale = 0.4;
+  renderer.setPixelRatio(renderScale);
+  composer.setPixelRatio(renderScale);
+}
+function reveal() {
+  setLoad(1, 'Bienvenue');
   const intro = document.querySelector('#intro');
-  setTimeout(() => intro.classList.add('leaving'), fadeDelay);
-  setTimeout(() => { intro.style.display = 'none'; }, fadeDelay + 700);
+  setTimeout(() => intro.classList.add('leaving'), 250);
+  setTimeout(() => { intro.style.display = 'none'; }, 950);
   started = true;
   // Each dev resumes in the level they were working on (menu Échap).
   if (!PUBLIC) try {
@@ -10284,7 +10379,7 @@ function enter(fadeDelay = 0) {
     // La ville est lourde : on n'y revient jamais automatiquement au chargement.
     if ((sl === 'smoke' || sl === 'atelier' || sl === 'isles') && sl !== level) setLevel(sl);
   } catch { /* stockage indisponible */ }
-  // Sans geste (entrée par /?station) le navigateur refuse : le clic suivant verrouille.
+  // Le geste du visiteur est peut-être trop ancien : refusé, le clic suivant verrouille.
   if (!freeMouse() && matchMedia('(pointer:fine)').matches) { try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch { /* geste requis */ } }
 }
 
@@ -11359,8 +11454,12 @@ let arrivedOnce = false;
 await bootYield();
 const resumeEl = PUBLIC ? document.createElement('div') : null;
 if (resumeEl) { resumeEl.id = 'resume'; resumeEl.textContent = 'Cliquez pour reprendre la visite'; document.body.append(resumeEl); }
+let everLocked = false;
+document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement) everLocked = true; });
 function resumeTick() {
   const show = started && finePointer && !TOUCH_UI && !lockRefused && !document.pointerLockElement && panel.style.display !== 'block';
+  const txt = everLocked ? 'Cliquez pour reprendre la visite' : 'Cliquez pour commencer la visite';
+  if (show && resumeEl.textContent !== txt) resumeEl.textContent = txt;
   resumeEl.classList.toggle('on', show);
 }
 function hudTick() {
@@ -12442,21 +12541,23 @@ function animate() {
 // (warmUp, appelé par enter) : la fissure est ouverte, le souffle joue, le
 // fondu de l'accueil est animé par le compositeur.
 await bootYield();
-bootDone = true;
-// Pendant que le visiteur est encore sur l'accueil : les shaders se
-// préparent un objet à la fois, entre deux images (Firefox les compile un par
-// un et gèle pendant ce temps : mieux vaut de petits morceaux maintenant
-// qu'un grand bloc à l'entrée).
-(async () => {
+try { localStorage.setItem('inga-boot-steps', String(bootSteps)); } catch { /* quota */ }
+// Shaders préparés par tranches de ~40 ms (Firefox les compile un par un et
+// gèle pendant ce temps) : la barre de chargement continue d'avancer.
+{
+  setLoad(0.72, 'Préparation de la lumière');
   const parts = [];
   scene.traverseVisible((o) => { if (o.material) parts.push(o); });
-  for (const o of parts) {
-    if (loopOn) return;
-    try { renderer.compile(o, camera, scene); } catch { /* au premier rendu */ }
-    await nextFrame();
+  let t0 = performance.now();
+  for (let i = 0; i < parts.length; i++) {
+    try { renderer.compile(parts[i], camera, scene); } catch { /* au premier rendu */ }
+    if (performance.now() - t0 > 40) { setLoad(0.72 + 0.16 * i / parts.length); await nextFrame(); t0 = performance.now(); }
   }
-})();
+  warmed = true;
+}
+bootDone = true;
 for (const f of bootWaiters.splice(0)) f();
+if (RELOAD_ENTRY) enter(0);
 hint.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hint.setPointerCapture?.(e.pointerId); pressPrompt(); });
 hint.addEventListener('pointerup', (e) => {
   e.stopPropagation();
