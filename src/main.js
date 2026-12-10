@@ -6377,7 +6377,8 @@ window.addEventListener('keydown', (e) => {
   try { localStorage.setItem('ingaThirdPov', thirdPerson ? '1' : '0'); } catch { /* quota */ }
 });
 function tpBegin(dt) {
-  tpActive = ((thirdPerson && inRoom()) || walkMode) && started && !godMode && !editor.isOpen;
+  // Dans la galerie, c'est l'avatar-antenne et la vue à trois zones (viewBegin).
+  tpActive = ((thirdPerson && inRoom() && level !== 'hall') || walkMode) && started && !godMode && !editor.isOpen;
   if (!tpActive) { if (avatar.placed) avatar.remove(); return; }
   // Le mannequin : aux pieds du joueur, tourné dans le sens du regard.
   // Dans un domaine, la pièce de la galerie est masquée : il passe dans la scène.
@@ -10461,7 +10462,7 @@ let joyRun = false; // téléphone : joystick poussé au bout un moment → on p
 // qui naissent et s'effacent en douceur ; un petit tassement à l'atterrissage.
 const camBob = { phase: 0, amp: 0, land: 0, landV: 0, y: 0, roll: 0 };
 function applyCamBob(dt) {
-  if (tpActive || godMode || seated || !started || freeMouse()) { camBob.amp = 0; return false; }
+  if (tpActive || godMode || seated || !started || freeMouse() || (viewSt.on && viewSt.f < 0.98)) { camBob.amp = 0; return false; }
   const sp = grounded ? Math.min(1.6, playerSpeed / 3.7) : 0;
   camBob.amp += (sp - camBob.amp) * Math.min(1, dt * 5);
   camBob.phase += dt * (5.6 + 2.2 * Math.min(1, playerSpeed / 5)) * Math.min(1, camBob.amp * 3);
@@ -12158,7 +12159,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -12177,37 +12178,181 @@ let cartelWork = null, lockT = 0, ctX = -1, ctY = -1;
 // Le détail le plus riche de chaque œuvre (calculé avec son relief : meta.json).
 for (const w of works) if (w.o) fetch(import.meta.env.BASE_URL + 'assets/oeuvres/' + w.o.id + '/meta.json').then((r) => r.json()).then((m) => { w.detail = m.detail; w.px = m.px; }).catch(() => {});
 const _ctV = new THREE.Vector3();
-function artFocusStep(dt) {
-  let best = null, bestScore = 0;
-  if (started && level === 'hall' && !seated && panel.style.display !== 'block' && !editor.isOpen) {
-    for (const w of works) {
-      if (!w.normal) continue;
-      const dx = camera.position.x - w.center.x, dz = camera.position.z - w.center.z;
-      const along = dx * w.normal.x + dz * w.normal.z; // distance devant l'œuvre
-      const lat = Math.abs(dx * w.normal.z - dz * w.normal.x);
-      const reach = Math.max(4.5, Math.max(w.w, w.h) * 1.2);
-      if (along < 0.7 || along > reach || lat > w.w / 2 + 1.2) continue;
-      const score = 1.2 - along / reach - lat / (w.w + 2.4);
-      if (score > bestScore) { bestScore = score; best = w; }
-    }
+// ---- L'avatar-antenne -------------------------------------------------------
+// Chaque être vivant est une antenne entre la terre et le ciel : une tige de
+// lumière très fine (plus large au pied, effilée vers le haut), une tête
+// ronde lumineuse au sommet, un fil qui monte vers le ciel en s'effaçant, un
+// halo au sol sous les pieds. Des impulsions remontent le long de la tige.
+// Il penche dans le sens de la marche et se redresse comme une antenne. Pas
+// d'ombre, pas d'éclairage : de la lumière seule (presque rien à calculer).
+const antenna = (() => {
+  const H = 1.5, HEAD = 0.1;
+  const U = { uTime: { value: 0 }, uOpacity: { value: 0 }, uLean: { value: new THREE.Vector2() }, uH: { value: H } };
+  const glowMat = (frag, extra = '') => new THREE.ShaderMaterial({
+    uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    vertexShader: `
+      uniform vec2 uLean; uniform float uH; varying float vY; varying vec3 vN; varying vec3 vV; ${extra}
+      void main() {
+        vec3 p = position;
+        float k = clamp(p.y / uH, 0.0, 1.6);
+        p.xz += uLean * k * k;
+        vY = position.y;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform float uTime, uOpacity, uH; varying float vY; varying vec3 vN; varying vec3 vV;
+      ${frag}`,
+  });
+  // La tige : un cœur clair, des bords qui s'illuminent (fantôme), des
+  // impulsions qui montent.
+  const stemMat = glowMat(`void main() {
+      float fr = pow(1.0 - abs(dot(vN, vV)), 1.6);
+      float flick = 0.82 + 0.18 * sin(vY * 47.0 - uTime * 11.0) * sin(vY * 13.0 + uTime * 3.7);
+      float pulse = smoothstep(0.9, 1.0, fract(vY * 0.55 - uTime * 0.45));
+      vec3 col = mix(vec3(0.62, 0.86, 1.0), vec3(1.0, 0.95, 0.86), smoothstep(0.0, uH, vY));
+      gl_FragColor = vec4(col * (0.55 + 1.6 * fr) * flick + vec3(0.9, 0.97, 1.0) * pulse * 1.6, (0.3 + 0.7 * fr) * uOpacity);
+    }`);
+  const headMat = glowMat(`void main() {
+      float fr = pow(1.0 - abs(dot(vN, vV)), 2.0);
+      float breath = 0.85 + 0.15 * sin(uTime * 1.7);
+      gl_FragColor = vec4(vec3(0.95, 0.97, 1.0) * (0.55 + 1.5 * fr) * breath, (0.22 + 0.6 * fr) * uOpacity);
+    }`);
+  // Le fil vers le ciel : de plus en plus ténu en montant, des impulsions.
+  const skyMat = glowMat(`void main() {
+      float h = (vY - uH) / 9.0;
+      float pulse = smoothstep(0.85, 1.0, fract(h * 2.2 - uTime * 0.35));
+      float a = (1.0 - smoothstep(0.0, 1.0, h)) * (0.18 + 0.6 * pulse);
+      gl_FragColor = vec4(vec3(0.75, 0.9, 1.0) * (0.8 + pulse), a * uOpacity);
+    }`);
+  const stemGeo = new THREE.CylinderGeometry(0.011, 0.028, H, 10, 24, true).translate(0, H / 2, 0);
+  const headGeo = new THREE.SphereGeometry(HEAD, 24, 16).translate(0, H + HEAD * 0.9, 0);
+  const skyGeo = new THREE.CylinderGeometry(0.004, 0.006, 9, 6, 8, true).translate(0, H + HEAD * 1.8 + 4.5, 0);
+  const group = new THREE.Group();
+  const stem = new THREE.Mesh(stemGeo, stemMat), head = new THREE.Mesh(headGeo, headMat), sky = new THREE.Mesh(skyGeo, skyMat);
+  for (const m of [stem, head, sky]) { m.renderOrder = 3; m.frustumCulled = false; group.add(m); }
+  // Le halo au sol : la terre.
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(200,230,255,0.9)'); gr.addColorStop(0.35, 'rgba(160,210,255,0.25)'); gr.addColorStop(1, 'rgba(160,210,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  const groundMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2), groundMat);
+  ground.position.y = 0.012; ground.renderOrder = 3;
+  group.add(ground);
+  group.visible = false;
+  scene.add(group);
+  const prev = new THREE.Vector3(), vel = new THREE.Vector3(), lean = new THREE.Vector2(), leanV = new THREE.Vector2();
+  let has = false, t = 0;
+  return {
+    group,
+    update(dt, feet, opacity, walking) {
+      t += dt;
+      U.uTime.value = t;
+      U.uOpacity.value = opacity;
+      groundMat.opacity = opacity * (0.55 + 0.1 * Math.sin(t * 1.7));
+      group.visible = opacity > 0.01;
+      if (!has) { prev.copy(feet); has = true; }
+      // Penche dans le sens de la marche (ressort amorti), puis se redresse.
+      vel.subVectors(feet, prev).divideScalar(Math.max(dt, 1e-3)); prev.copy(feet);
+      const tx = THREE.MathUtils.clamp(vel.x * 0.035, -0.18, 0.18), tz = THREE.MathUtils.clamp(vel.z * 0.035, -0.18, 0.18);
+      leanV.x += ((tx - lean.x) * 60 - leanV.x * 9) * dt; leanV.y += ((tz - lean.y) * 60 - leanV.y * 9) * dt;
+      lean.x += leanV.x * dt; lean.y += leanV.y * dt;
+      U.uLean.value.copy(lean);
+      head.position.set(lean.x * 1.15, walking ? Math.sin(t * 7.5) * 0.012 : 0, lean.y * 1.15);
+      sky.position.copy(head.position);
+      group.position.copy(feet);
+    },
+  };
+})();
+
+// ---- La vue : avatar (3ᵉ personne), spectateur, première personne ----------
+// Trois points de vue, mélangés selon la SEULE position du personnage :
+// - loin des œuvres : derrière l'avatar-antenne ;
+// - dans la première zone devant une œuvre : la caméra glisse vers le point
+//   de vue idéal (l'œuvre entière dans le cadre, bien en face) et l'avatar
+//   s'efface — on ne fait plus que regarder ;
+// - dans la seconde zone, plus près : la caméra rejoint les yeux (première
+//   personne) pour les détails.
+// Les zones se règlent sur la taille de chaque œuvre ; entre deux œuvres
+// voisines, les points de vue se fondent l'un dans l'autre.
+const viewSt = { on: false, s: 0, f: 0, sE: 0, best: null, init: false, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), eye: new THREE.Vector3(), eyeQ: new THREE.Quaternion() };
+const _vP = new THREE.Vector3(), _vC = new THREE.Vector3(), _vS = new THREE.Vector3(), _vT = new THREE.Vector3(), _vQs = new THREE.Quaternion(), _vM = new THREE.Matrix4(), _vUp = new THREE.Vector3(0, 1, 0), _vFeet = new THREE.Vector3();
+const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+const ceilAt = (x, z) => (x < PAPER.X1 + 0.3 ? PAPER.H : z > CORR.z0 - 0.3 && z < CORR.z1 + 0.3 && Math.abs(x) > HALL.x ? CORR.height : HALL.wallTop);
+const workFit = (w) => (Math.max(w.h, w.w / camera.aspect) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12 + 0.25;
+function viewBegin(dt) {
+  viewSt.on = level === 'hall' && started && !godMode && !editor.isOpen && !walkMode && !seated;
+  if (!viewSt.on) { antenna.update(dt, _vFeet.set(camera.position.x, camera.position.y - 1.58, camera.position.z), 0, false); viewSt.init = false; return false; }
+  const eye = viewSt.eye.copy(camera.position), eyeQ = viewSt.eyeQ.copy(camera.quaternion);
+  // Les zones des œuvres.
+  let sw = 0, sMax = 0, f = 0, best = null;
+  _vS.set(0, 0, 0); _vT.set(0, 0, 0);
+  for (const w of works) {
+    if (!w.normal) continue;
+    const dx = eye.x - w.center.x, dz = eye.z - w.center.z;
+    const along = dx * w.normal.x + dz * w.normal.z;
+    if (along < 0.15) continue;
+    const lat = Math.abs(dx * w.normal.z - dz * w.normal.x);
+    const F = workFit(w);
+    const gate = sstep(w.w / 2 + 1.8, w.w / 2 + 0.3, lat);
+    const s = gate * sstep(F * 1.75 + 1.4, F * 1.2, along);
+    if (s <= 0.001) continue;
+    f = Math.max(f, gate * sstep(Math.max(1.1, F * 0.62), Math.max(0.75, F * 0.4), along));
+    _vP.copy(w.center).addScaledVector(w.normal, F);
+    _vP.y = THREE.MathUtils.clamp(w.center.y, 1.35, ceilAt(_vP.x, _vP.z) - 0.6);
+    _vS.addScaledVector(_vP, s); _vT.addScaledVector(w.center, s); sw += s;
+    if (s > sMax) { sMax = s; best = w; }
   }
-  if (best) {
-    const tx = best.center.x - camera.position.x, ty = best.center.y - camera.position.y, tz = best.center.z - camera.position.z;
-    const tYaw = Math.atan2(-tx, -tz), tPitch = Math.atan2(ty, Math.hypot(tx, tz));
-    const dy = ((tYaw - yaw) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI, dp = tPitch - pitch;
-    const ang = Math.hypot(dy, dp);
-    // Assez loin pour la vue d'ensemble ? Plus près (pour les détails), le
-    // regard est entièrement libre : rien ne le ramène.
-    const along = (camera.position.x - best.center.x) * best.normal.x + (camera.position.z - best.center.z) * best.normal.z;
-    const fit = (Math.max(best.h, best.w / camera.aspect) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    best.close = along < fit * 0.55;
-    const idle = performance.now() - lastLook > 700 && joyId === null && !best.close;
-    if (idle && ang < 0.8) {
-      const k = (1 - Math.exp(-dt * 1.3)) * (1 - ang / 0.8) * (playerSpeed > 0.6 ? 0.35 : 1);
-      yaw += dy * k; pitch += dp * k * 0.8;
-    }
-    lockT = ang < 0.09 && !best.close ? lockT + dt : Math.max(0, lockT - dt * 2);
-  } else lockT = 0;
+  const sE = sMax * (1 - f);
+  viewSt.s = sMax; viewSt.f = f; viewSt.sE = sE; viewSt.best = best;
+  // Derrière l'avatar : recule à l'horizontale, s'arrête avant les murs.
+  const bx = Math.sin(yaw), bz = Math.cos(yaw);
+  let dist = 3.1;
+  for (let d = 0.4; d <= 3.1; d += 0.3) if (!canOccupy(eye.x + bx * d, eye.z + bz * d, true)) { dist = Math.max(0.6, d - 0.45); break; }
+  // Au-dessus de l'épaule droite : l'avatar à gauche du centre, la vue dégagée.
+  const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  let side = 0.5;
+  for (let d = 0.15; d <= 0.5; d += 0.15) if (!canOccupy(eye.x + bx * dist + rx * d, eye.z + bz * dist + rz * d, true)) { side = Math.max(0, d - 0.2); break; }
+  _vC.set(eye.x + bx * dist + rx * side, Math.min(eye.y + 0.55, ceilAt(eye.x, eye.z) - 0.4), eye.z + bz * dist + rz * side);
+  // Mélange des positions, puis de l'orientation (spectateur : regard posé
+  // sur l'œuvre, avec un peu du regard du visiteur pour qu'il se sente libre).
+  if (sw > 0) {
+    _vS.multiplyScalar(1 / sw); _vT.multiplyScalar(1 / sw);
+    _vC.lerp(_vS, sE);
+    _vM.lookAt(_vS, _vT, _vUp); _vQs.setFromRotationMatrix(_vM).slerp(eyeQ, 0.12);
+  }
+  _vC.lerp(eye, f);
+  const tq = sw > 0 ? eyeQ.clone().slerp(_vQs, sE) : eyeQ;
+  if (!viewSt.init) { viewSt.pos.copy(_vC); viewSt.quat.copy(tq); viewSt.init = true; }
+  const k = 1 - Math.exp(-dt / 0.16);
+  viewSt.pos.lerp(_vC, k); viewSt.quat.slerp(tq, k);
+  // L'avatar : visible derrière lui, il s'efface vers le spectateur et la
+  // première personne (et si la caméra le frôle).
+  const camD = Math.hypot(viewSt.pos.x - eye.x, viewSt.pos.z - eye.z);
+  const opacity = (1 - sE) * (1 - f) * sstep(0.5, 1.1, camD);
+  antenna.update(dt, _vFeet.set(eye.x, eye.y - 1.58, eye.z), opacity, playerSpeed > 0.4 && grounded);
+  camera.position.copy(viewSt.pos);
+  camera.quaternion.copy(viewSt.quat);
+  camera.updateMatrixWorld();
+  if (fogPass) { fogPass.uniforms.uViewInv.value.copy(camera.matrixWorld); fogPass.uniforms.uCamPos.value.copy(camera.position); }
+  return true;
+}
+function viewEnd() {
+  camera.position.copy(viewSt.eye);
+  camera.quaternion.copy(viewSt.eyeQ);
+  camera.updateMatrixWorld();
+}
+
+// ---- Le cartel flottant -------------------------------------------------------
+// Il apparaît dans la zone spectateur d'une œuvre (titre, dimensions) ; quand
+// on y reste un instant sans bouger, il glisse au bord de l'écran et se
+// déplie (loupe sur le détail le plus riche, technique, texte).
+function artFocusStep(dt) {
+  const best = viewSt.on && viewSt.s > 0.3 && panel.style.display !== 'block' ? viewSt.best : null;
+  lockT = best && viewSt.sE > 0.85 && playerSpeed < 0.3 ? lockT + dt : Math.max(0, lockT - dt * 2);
+
   // Le cartel.
   if (best !== cartelWork) {
     cartelWork = best;
@@ -12228,10 +12373,6 @@ function artFocusStep(dt) {
     ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur.jpg)`;
     ctZoom.style.backgroundSize = `${bw}px ${bh}px`;
     ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - 136)}px ${-(best.detail[1] * bh - 85)}px`;
-  }
-  {
-    {
-    }
   }
   cartel.classList.toggle('on', !!best);
   if (!best) return;
@@ -12508,7 +12649,6 @@ function animate() {
   }
   toolHud.style.display = canCreate() && started && !editor.isOpen && finePointer ? 'flex' : 'none';
   hudTick();
-  artFocusStep(dt);
   if (PUBLIC) resumeTick();
   builder.update();
   mannequin.update(dt);
@@ -12798,9 +12938,12 @@ function animate() {
   if (shTurn === 0) { sun.shadow.needsUpdate = true; renderer.shadowMap.needsUpdate = true; }
   else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
   tpBegin(dt);
+  const viewed = viewBegin(dt);
+  artFocusStep(dt); // après la vue : le cartel se place sur l'image réellement montrée
   const bobbed = applyCamBob(dt);
   composer.render();
   if (bobbed) unapplyCamBob();
+  if (viewed) viewEnd();
   tpEnd();
   fpsTick(rawDt);
   adaptResolution(clock.elapsedTime);
