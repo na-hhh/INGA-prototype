@@ -12211,20 +12211,21 @@ const antenna = (() => {
       float fr = pow(1.0 - abs(dot(vN, vV)), 1.6);
       float flick = 0.82 + 0.18 * sin(vY * 47.0 - uTime * 11.0) * sin(vY * 13.0 + uTime * 3.7);
       float pulse = smoothstep(0.9, 1.0, fract(vY * 0.55 - uTime * 0.45));
-      vec3 col = mix(vec3(0.62, 0.86, 1.0), vec3(1.0, 0.95, 0.86), smoothstep(0.0, uH, vY));
-      gl_FragColor = vec4(col * (0.55 + 1.6 * fr) * flick + vec3(0.9, 0.97, 1.0) * pulse * 1.6, (0.3 + 0.7 * fr) * uOpacity);
+      // Bleu électrique : plus profond au pied, plus vif vers la tête.
+      vec3 col = mix(vec3(0.03, 0.28, 1.0), vec3(0.12, 0.6, 1.0), smoothstep(0.0, uH, vY));
+      gl_FragColor = vec4(col * (0.9 + 2.4 * fr) * flick + vec3(0.3, 0.75, 1.0) * pulse * 2.2, (0.4 + 0.6 * fr) * uOpacity);
     }`);
   const headMat = glowMat(`void main() {
       float fr = pow(1.0 - abs(dot(vN, vV)), 2.0);
       float breath = 0.85 + 0.15 * sin(uTime * 1.7);
-      gl_FragColor = vec4(vec3(0.95, 0.97, 1.0) * (0.55 + 1.5 * fr) * breath, (0.22 + 0.6 * fr) * uOpacity);
+      gl_FragColor = vec4(mix(vec3(0.18, 0.6, 1.0), vec3(0.05, 0.32, 1.0), fr) * (1.0 + 2.2 * fr) * breath, (0.22 + 0.6 * fr) * uOpacity);
     }`);
   // Le fil vers le ciel : de plus en plus ténu en montant, des impulsions.
   const skyMat = glowMat(`void main() {
       float h = (vY - uH) / 9.0;
       float pulse = smoothstep(0.85, 1.0, fract(h * 2.2 - uTime * 0.35));
       float a = (1.0 - smoothstep(0.0, 1.0, h)) * (0.18 + 0.6 * pulse);
-      gl_FragColor = vec4(vec3(0.75, 0.9, 1.0) * (0.8 + pulse), a * uOpacity);
+      gl_FragColor = vec4(vec3(0.1, 0.5, 1.0) * (1.1 + 1.6 * pulse), a * uOpacity);
     }`);
   const stemGeo = new THREE.CylinderGeometry(0.011, 0.028, H, 10, 24, true).translate(0, H / 2, 0);
   const headGeo = new THREE.SphereGeometry(HEAD, 24, 16).translate(0, H + HEAD * 0.9, 0);
@@ -12235,7 +12236,7 @@ const antenna = (() => {
   // Le halo au sol : la terre.
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(200,230,255,0.9)'); gr.addColorStop(0.35, 'rgba(160,210,255,0.25)'); gr.addColorStop(1, 'rgba(160,210,255,0)');
+  gr.addColorStop(0, 'rgba(110,190,255,0.9)'); gr.addColorStop(0.35, 'rgba(40,120,255,0.3)'); gr.addColorStop(1, 'rgba(40,120,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   const groundMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2), groundMat);
