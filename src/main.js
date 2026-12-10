@@ -1874,6 +1874,39 @@ function box(w, h, d, x, y, z, mat = concrete, shadow = true) {
   scene.add(m);
   return m;
 }
+// ---- Objets scannés (Poly Haven, CC0), choisis pour la galerie ----------
+// public/assets/galerie/objets/<id>/<id>_1k.gltf. Chargés à la demande
+// (GLTFLoader importé seulement ici) ; l'écran de chargement les attend.
+const PROP_LOADS = [];
+const propCache = new Map();
+let gltfLoaderP = null;
+function propModel(id) {
+  if (!propCache.has(id)) {
+    gltfLoaderP ??= import('three/examples/jsm/loaders/GLTFLoader.js').then((m) => new m.GLTFLoader());
+    propCache.set(id, gltfLoaderP
+      .then((l) => l.loadAsync(`${import.meta.env.BASE_URL}assets/galerie/objets/${id}/${id}_1k.gltf`))
+      .then((g) => { const meshes = []; g.scene.traverse((o) => { if (o.isMesh) meshes.push(o); }); return meshes; }));
+  }
+  return propCache.get(id);
+}
+// Pose le i-ème objet du fichier : centré en x/z, sa base à la hauteur y
+// (sink : enfoncé d'autant, en mètres avant échelle — une roche qui sort de
+// la mousse), tourné de rot, mis à l'échelle.
+function placeProp(id, i, x, y, z, { rot = 0, scale = 1, sink = 0 } = {}) {
+  const p = propModel(id).then((meshes) => {
+    const src = meshes[i % meshes.length];
+    const g = src.geometry.clone(); g.computeBoundingBox();
+    const b = g.boundingBox;
+    g.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2);
+    const m = new THREE.Mesh(g, src.material);
+    m.position.set(x, y - sink * scale, z); m.rotation.y = rot; m.scale.setScalar(scale);
+    m.castShadow = true; m.receiveShadow = true;
+    scene.add(m);
+    return m;
+  }).catch(() => null);
+  PROP_LOADS.push(p);
+  return p;
+}
 function sphere(r, x, y, z, mat, seg = 16) {
   const m = new THREE.Mesh(new THREE.SphereGeometry(r, seg, 12), mat);
   m.position.set(x, y, z);
@@ -1918,11 +1951,18 @@ const CORR = (() => {
   const w = 3.0, zc = HALL.doorZ + HALL.channel + 0.3 + w / 2;
   return { w, zc, z0: zc - w / 2, z1: zc + w / 2, len: 14, height: 4.6, stream: 0.5 };
 })();
-const PAPER = (() => {
-  const X1 = -(HALL.x + HALL.wallT / 2 + HALL.wallT / 2 + CORR.len + 0.3), X0 = X1 - 18;
-  const Z0 = CORR.zc - 9, Z1 = CORR.zc + 9, H = 6.8, T = 0.3;
-  return { X0, X1, Z0, Z1, H, T, cx: (X0 + X1) / 2, cz: (Z0 + Z1) / 2, stands: [] };
-})();
+// Les deux salles au bout des couloirs : sx = −1 (ouest, salle papier) ou
+// +1 (est, seconde salle) ; W (profondeur depuis le couloir) × D, hauteur H.
+function roomAt(sx, W, D, H) {
+  const inner = HALL.x + HALL.wallT + CORR.len + 0.3;
+  const X0 = sx < 0 ? -inner - W : inner, X1 = sx < 0 ? -inner : inner + W;
+  const Z0 = CORR.zc - D / 2, Z1 = CORR.zc + D / 2;
+  return { sx, X0, X1, Z0, Z1, H, T: 0.3, cx: (X0 + X1) / 2, cz: (Z0 + Z1) / 2, stands: [], mossH: null };
+}
+const PAPER = roomAt(-1, 22, 20, 6.8);
+const ROOM_E = roomAt(1, 18, 16, 7.6);
+const ROOMS = [PAPER, ROOM_E];
+const roomOf = (x, z, m = 0) => ROOMS.find((r) => x > r.X0 - m && x < r.X1 + m && z > r.Z0 - m && z < r.Z1 + m) || null;
 // Le canal transversal (au milieu du hall) est retiré : le sol est d'un seul
 // tenant d'un mur à l'autre. CROSS reste défini, plat, au bord nord du sol
 // (là où le canal du nord passe déjà), pour que tout ce qui s'y référait
@@ -2068,37 +2108,10 @@ await bootYield();
   }
   await bootYield();
   box(wT, ceil + 0.8, z1 - zc, x1 + wT / 2, (ceil - 0.8) / 2, (zc + z1) / 2, hallConcrete);
-  // Vases and branches in the niches.
+  // Dans les niches : trois vases de grès mat (scans Poly Haven, CC0), sans
+  // rien dedans — le béton, la céramique et la lumière suffisent.
   await bootYield();
-  const vaseProf = [];
-  await bootYield();
-  for (let i = 0; i <= 12; i++) { const u = i / 12; vaseProf.push(new THREE.Vector2(0.02 + 0.1 * Math.sin(Math.PI * Math.min(1, u * 1.15)) * (u < 0.85 ? 1 : 0.5) + (u > 0.85 ? 0.03 : 0), u * 0.42)); }
-  await bootYield();
-  const vaseGeo = new THREE.LatheGeometry(vaseProf, 20);
-  await bootYield();
-  const vaseTones = ['#cdbba0', '#b8a58a', '#dcd9cf'];
-  await bootYield();
-  const branchMat = new THREE.MeshStandardMaterial({ color: '#5a4636', roughness: 0.9 });
-  await bootYield();
-  niches.forEach((nz, i) => {
-    const v = new THREE.Mesh(vaseGeo, new THREE.MeshStandardMaterial({ color: vaseTones[i], roughness: 0.85 }));
-    v.scale.setScalar(0.85 + i * 0.12);
-    v.position.set(x1 + nD * 0.55, nB, nz);
-    v.castShadow = true;
-    scene.add(v);
-    // A dry branch: a few thin twigs.
-    let px = x1 + nD * 0.55, py = nB + 0.36, pz = nz;
-    const tg = [], tmpO = new THREE.Object3D();
-    for (let k = 0; k < 5; k++) {
-      const len = 0.18 + Math.random() * 0.22;
-      const ax = (Math.random() - 0.5) * 0.9, az = (Math.random() - 0.5) * 0.9;
-      tmpO.position.set(px + Math.sin(ax) * len / 2 * 0.3, py + len / 2, pz + Math.sin(az) * len / 2);
-      tmpO.rotation.set(az, 0, -ax * 0.3); tmpO.updateMatrix();
-      tg.push(new THREE.CylinderGeometry(0.004, 0.007, len, 5).applyMatrix4(tmpO.matrix));
-      if (k === 1) { py += len * 0.8; pz += Math.sin(az) * len * 0.5; }
-    }
-    scene.add(new THREE.Mesh(mergeGeometries(tg), branchMat));
-  });
+  niches.forEach((nz, i) => placeProp(['ceramic_vase_02', 'ceramic_vase_04', 'ceramic_vase_03'][i], 0, x1 + 0.1, nB, nz, { rot: 0.4 + i * 1.3, scale: 1.1 }));
   // Ceiling with fine transverse light slots (bands of dawn light).
   await bootYield();
   const slab = 0.28;
@@ -2184,6 +2197,8 @@ await bootYield();
       scene.add(m);
     }
     await bootYield();
+    // Un bol de bois brut (scan Poly Haven, CC0) sur le banc : le vide-poche.
+    placeProp('wooden_bowl_01', 0, x0 + 0.4, 0.42, -13.55, { rot: 0.7, scale: 0.7 });
     // Le caillebotis : lattes de chêne sur deux traverses.
     const RX = x0 + 1.06, RZ = -12.45, RL = 1.95;
     for (const dz of [-RL / 2 + 0.12, RL / 2 - 0.12]) box(0.3, 0.022, 0.05, RX, 0.011, RZ + dz, oakMat);
@@ -2252,14 +2267,15 @@ await bootYield();
       return { sole, bed, upper, collar };
     };
     const PARTS = { [-1]: slipperParts(-1), [1]: slipperParts(1) };
-    const PAIRS = [['#9a5e2e', -13.15], ['#cf9f68', -12.7], ['#80766c', -12.22], ['#e6cfa8', -11.75]];
-    for (const [col, pz] of PAIRS) {
-      const yaw = (Math.random() - 0.5) * 0.12;
+    // Trois paires, posées comme par un hôte (pas alignées au cordeau).
+    const PAIRS = [['#9a5e2e', -13.1, 0.0, 0.0], ['#cf9f68', -12.45, 0.05, 0.12], ['#e6cfa8', -11.8, -0.03, -0.08]];
+    for (const [col, pz, dx, dyaw] of PAIRS) {
+      const yaw = dyaw + (Math.random() - 0.5) * 0.06;
       for (const side of [-1, 1]) {
         const P = PARTS[side], g = new THREE.Group();
         g.add(new THREE.Mesh(P.sole, soleMat), new THREE.Mesh(P.bed, teddy), new THREE.Mesh(P.upper, suede(col)), new THREE.Mesh(P.upper, teddyIn), new THREE.Mesh(P.collar, teddyTube));
         g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-        g.position.set(RX + 0.005 + (side > 0 ? 0.012 : 0), 0.042, pz + side * 0.068);
+        g.position.set(RX + 0.005 + dx + (side > 0 ? 0.012 : 0), 0.042, pz + side * 0.068);
         g.rotation.y = yaw + side * 0.05;
         scene.add(g);
       }
@@ -2332,8 +2348,8 @@ for (const sx of [-1, 1]) {
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z1 + wt / 2, hallConcrete);
   // Le couloir ouest débouche sur la salle papier : son mur de fond n'existe
   // plus qu'au-dessus de la porte de la salle.
-  if (sx < 0) box(wt, Hc - PAPER_DOOR_H + 0.3, CORR.w + wt * 2, sx * (xb + wt / 2), (PAPER_DOOR_H + Hc + 0.3) / 2, CORR.zc, hallConcrete);
-  else box(wt, Hc + 1.4, CORR.w + wt * 2, sx * (xb + wt / 2), (Hc - 1.4) / 2, CORR.zc, hallConcrete);
+  // (les deux couloirs débouchent sur une salle)
+  box(wt, Hc - PAPER_DOOR_H + 0.3, CORR.w + wt * 2, sx * (xb + wt / 2), (PAPER_DOOR_H + Hc + 0.3) / 2, CORR.zc, hallConcrete);
   // Above the hall's wall top, the corridor's mouth is closed by a lintel.
   // Le couloir est plus bas que les murs du hall : au-dessus de sa bouche, le
   // mur du hall se referme (linteau jusqu'en haut).
@@ -5527,65 +5543,158 @@ await bootYield();
 }
 
 await bootYield();
-// ---- Salle papier : au bout du couloir ouest --------------------------------
-// Une salle plus sobre pour les œuvres sur papier : les mêmes bétons et le
-// même sol, un plafond plus bas avec une seule fente de lumière, et une baie
-// vitrée sur tout le mur du fond (ouest, au bord de l'île, face au vide).
-// Au milieu, des présentoirs autoportants dont on fait le tour : un panneau
-// clair sur un pied de béton, l'œuvre à hauteur d'yeux, un spot au plafond.
-// Toute œuvre du catalogue marquée « salle-papier » y prend un présentoir.
-{
-  const { X0, X1, Z0, Z1, H, T, cx, cz } = PAPER;
+// ---- Les salles au bout des couloirs -----------------------------------------
+// Deux salles dans l'esprit de la galerie : mêmes bétons, même sol qui
+// reflète, une lueur chaude au pied des murs, le plafond fendu de lumière,
+// une baie vitrée sur tout le mur du fond (au bord de l'île, face au vide),
+// de l'eau et de la mousse. De grandes dalles de béton verticales portent les
+// œuvres ; on tourne autour.
+// - Ouest, la salle papier : cinq dalles en quinconce qui mènent à la baie,
+//   un miroir d'eau tout le long de la baie, un jardin de mousse qui s'y
+//   déverse, un banc tourné vers le ciel.
+// - Est, la seconde salle : plus haute, un bassin carré au centre, cerné de
+//   mousse, quatre dalles autour.
+// Les œuvres du catalogue marquées « salle-papier » / « salle-2 » s'y
+// accrochent dans l'ordre ; les dalles vides attendent les suivantes.
+function buildRoom(R, opt) {
+  const { sx, X0, X1, Z0, Z1, H, T, cx, cz } = R;
   const W = X1 - X0, D = Z1 - Z0;
-  await bootYield();
-  const floor = box(W, 0.25, D, cx, -0.125, cz, hallFloorMat, false);
-  ssrSelects.push(floor); // le sol reflète comme celui de la galerie
-  box(W + T * 2, 1.7, D + T * 2, cx, -0.95, cz, hallConcrete, false); // dalle sur la roche
-  // Murs sud et nord, mur est (ouverture du couloir), toit avec une fente.
+  // Repère de la salle : u = distance depuis le mur d'entrée (côté couloir),
+  // v = z − cz. Le mur d'entrée est en X1 (salle ouest) ou X0 (salle est).
+  const near = sx < 0 ? X1 : X0, far = sx < 0 ? X0 : X1;
+  const wx = (u) => near + sx * u;
+  // Le sol (et sa dalle de fondation), troués là où il y a un bassin.
+  const hole = opt.pool ? opt.pool.rect : null; // [x0, x1, z0, z1]
+  const slabMinus = (y, h, mat, shadow, grow = 0) => {
+    const a0 = X0 - grow, a1 = X1 + grow, b0 = Z0 - grow, b1 = Z1 + grow, out = [];
+    if (!hole) { out.push(box(a1 - a0, h, b1 - b0, (a0 + a1) / 2, y, (b0 + b1) / 2, mat, shadow)); return out; }
+    const [h0, h1, k0, k1] = hole;
+    if (h0 > a0) out.push(box(h0 - a0, h, b1 - b0, (a0 + h0) / 2, y, (b0 + b1) / 2, mat, shadow));
+    if (h1 < a1) out.push(box(a1 - h1, h, b1 - b0, (h1 + a1) / 2, y, (b0 + b1) / 2, mat, shadow));
+    if (k0 > b0) out.push(box(h1 - h0, h, k0 - b0, (h0 + h1) / 2, y, (b0 + k0) / 2, mat, shadow));
+    if (k1 < b1) out.push(box(h1 - h0, h, b1 - k1, (h0 + h1) / 2, y, (k1 + b1) / 2, mat, shadow));
+    return out;
+  };
+  for (const f of slabMinus(-0.125, 0.25, hallFloorMat, false)) ssrSelects.push(f); // le sol reflète comme celui de la galerie
+  slabMinus(-0.95, 1.7, hallConcrete, false, T);
+  // Murs nord et sud, mur d'entrée (porte du couloir).
   box(W + T * 2, H + 1.4, T, cx, (H - 1.4) / 2, Z0 - T / 2, hallConcrete);
   box(W + T * 2, H + 1.4, T, cx, (H - 1.4) / 2, Z1 + T / 2, hallConcrete);
-  const xe = X1 + T / 2;
-  box(T, H + 1.4, CORR.z0 - Z0, xe, (H - 1.4) / 2, (Z0 + CORR.z0) / 2, hallConcrete);
-  box(T, H + 1.4, Z1 - CORR.z1, xe, (H - 1.4) / 2, (CORR.z1 + Z1) / 2, hallConcrete);
-  box(T, H - PAPER_DOOR_H, CORR.w, xe, (PAPER_DOOR_H + H) / 2, CORR.zc, hallConcrete);
-  // Toit à trois fentes de lumière (dans le sens de la longueur).
+  const xw = sx < 0 ? X1 + T / 2 : X0 - T / 2;
+  box(T, H + 1.4, CORR.z0 - Z0, xw, (H - 1.4) / 2, (Z0 + CORR.z0) / 2, hallConcrete);
+  box(T, H + 1.4, Z1 - CORR.z1, xw, (H - 1.4) / 2, (CORR.z1 + Z1) / 2, hallConcrete);
+  box(T, H - PAPER_DOOR_H, CORR.w, xw, (PAPER_DOOR_H + H) / 2, CORR.zc, hallConcrete);
+  // Le toit, fendu de lumière dans la longueur (sens x).
   {
-    const slit = 0.16, cuts = [cz - D / 4, cz, cz + D / 4];
+    const slit = 0.16, cuts = opt.slits.map((f) => Z0 + D * f);
     let zPrev = Z0 - T;
     for (const zc of [...cuts, Z1 + T + slit / 2]) { const z0 = zPrev, z1 = zc - slit / 2; if (z1 > z0) box(W + T * 2, 0.3, z1 - z0, cx, H + 0.15, (z0 + z1) / 2, hallConcrete); zPrev = zc + slit / 2; }
+    // Du lierre retombe des fentes, le long des murs (jamais au milieu du passage).
+    for (const zc of cuts) for (let k = 0; k < opt.ivy; k++) {
+      const u = 1.5 + Math.random() * (W - 3);
+      if (Math.abs(zc - cz) < D * 0.2 && Math.random() < 0.6) continue;
+      HANG_ANCHORS.push({ x: wx(u), z: zc, y: H, width: 0.8 + Math.random() * 1.0, len: 0.7 + Math.random() * 1.3, dens: 0.75 + Math.random() * 0.3, grown: true });
+    }
   }
-  await bootYield();
-  // La baie (mur ouest) : verre du sol au plafond, montants d'acier, seuil de béton.
-  const glassMat = new THREE.MeshStandardMaterial({ color: '#c4d0d4', transparent: true, opacity: 0.08, roughness: 0.04, depthWrite: false, side: THREE.DoubleSide });
-  const steelMat = new THREE.MeshStandardMaterial({ color: '#2e3134', roughness: 0.4, metalness: 0.55 });
-  const pane = new THREE.Mesh(new THREE.PlaneGeometry(D, H), glassMat);
-  pane.rotation.y = Math.PI / 2; pane.position.set(X0 - 0.1, H / 2, cz); pane.renderOrder = 2;
-  scene.add(pane);
-  box(T, 1.4, D + T * 2, X0 - T / 2, -0.7, cz, hallConcrete);
-  const bars = [];
-  const nb = 5;
-  for (let i = 0; i <= nb; i++) bars.push(new THREE.BoxGeometry(0.16, H, 0.06).translate(X0 - 0.1, H / 2, Z0 + D * i / nb));
-  bars.push(new THREE.BoxGeometry(0.18, 0.12, D).translate(X0 - 0.1, H - 0.06, cz), new THREE.BoxGeometry(0.18, 0.08, D).translate(X0 - 0.1, 0.04, cz));
-  const frame = new THREE.Mesh(mergeGeometries(bars), steelMat);
-  frame.castShadow = true; scene.add(frame);
-  await bootYield();
-  // Une lueur de néon au pied des murs (comme la galerie), et deux fentes de
-  // plus au plafond.
-  const glow = new THREE.MeshBasicMaterial({ color: '#ffd9a8', fog: false });
-  for (const zz of [Z0 + 0.06, Z1 - 0.06]) { const m = new THREE.Mesh(new THREE.BoxGeometry(W - 0.4, 0.02, 0.03), glow); m.position.set(cx, 0.012, zz); scene.add(m); }
-  // Les dalles : de grandes dalles de béton verticales, en quinconce, qui
-  // dessinent presque un chemin de l'entrée vers la baie ; on tourne autour.
-  // Les œuvres sur papier s'y accrochent dans l'ordre du catalogue (face à
-  // l'entrée) ; les dalles vides attendent les suivantes.
-  const papers = OEUVRES.filter((o) => o.mur === 'salle-papier');
-  // Trois dalles seulement (moins de façades) : de l'air entre elles.
-  const SLABS = [[X1 - 5.0, cz - 1.9, 0.16], [X1 - 9.8, cz + 2.5, -0.2], [X1 - 14.2, cz - 1.0, 0.1]];
+  // La baie (mur du fond) : verre du sol au plafond, montants d'acier, seuil.
+  {
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#c4d0d4', transparent: true, opacity: 0.08, roughness: 0.04, depthWrite: false, side: THREE.DoubleSide });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#2e3134', roughness: 0.4, metalness: 0.55 });
+    const gx = far + sx * 0.1;
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(D, H), glassMat);
+    pane.rotation.y = Math.PI / 2; pane.position.set(gx, H / 2, cz); pane.renderOrder = 2;
+    scene.add(pane);
+    box(T, 1.4, D + T * 2, far + sx * T / 2, -0.7, cz, hallConcrete);
+    const bars = [], nb = Math.round(D / 3.6);
+    for (let i = 0; i <= nb; i++) bars.push(new THREE.BoxGeometry(0.16, H, 0.06).translate(gx, H / 2, Z0 + D * i / nb));
+    bars.push(new THREE.BoxGeometry(0.18, 0.12, D).translate(gx, H - 0.06, cz), new THREE.BoxGeometry(0.18, 0.08, D).translate(gx, 0.04, cz));
+    const frame = new THREE.Mesh(mergeGeometries(bars), steelMat);
+    frame.castShadow = true; scene.add(frame);
+  }
+  // La lueur chaude au pied des murs nord et sud (ligne et voile, sans lumière).
+  for (const [zz, dir] of [[Z0, 1], [Z1, -1]]) {
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.6, 1.3), corrGlow.mat);
+    w.position.set(cx, 0.65, zz + dir * 0.02); if (dir < 0) w.rotation.y = Math.PI; w.renderOrder = 2; scene.add(w);
+    const ln = new THREE.Mesh(new THREE.BoxGeometry(W - 0.6, 0.02, 0.03), corrGlow.line);
+    ln.position.set(cx, 0.012, zz + dir * 0.05); scene.add(ln);
+  }
+  // L'eau : un bassin au lit de galets, margelle de béton clair.
+  if (opt.pool) {
+    const [p0, p1, q0, q1] = opt.pool.rect, pw = p1 - p0, pd = q1 - q0, BED = -0.42;
+    const bedG = new THREE.PlaneGeometry(pw, pd).rotateX(-Math.PI / 2);
+    { const P = bedG.attributes.position, U = bedG.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + (p0 + p1) / 2) * 0.08, (P.getZ(i) + (q0 + q1) / 2) * 0.08); }
+    const bed = new THREE.Mesh(bedG, riverBedMat.strip); bed.position.set((p0 + p1) / 2, BED, (q0 + q1) / 2); bed.receiveShadow = true; scene.add(bed);
+    const sideMat = hallConcrete;
+    const dh = -0.02 - BED;
+    box(pw, dh, 0.06, (p0 + p1) / 2, BED + dh / 2, q0 + 0.03, sideMat, false);
+    box(pw, dh, 0.06, (p0 + p1) / 2, BED + dh / 2, q1 - 0.03, sideMat, false);
+    box(0.06, dh, pd, p0 + 0.03, BED + dh / 2, (q0 + q1) / 2, sideMat, false);
+    box(0.06, dh, pd, p1 - 0.03, BED + dh / 2, (q0 + q1) / 2, sideMat, false);
+    const wg = new THREE.PlaneGeometry(pw, pd).rotateX(-Math.PI / 2);
+    { const P = wg.attributes.position, U = wg.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + (p0 + p1) / 2) * 0.08, (P.getZ(i) + (q0 + q1) / 2) * 0.08); }
+    const wm = new THREE.Mesh(wg, canalWaterMat);
+    wm.position.set((p0 + p1) / 2, -0.07, (q0 + q1) / 2); wm.renderOrder = 1; scene.add(wm);
+    // Quelques galets au fond, amassés contre les bords.
+    const n = LITE ? 40 : 110, pm = new THREE.InstancedMesh(stoneGeo, stoneWetMat, n), d = new THREE.Object3D(), c = new THREE.Color();
+    const tones = ['#8f8a80', '#a39d92', '#6f6a62', '#7d725f', '#5b5650', '#9b8f7c', '#b3aca0', '#4a4743'];
+    for (let i = 0; i < n; i++) {
+      const r = Math.random() < 0.12 ? 0.06 + Math.random() * 0.07 : 0.02 + Math.pow(Math.random(), 1.6) * 0.045;
+      const e = Math.pow(Math.random(), 2.2) * 0.45, side = (Math.random() * 4) | 0;
+      const x = side === 0 ? p0 + 0.08 + e : side === 1 ? p1 - 0.08 - e : p0 + 0.1 + Math.random() * (pw - 0.2);
+      const z = side === 2 ? q0 + 0.08 + e : side === 3 ? q1 - 0.08 - e : q0 + 0.1 + Math.random() * (pd - 0.2);
+      d.position.set(x, BED + r * 0.25, z); d.rotation.set(0, Math.random() * 6.28, 0);
+      d.scale.set(r * (0.8 + Math.random() * 0.6), r * 0.45, r * (0.8 + Math.random() * 0.6)); d.updateMatrix(); pm.setMatrixAt(i, d.matrix);
+      c.set(tones[i % tones.length]).offsetHSL(0, 0, (Math.random() - 0.5) * 0.06).multiplyScalar(0.62); pm.setColorAt(i, c);
+    }
+    pm.receiveShadow = true; scene.add(pm);
+    R.stands.push([p0 - 0.15, p1 + 0.15, q0 - 0.15, q1 + 0.15]); // on ne marche pas dans l'eau
+  }
+  // La mousse : un tapis en relief (même matériau que la galerie), au
+  // contour organique, qui vient lécher le bord de l'eau.
+  if (opt.moss && hallMossMat) {
+    const { x: mx, z: mz, rx, rz, avoid } = opt.moss;
+    const step = LITE ? 0.14 : 0.08, nX = Math.ceil(rx * 2 / step), nZ = Math.ceil(rz * 2 / step);
+    const fade = (x, z) => {
+      const dx = (x - mx) / rx, dz = (z - mz) / rz, a = Math.atan2(dz, dx);
+      const edge = 0.78 + 0.22 * rockFbm(Math.cos(a) * 1.7 + mx, Math.sin(a) * 1.7 + mz);
+      let f = (edge - Math.hypot(dx, dz)) / 0.18;
+      if (avoid) { const [a0, a1, b0, b1] = avoid; const ox = Math.max(a0 - x, 0, x - a1), oz = Math.max(b0 - z, 0, z - b1); f = Math.min(f, Math.hypot(ox, oz) / 0.18 - 0.3); }
+      if (x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15) f = Math.min(f, 0);
+      return Math.min(1, f);
+    };
+    const hAt = (x, z) => { const f = fade(x, z); if (f <= 0) return 0; const t = rockFbm(x * 0.8 + 3, z * 0.8); return (0.03 + 0.09 * t * t + 0.03 * (rockFbm(x * 2.2, z * 2.2 + 9) - 0.5) + 0.01 * (rockFbm(x * 7, z * 7) - 0.5)) * Math.sin(Math.min(1, f) * Math.PI / 2); };
+    R.mossH = hAt;
+    const pos = [], col = [], uv = [], idx = [], inside = [], c = new THREE.Color(), deep = new THREE.Color(1.35, 0.82, 0.48), bright = new THREE.Color(2.2, 1.3, 0.75);
+    for (let j = 0; j <= nZ; j++) for (let i = 0; i <= nX; i++) {
+      const x = mx - rx + i * step, z = mz - rz + j * step, h = hAt(x, z);
+      inside.push(h > 0.004);
+      pos.push(x, h > 0.004 ? h - 0.012 : -0.06, z); uv.push(x * 0.85, z * 0.85);
+      c.copy(deep).lerp(bright, rockFbm(x * 0.9, z * 0.9 + 17)).multiplyScalar(3.6 * (0.85 + 0.6 * Math.min(0.15, h)));
+      col.push(c.r, c.g, c.b);
+    }
+    for (let j = 0; j < nZ; j++) for (let i = 0; i < nX; i++) {
+      const a = j * (nX + 1) + i, b = a + 1, cc = a + nX + 1, dd = cc + 1;
+      if (inside[a] || inside[b] || inside[cc] || inside[dd]) idx.push(a, cc, b, b, cc, dd);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('moss', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(1), 1));
+    g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, hallMossMat); m.receiveShadow = true; m.castShadow = !LITE; scene.add(m);
+  }
+  // Un banc de béton (on s'y assoit), tourné vers ce qu'il y a à voir.
+  if (opt.bench) { const [u, v, len, face] = opt.bench; concreteBench(wx(u), 0, cz + v, len, false, face); }
+  // Les dalles et leurs œuvres.
+  const papers = OEUVRES.filter((o) => o.mur === opt.wall);
   const SW = 2.4, SH = 3.0, SD = 0.28;
-  SLABS.forEach(([x, z, rot], i) => {
+  opt.slabs.forEach(([u, v, rot], i) => {
+    const x = wx(u), z = cz + v;
     const slab = box(SD, SH, SW, x, SH / 2, z, benchMat());
     slab.rotation.y = rot;
     const c = Math.cos(rot), sn = Math.sin(rot), hx = (Math.abs(c) * SD + Math.abs(sn) * SW) / 2 + 0.3, hz = (Math.abs(sn) * SD + Math.abs(c) * SW) / 2 + 0.3;
-    PAPER.stands.push([x - hx, x + hx, z - hz, z + hz]);
+    R.stands.push([x - hx, x + hx, z - hz, z + hz]);
     const o = papers[i];
     if (!o) return;
     const ph = o.hauteur_m || o.hauteur_cm / 100, pw = ph * o.largeur_cm / o.hauteur_cm;
@@ -5594,12 +5703,11 @@ await bootYield();
     const sfx = QUALITY === 'low' ? '-m' : '';
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
-    // La feuille, sur la face de la dalle tournée vers l'entrée (+x), 1,5 cm devant.
-    const n = new THREE.Vector3(c, 0, -sn);
+    // La feuille, sur la face de la dalle tournée vers l'entrée, 1,5 cm devant.
+    const n = new THREE.Vector3(-sx * c, 0, sx * sn);
     const sh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), mat);
-    sh.rotation.y = Math.PI / 2 + rot;
-    const cy = 1.5;
-    sh.position.set(x + n.x * (SD / 2 + 0.015), cy, z + n.z * (SD / 2 + 0.015));
+    sh.rotation.y = (sx < 0 ? Math.PI / 2 : -Math.PI / 2) + rot;
+    sh.position.set(x + n.x * (SD / 2 + 0.015), 1.5, z + n.z * (SD / 2 + 0.015));
     sh.castShadow = true; sh.receiveShadow = true;
     scene.add(sh);
     artPieces.push({ o, mesh: sh, w: pw, h: ph, side: -1, paper: true });
@@ -5611,7 +5719,55 @@ await bootYield();
     works.push({ name: o.titre || 'Sans titre', desc: o.texte || '', meta, o, w: pw, h: ph, center: sh.position.clone(), normal: n.clone(), pos: sh.position.clone().addScaledVector(n, 1.0).setY(1.4) });
   });
 }
+await bootYield();
+{
+  // Salle papier (ouest, 22 × 20 m) : cinq dalles en quinconce de l'entrée
+  // vers la baie, le miroir d'eau tout le long de la baie, le jardin de
+  // mousse dans l'angle nord, qui s'y déverse ; un banc face au ciel.
+  const R = PAPER, poolW = 1.6;
+  buildRoom(R, {
+    wall: 'salle-papier', slits: [0.25, 0.5, 0.75], ivy: 3,
+    slabs: [[4.4, -2.4, 0.16], [7.9, 3.0, -0.2], [11.2, -1.6, 0.1], [14.4, 3.4, -0.15], [17.0, -3.2, 0.2]],
+    pool: { rect: [R.X0 + 0.35, R.X0 + 0.35 + poolW, R.Z0 + 1.2, R.Z1 - 1.2] },
+    moss: { x: R.X0 + 4.2, z: R.Z1 - 3.4, rx: 4.2, rz: 3.4, avoid: [R.X0 + 0.35, R.X0 + 0.35 + poolW, R.Z0 + 1.2, R.Z1 - 1.2] },
+    bench: [16.2, -6.2, 2.4, [-1, 0]],
+  });
+}
+await bootYield();
+{
+  // Seconde salle (est, 18 × 16 m, plus haute) : un bassin carré au centre,
+  // cerné d'un anneau de mousse ; quatre dalles autour ; un banc face au bassin.
+  const R = ROOM_E, ps = 3.4, pcx = R.cx + 0.6, pcz = R.cz;
+  const rect = [pcx - ps / 2, pcx + ps / 2, pcz - ps / 2, pcz + ps / 2];
+  buildRoom(R, {
+    wall: 'salle-2', slits: [0.2, 0.5, 0.8], ivy: 3,
+    slabs: [[3.6, -4.2, 0.12], [3.8, 4.0, -0.14], [14.2, -4.4, -0.1], [14.0, 4.2, 0.12]],
+    pool: { rect },
+    moss: { x: pcx, z: pcz, rx: 4.0, rz: 3.8, avoid: rect },
+    bench: [12.6, 0, 2.4, [-1, 0]],
+  });
+}
 
+// Rochers moussus (scans Poly Haven « rock_moss_set_02 », CC0) dans les
+// jardins de mousse des salles ; un trio de vases de grès sur un socle.
+{
+  const R = PAPER, rock = (i, x, z, rot, sc, r) => { placeProp('rock_moss_set_02', i, x, 0, z, { rot, scale: sc, sink: 0.06 }); R.stands.push([x - r, x + r, z - r, z + r]); };
+  rock(4, R.X0 + 3.2, R.Z1 - 3.7, 0.6, 0.8, 0.75);
+  rock(1, R.X0 + 5.7, R.Z1 - 2.0, 2.1, 0.6, 0.5);
+  rock(0, R.X0 + 2.6, R.Z1 - 1.3, 4.0, 0.5, 0.35);
+}
+{
+  const R = ROOM_E, pcx = R.cx + 0.6, pcz = R.cz, rock = (i, x, z, rot, sc, r) => { placeProp('rock_moss_set_02', i, x, 0, z, { rot, scale: sc, sink: 0.06 }); R.stands.push([x - r, x + r, z - r, z + r]); };
+  rock(2, pcx + 2.7, pcz - 2.1, 1.2, 0.6, 0.5);
+  rock(0, pcx - 2.6, pcz + 2.3, 3.3, 0.55, 0.4);
+  // Le socle aux vases, contre le mur sud.
+  const px = R.X0 + 9, pz = R.Z0 + 0.6;
+  box(1.5, 0.42, 0.5, px, 0.21, pz, benchMat());
+  R.stands.push([px - 1.0, px + 1.0, pz - 0.6, pz + 0.6]);
+  placeProp('ceramic_vase_02', 0, px - 0.45, 0.42, pz, { rot: 0.3, scale: 1.2 });
+  placeProp('ceramic_vase_04', 0, px + 0.05, 0.42, pz + 0.04, { rot: 2.2, scale: 1.2 });
+  placeProp('ceramic_vase_03', 0, px + 0.5, 0.42, pz - 0.02, { rot: 0.1, scale: 1.2 });
+}
 
 await bootYield();
 // ---- Baie vitrée, balcon et extérieur ----
@@ -5947,7 +6103,8 @@ await bootYield();
     // au-dessus du chemin elles restent courtes (on passe sans les frôler).
     const R = (() => { let a = 4242; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; })();
     const clear = { x0: ENTRY.x0 + 0.75, x1: ENTRY.chX0 - 0.15 };
-    const patch = (x, z, w, len, dens, rot) => HANG_ANCHORS.push({ curtain: true, x, z, y: ENTRY.ceil, rot, width: w, len, dens, clear, grown: true });
+    // (le lierre de l'entrée s'arrête à ~2,5 m du sol : il ne barre jamais la vue)
+    const patch = (x, z, w, len, dens, rot) => HANG_ANCHORS.push({ curtain: true, x, z, y: ENTRY.ceil, rot, width: w, len: Math.min(len, 1.6), dens, clear, grown: true });
     // Au-dessus du ruisseau : nappes longues qui descendent jusqu'à l'eau, en
     // désordre (pas une ligne continue).
     for (let z = ENTRY.z0 + 0.6; z < ENTRY.z1 - 0.4;) {
@@ -6258,7 +6415,7 @@ const isles = createSkyIsles({
       [-outerX - 0.3, outerX + 0.3, HALL.doorZ - HALL.wallT - 0.3, TERRACE_ROOF_EDGE_Z + 0.3], // hall + terrace
       [ENTRY.x0 - 0.7, ENTRY.x1 + 0.7, ENTRY.z0 - 0.8, HALL.doorZ],                         // threshold
       [-outerX - CORR.len - 1, outerX + CORR.len + 1, CORR.z0 - 0.6, CORR.z1 + 0.6],          // corridors
-      [PAPER.X0 - PAPER.T - 0.6, PAPER.X1 + PAPER.T + 0.4, PAPER.Z0 - PAPER.T - 0.6, PAPER.Z1 + PAPER.T + 0.6], // salle papier
+      ...ROOMS.map((r) => [r.X0 - r.T - 0.6, r.X1 + r.T + 0.6, r.Z0 - r.T - 0.6, r.Z1 + r.T + 0.6]), // les salles
     ],
   },
 });
@@ -10216,7 +10373,7 @@ await bootYield();
 const _sunCol = new THREE.Color();
 await bootYield();
 let sunColT = 0;
-let sunInPaper = false;
+let sunInPaper = 0;
 // Chaque image : l'heure avance (dans la galerie) et tout ce qui en dépend suit.
 function worldStep(dt) {
   const hall = level === 'hall';
@@ -10241,10 +10398,11 @@ function worldStep(dt) {
   const L = skyLook;
   // L'ombre du soleil couvre la grande salle ; dans la salle papier (hors de
   // ce cadre), elle se recentre sur elle, sinon le soleil traversait le toit.
-  const inPaper = camera.position.x < PAPER.X1 + 4;
+  const inR = roomOf(camera.position.x, camera.position.z, 4);
+  const inPaper = inR ? ROOMS.indexOf(inR) + 1 : 0;
   if (inPaper !== sunInPaper) {
     sunInPaper = inPaper;
-    if (inPaper) { const c = sun.shadow.camera; c.left = -12; c.right = 12; c.top = 12; c.bottom = -12; sun.target.position.set(PAPER.cx, 2, PAPER.cz); c.updateProjectionMatrix(); } else setSunRig();
+    if (inR) { const c = sun.shadow.camera; c.left = -13; c.right = 13; c.top = 13; c.bottom = -13; sun.target.position.set(inR.cx, 2, inR.cz); c.updateProjectionMatrix(); } else setSunRig();
     sun.shadow.needsUpdate = true;
   }
   setIslesDaylight(Math.max(L.day, 0.03)); // les îles s'éteignent avec le jour
@@ -10778,7 +10936,7 @@ const WALK = {
 // the water (except on the bridges), marble elsewhere.
 function hallGround(x, z) {
   if (level === 'atelier') return { y: 0, surface: 'stone' };
-  if (x < PAPER.X1 + 0.35 && x > PAPER.X0 - 0.2 && z > PAPER.Z0 - 0.2 && z < PAPER.Z1 + 0.2) return { y: 0, surface: 'stone' }; // salle papier
+  { const r = roomOf(x, z, 0.3); if (r) { const h = r.mossH ? r.mossH(x, z) : 0; return h > 0.012 ? { y: h, surface: 'moss' } : { y: 0, surface: 'stone' }; } } // les salles
   const ax = Math.abs(x);
   if (z > CORR.z0 && z < CORR.z1 && ax > CHANNEL.ix1 - 0.1) return { y: ax <= HALL.x ? 0.07 : 0, surface: 'stone' };
   if (z <= HALL.doorZ - 0.6) return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
@@ -10826,9 +10984,9 @@ function canOccupy(x, z, free = false) {
   if (!free && builder.blocked(x, z, inRoom() ? camera.position.y - 1.58 : 0)) return false;
   if (level === 'atelier') return x > ROOM_LO.x && x < ROOM_HI.x && z > ROOM_LO.z && z < ROOM_HI.z;
   if (!free && door.angle > 0.05 && Math.abs(z - HALL.north) < DOOR_LEAF_W + 0.5 && doorLeafDist(x, z) < 0.32) return false;
-  if (z > CORR.z0 + 0.3 && z < CORR.z1 - CORR.stream - 0.35 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + (x < 0 ? 0.8 : -0.3)) return true;
+  if (z > CORR.z0 + 0.3 && z < CORR.z1 - CORR.stream - 0.35 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + 0.8) return true;
   // Salle papier : tout l'intérieur, sauf les présentoirs.
-  if (x > PAPER.X0 + 0.3 && x < PAPER.X1 - 0.3 && z > PAPER.Z0 + 0.3 && z < PAPER.Z1 - 0.3) return free || !PAPER.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
+  for (const r of ROOMS) if (x > r.X0 + 0.3 && x < r.X1 - 0.3 && z > r.Z0 + 0.3 && z < r.Z1 - 0.3) return free || !r.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
   if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + (z > -13.55 && z < -11.35 ? 1.35 : 0.85) && z > -14.4 && z < -10.4); // (banc, caillebotis et chaussons)
   const onBridge = Math.abs(x) <= WALK.bridgeHalf && z >= WALK.bridgeZMin && z <= WALK.bridgeZMax;
   const ax = Math.abs(x);
@@ -10935,7 +11093,7 @@ const QUALITY_FROM_URL = !PUBLIC && QUALITIES.includes(new URLSearchParams(locat
 async function calibrate() {
   // Les œuvres doivent être là (au plus 20 s d'attente).
   setLoad(0.88, 'Arrivée des œuvres');
-  await Promise.race([Promise.all(artLoads), new Promise((r) => setTimeout(r, 20000))]);
+  await Promise.race([Promise.all([...artLoads, ...PROP_LOADS]), new Promise((r) => setTimeout(r, 20000))]);
   ldBar.style.transition = ''; ldPct.style.opacity = '';
   setLoad(0.9, 'Réglage pour votre écran');
   await frameMs(600); // premières images : les dernières compilations
@@ -12750,7 +12908,7 @@ const _vE = new THREE.Euler();
 const viewSt = { freeW: null, yaw0: 0, pitch0: 0, on: false, s: 0, f: 0, sE: 0, best: null, init: false, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), eye: new THREE.Vector3(), eyeQ: new THREE.Quaternion() };
 const _vP = new THREE.Vector3(), _vC = new THREE.Vector3(), _vS = new THREE.Vector3(), _vT = new THREE.Vector3(), _vQs = new THREE.Quaternion(), _vM = new THREE.Matrix4(), _vUp = new THREE.Vector3(0, 1, 0), _vFeet = new THREE.Vector3();
 const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
-const ceilAt = (x, z) => (x < PAPER.X1 + 0.3 ? PAPER.H : z > CORR.z0 - 0.3 && z < CORR.z1 + 0.3 && Math.abs(x) > HALL.x ? CORR.height : HALL.wallTop);
+const ceilAt = (x, z) => (x < PAPER.X1 + 0.3 ? PAPER.H : x > ROOM_E.X0 - 0.3 ? ROOM_E.H : z > CORR.z0 - 0.3 && z < CORR.z1 + 0.3 && Math.abs(x) > HALL.x ? CORR.height : HALL.wallTop);
 // En portrait (téléphone), une grande toile ne tient pas en largeur : on cadre
 // surtout la hauteur, et le point de vue ne recule jamais au-delà de 8 m.
 const workFit = (w) => Math.min(8, (Math.max(w.h, w.w / Math.max(camera.aspect, 0.9)) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12 + 0.25);
