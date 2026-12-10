@@ -9425,11 +9425,19 @@ envScene.add(new THREE.Mesh(sky.geometry, sky.material));
 await bootYield();
 const pmremSky = new THREE.PMREMGenerator(renderer);
 await bootYield();
+// Le ciel est rendu dans un cube (réutilisé), puis filtré dans la MÊME
+// cible à chaque fois : la texture d'environnement ne change jamais
+// d'objet. Avant, chaque recalcul créait une nouvelle cible (allocation,
+// et tous les matériaux de la scène à revérifier) : des à-coups, et assez
+// cher pour n'être refait que toutes les 2,5 s — en faisant défiler l'heure,
+// la lumière du ciel restait figée puis sautait d'un coup (flash).
+// 128 px suffisent à une lumière de ciel diffuse.
+const envCubeRT = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+const envCubeCam = new THREE.CubeCamera(0.1, 1000, envCubeRT);
 let skyEnvRT = null, envT = 99, envHour = -99;
 function refreshSkyEnv() {
-  const rt = pmremSky.fromScene(envScene, 0, 0.1, 1000);
-  skyEnvRT?.dispose();
-  skyEnvRT = rt;
+  envCubeCam.update(renderer, envScene);
+  skyEnvRT = pmremSky.fromCubemap(envCubeRT.texture, skyEnvRT);
 }
 // Néons, tous en lumière chaude, posés au sol le long du ruisseau (depuis
 // l'entrée, des deux côtés, tout autour du hall ; au milieu, côté baie). Ceux
@@ -9598,15 +9606,27 @@ function neonsStep(dt) {
   for (const n of neons) {
     if (want && !n.on) { n.on = true; n.delay = Math.random() * 1.6; n.flick = 0.8 + Math.random() * 0.7; }
     if (!want && n.on) { n.on = false; n.flick = 0; }
+    // La LUMIÈRE d'un néon (rubans, projecteurs) monte et descend toujours
+    // en douceur ; seul le TUBE scintille quand il s'amorce, à un rythme de
+    // vrai néon (quelques changements par seconde). Avant, les lumières
+    // clignotaient elles aussi, au hasard à chaque image : toute la salle
+    // flashait en blanc à chaque allumage (et sans cesse en faisant
+    // défiler l'heure).
     let lv;
     if (!n.on) lv = Math.max(0, n.level - dt * 1.5);
-    else if (n.delay > 0) { n.delay -= dt; lv = 0; }
-    else if (n.flick > 0) { n.flick -= dt; lv = (Math.random() < 0.45 ? 0.15 : 0.9) * Math.max(target, 0.25); } // amorçage
-    else lv = n.level + (target - n.level) * Math.min(1, dt * 1.2); // suit l'horaire en douceur
+    else if (n.delay > 0) { n.delay -= dt; lv = n.level; }
+    else lv = n.level + (target - n.level) * Math.min(1, dt * (n.level < target ? 0.9 : 1.2));
     n.level = lv;
+    let glow = lv;
+    if (n.on && n.delay <= 0 && n.flick > 0) {
+      n.flick -= dt;
+      n.fT = (n.fT || 0) - dt;
+      if (n.fT <= 0) { n.fT = 0.05 + Math.random() * 0.12; n.fOn = Math.random() < 0.6; }
+      glow = Math.max(lv, (n.fOn ? 0.8 : 0.1) * Math.max(target, 0.25));
+    }
     const k = lv * WORLD.neonGain;
     // Éteint : un diffuseur gris pâle qui se fond dans le béton ; allumé : il brille.
-    n.mat.color.copy(NEON_OFF).lerp(_neonOn.copy(n.color).multiplyScalar(5), Math.min(1, k));
+    n.mat.color.copy(NEON_OFF).lerp(_neonOn.copy(n.color).multiplyScalar(5), Math.min(1, glow * WORLD.neonGain));
     for (const l of n.lights) l.intensity = k * (l.userData.k ?? 9);
   }
 }
@@ -9666,7 +9686,8 @@ function worldStep(dt) {
   renderer.toneMappingExposure = 1.22 * (1 + (WORLD.nightExposure - 1) * L.night);
   // Lumière du ciel : recalculée toutes les quelques secondes si l'heure a bougé.
   envT += dt;
-  if (envT > (LITE ? 6 : 2.5) && Math.abs(worldClock.state.hour - envHour) > 0.04) { envT = 0; envHour = worldClock.state.hour; refreshSkyEnv(); }
+  // Heure qui défile (boule tenue) : suivie de près ; sinon de temps en temps.
+  if (envT > (dialHolding ? 0.1 : LITE ? 6 : 2.5) && Math.abs(worldClock.state.hour - envHour) > 0.03) { envT = 0; envHour = worldClock.state.hour; refreshSkyEnv(); }
   if (skyEnvRT && scene.environment !== skyEnvRT.texture) scene.environment = skyEnvRT.texture;
   // Brouillard volumétrique et fumée : même soleil.
   _sunCol.copy(sun.color).multiplyScalar(2.6 * sun.intensity / 3.6);
@@ -11949,7 +11970,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { Q, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 function animate() {
   requestAnimationFrame(animate);
