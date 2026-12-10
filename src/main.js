@@ -663,7 +663,7 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
 {
   const B = import.meta.env.BASE_URL + 'assets/';
   const urls = [];
-  for (const o of oeuvresData.oeuvres || []) for (const f of ['couleur', 'relief', 'brillance']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const o of oeuvresData.oeuvres || []) for (const f of QUALITY === 'low' ? ['couleur-m', 'relief-m'] : ['couleur', 'relief', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
   for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
   for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
@@ -2504,7 +2504,8 @@ function loungeFade(x, z) {
   const dE = (LOUNGE.x1 - 0.1 - 1.2 * Math.max(0, rockFbm(z * 0.3 + 47, 1.3) - 0.32)) - x;
   const dS = z - (LOUNGE.z0 + 0.8 * Math.max(0, rockFbm(x * 0.35 + 22, 9) - 0.3));
   const dN = LOUNGE.z1 - 0.6 * Math.max(0, rockFbm(x * 0.35 + 6, 7) - 0.3) - z;
-  const dX = Math.abs(z - ((-4.85 + 18.4) / 2)) - (0.44 + 0.05 + 0.35 * Math.max(0, rockFbm(x * 0.4 + 12, 3) - 0.4));
+  // (le canal du milieu n'existe plus : la mousse est d'un seul tenant)
+  const dX = NO_CROSS ? 99 : Math.abs(z - ((-4.85 + 18.4) / 2)) - (0.44 + 0.05 + 0.35 * Math.max(0, rockFbm(x * 0.4 + 12, 3) - 0.4));
   // The north canal along the bay stays open water: the moss stops at its
   // lip and starts again on the terrace, beyond the glass.
   const dC = Math.max((18.4 - 0.88 - 0.05) - z, z - (18.4 + 0.46 + 0.08));
@@ -2520,7 +2521,10 @@ function loungeHeight(x, z) {
   if (f <= 0) return 0;
   const t = rockFbm(x * 0.45 + 3, z * 0.45);
   // Houle douce, coussins d'une trentaine de centimètres, grain fin.
-  return (0.035 + 0.06 * t * t * (3 - 2 * t) + 0.03 * (rockFbm(x * 1.8, z * 1.8 + 9) - 0.5) + 0.03 * (rockFbm(x * 3.4 + 5, z * 3.4 + 2) - 0.5)) * f;
+  // Plus de relief : de vrais coussins (jusqu'à ~25 cm), des creux, un grain
+  // serré de petites touffes.
+  const t2 = rockFbm(x * 0.9 + 17, z * 0.9 - 4);
+  return (0.04 + 0.13 * t * t * (3 - 2 * t) + 0.06 * t2 * t2 + 0.045 * (rockFbm(x * 1.8, z * 1.8 + 9) - 0.5) + 0.03 * (rockFbm(x * 3.4 + 5, z * 3.4 + 2) - 0.5) + 0.012 * (rockFbm(x * 9.0, z * 9.0) - 0.5)) * f;
 }
 function rockFade(x, z) {
   const ax = Math.abs(x);
@@ -4499,9 +4503,7 @@ function concreteBench(x, y, z, len, alongX, face) {
   addSeat(x, z, len, alongX, y + 0.45, face);
   return m;
 }
-box(0.6, 0.42, 3.4, -2.95, 0.21, 2.6, hallStone);
-HALL_OBSTACLES.push([-3.35, -2.55, 0.8, 4.4, 0.42]);
-addSeat(-2.95, 2.6, 3.4, false, 0.42, [1, 0]);
+// (Le long banc de pierre a été retiré : un seul banc, face à Dondotto.)
 // Extension du balcon, au milieu de l'avant : une avancée de béton ouverte
 // sur le ciel et les îles, où la boule du temps repose sur un autel. Le
 // bassin s'ouvre au milieu pour y mener.
@@ -5134,7 +5136,9 @@ const fernSpots = [
   [2.7, 0, 16.9, 1.2],
 ];
 await bootYield();
-for (const [x, y, z, s] of (LITE ? fernSpots.slice(0, 8) : fernSpots).filter(([fx, , fz]) => !(fz > HALL.doorZ && fx > 0.5) && !(fx < LOUNGE.x1 + 0.3 && fx > LOUNGE.x0 - 0.3 && fz > LOUNGE.z0 && fz < LOUNGE.z1))) {
+// Plus de fougères dans la galerie : seulement la mousse.
+const SHOW_FERNS = false;
+for (const [x, y, z, s] of !SHOW_FERNS ? [] : (LITE ? fernSpots.slice(0, 8) : fernSpots).filter(([fx, , fz]) => !(fz > HALL.doorZ && fx > 0.5) && !(fx < LOUNGE.x1 + 0.3 && fx > LOUNGE.x0 - 0.3 && fz > LOUNGE.z0 && fz < LOUNGE.z1))) {
   const onRocks = y === 0 && Math.abs(x) > PATH_HALF && Math.abs(x) < ISLAND.x1 && z > ISLAND.z0 && z < ISLAND.z1;
   fern(x, onRocks ? ROCK_BASE_Y + rockHeight(x, z) : y, z, s);
 }
@@ -5197,7 +5201,11 @@ function hangPainting(o) {
   band(3, (u, v) => [u, ev * v]); // dessous
   const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.72, metalness: 0 });
   const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
-  artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur.jpg', (t) => {
+  // LÉGER (téléphones, iPhone) : images allégées (1 536 px), pas de cartes de
+  // brillance ni d'ombre — la mémoire d'un téléphone ne tiendrait pas les
+  // versions pleine définition de toutes les toiles.
+  const lite = QUALITY === 'low', sfx = lite ? '-m' : '';
+  artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso;
     mat.map = t; mat.color.set('#ffffff');
     // Un peu de lumière propre à la toile : ses couleurs restent celles de
@@ -5207,15 +5215,15 @@ function hangPainting(o) {
     mat.needsUpdate = true;
     done();
   }, undefined, done)));
-  if ((o.relief ?? 1) > 0) artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief.jpg', (t) => {
+  if ((o.relief ?? 1) > 0) artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => {
     t.anisotropy = artAniso;
     mat.normalMap = t; mat.normalScale.set(1.15 * o.relief, 1.15 * o.relief); mat.needsUpdate = true;
     done();
   }, undefined, done)));
   // Creux de la matière : ombre ambiante (les reliefs se détachent).
-  artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.aoMapIntensity = 1; mat.needsUpdate = true; }, undefined, () => {});
+  if (!lite) artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.aoMapIntensity = 1; mat.needsUpdate = true; }, undefined, () => {});
   // Brillance : les crêtes de peinture un peu satinées, les creux mats.
-  artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1; mat.needsUpdate = true; }, undefined, () => {});
+  if (!lite) artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1; mat.needsUpdate = true; }, undefined, () => {});
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, mat, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
   // Accrochée à 1,5 cm du mur (l'ombre portée la décolle).
@@ -5232,6 +5240,8 @@ function hangPainting(o) {
 }
 await bootYield();
 for (const o of OEUVRES) if (o.mur === 'est' || o.mur === 'ouest') hangPainting(o);
+// (Pas de touffes scannées : le modèle « moss_01 » ressemblait à des
+// feuilles de fougère. Seule la mousse de la galerie, en relief.)
 // Sous chaque œuvre au mur, le sol s'avance : une plateforme de béton, de
 // plain-pied et aussi large que l'œuvre, passe au-dessus du canal jusqu'au
 // mur (l'eau continue dessous). On vient tout près de la toile.
@@ -5342,8 +5352,9 @@ await bootYield();
     // La feuille, posée à 1,5 cm du panneau (ombre fine), face à l'entrée (+x).
     const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.85 });
     const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.22; mat.needsUpdate = true; done(); }, undefined, done)));
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
+    const sfx = QUALITY === 'low' ? '-m' : '';
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.22; mat.needsUpdate = true; done(); }, undefined, done)));
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
     artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1.1; mat.needsUpdate = true; }, undefined, () => {});
     artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.needsUpdate = true; }, undefined, () => {});
     const sh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), mat);
@@ -5867,9 +5878,11 @@ await bootYield();
   //    tourné vers l'allée ; un face au grand tableau du mur est.
   await bootYield();
   {
-    const lx = -7.2, lz = 11.4, ly = ROCK_BASE_Y + loungeHeight(lx, lz);
-    concreteBench(lx, ly, lz, 2.6, false, [1, 0]);
-    concreteBench(8.4, 0, 3.2, 2.6, false, [1, 0]);
+    // Tournés vers les œuvres : sur la mousse, face au rouge et au bleu (entre
+    // les deux) ; près de Dondotto, centré sur la toile.
+    // Un seul banc dans la galerie : face à Dondotto, centré sur la toile
+    // (l'autre est sur le balcon).
+    concreteBench(7.4, 0, 6.8, 2.6, false, [1, 0]);
   }
 }
 
@@ -12269,9 +12282,9 @@ const antenna = (() => {
       float pulse = up;
       // Bleu électrique : plus profond au pied, plus vif vers la tête.
       vec3 col = mix(vec3(0.05, 0.34, 1.0), vec3(0.16, 0.66, 1.0), smoothstep(0.0, uH, vY));
-      gl_FragColor = vec4(col * (0.9 + 2.4 * fr) * flick + vec3(0.3, 0.85, 1.0) * up * 2.0 + vec3(0.55, 0.45, 1.0) * dn * 1.8
+      gl_FragColor = vec4(col * (0.9 + 2.4 * fr) * flick + vec3(0.3, 0.85, 1.0) * up * 1.25 + vec3(0.55, 0.45, 1.0) * dn * 1.1
         + vec3(0.7, 0.92, 1.0) * (exp(-pow((uH - vY) * 9.0, 2.0)) * (0.6 + 4.0 * uSpark)),
-        (0.62 + 0.38 * fr + 0.3 * (up + dn) + uSpark * exp(-pow((uH - vY) * 6.0, 2.0))) * uOpacity);
+        (0.62 + 0.38 * fr + 0.18 * (up + dn) + uSpark * exp(-pow((uH - vY) * 6.0, 2.0))) * uOpacity);
     }`);
   const headMat = glowMat(`void main() {
       float fr = pow(1.0 - abs(dot(vN, vV)), 2.0);
@@ -12290,7 +12303,8 @@ const antenna = (() => {
   // Un cône très léger ; la tige monte 4 cm DANS la tête : au repos, elles se
   // touchent (seule la marche soulève la tête).
   const stemGeo = new THREE.CylinderGeometry(0.017, 0.036, H + 0.04, 12, 24, true).translate(0, (H + 0.04) / 2, 0);
-  const headGeo = new THREE.SphereGeometry(HEAD, 24, 16).translate(0, H + HEAD * 0.9, 0);
+  const headGeo = new THREE.SphereGeometry(HEAD, 24, 16); // posée en position (voir update)
+  const HEAD_Y = H + HEAD * 0.9;
   const skyGeo = new THREE.CylinderGeometry(0.0025, 0.004, 9, 6, 8, true).translate(0, H + HEAD * 1.8 + 4.5, 0);
   const group = new THREE.Group();
   // L'arc entre la tige et la tête : un filament ténu qui grésille quand la
@@ -12318,10 +12332,13 @@ const antenna = (() => {
   group.visible = false;
   scene.add(group);
   const prev = new THREE.Vector3(), vel = new THREE.Vector3(), lean = new THREE.Vector2(), leanV = new THREE.Vector2();
-  let has = false, t = 0, lift = 0, spark = 0;
+  let has = false, t = 0, lift = 0, spark = 0, sy = 1;
   return {
     group,
-    update(dt, feet, opacity, walking) {
+    update(dt, feet, opacity, walking, sitK = 1) {
+      // Assis : la silhouette se tasse (la tête garde sa forme ronde).
+      sy += (sitK - sy) * Math.min(1, dt * 6);
+      group.scale.set(1, sy, 1); head.scale.set(1, 1 / sy, 1);
       t += dt;
       U.uTime.value = t;
       U.uOpacity.value = opacity;
@@ -12338,14 +12355,14 @@ const antenna = (() => {
       // suit le haut de la tige, toujours un peu décollée.
       const lm = Math.hypot(lean.x, lean.y);
       const wasUp = lift > 0.025;
-      lift += ((walking ? 0.05 : 0) + lm * 0.25 - lift) * Math.min(1, dt * (walking ? 4 : 6));
+      lift += ((walking ? 0.085 : 0) + lm * 0.3 - lift) * Math.min(1, dt * (walking ? 4 : 6));
       // La tête revient se poser : petite décharge.
       if (wasUp && lift <= 0.025) spark = 1;
       spark = Math.max(0, spark - dt * 2.2);
       U.uSpark.value = spark * spark;
       U.uGap.value = lift;
-      head.position.set(lean.x * 1.02, lift + (walking ? Math.sin(t * 7.5) * 0.01 : 0), lean.y * 1.02);
-      sky.position.copy(head.position);
+      head.position.set(lean.x * 1.02, HEAD_Y + lift + (walking ? Math.sin(t * 7.5) * 0.01 : 0), lean.y * 1.02);
+      sky.position.set(head.position.x, head.position.y - HEAD_Y, head.position.z);
       // L'arc : du sommet de la tige (penché) jusqu'au bas de la tête.
       arc.position.set(lean.x, H - 0.04, lean.y);
       arc.scale.set(1, Math.max(0.02, lift + 0.08), 1);
@@ -12373,13 +12390,15 @@ const ceilAt = (x, z) => (x < PAPER.X1 + 0.3 ? PAPER.H : z > CORR.z0 - 0.3 && z 
 // surtout la hauteur, et le point de vue ne recule jamais au-delà de 8 m.
 const workFit = (w) => Math.min(8, (Math.max(w.h, w.w / Math.max(camera.aspect, 0.9)) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12 + 0.25);
 function viewBegin(dt) {
-  viewSt.on = level === 'hall' && started && !godMode && !editor.isOpen && !walkMode && !seated;
+  // Assis : la vue reste derrière l'avatar (posé sur le banc), libre à la
+  // souris ; les zones des œuvres sont en pause.
+  viewSt.on = level === 'hall' && started && !godMode && !editor.isOpen && !walkMode;
   if (!viewSt.on) { antenna.update(dt, _vFeet.set(camera.position.x, camera.position.y - 1.58, camera.position.z), 0, false); viewSt.init = false; return false; }
   const eye = viewSt.eye.copy(camera.position), eyeQ = viewSt.eyeQ.copy(camera.quaternion);
   // Les zones des œuvres.
   let sw = 0, sMax = 0, f = 0, best = null;
   _vS.set(0, 0, 0); _vT.set(0, 0, 0);
-  for (const w of works) {
+  for (const w of seated ? [] : works) {
     if (!w.normal) continue;
     const dx = eye.x - w.center.x, dz = eye.z - w.center.z;
     const along = dx * w.normal.x + dz * w.normal.z;
@@ -12448,7 +12467,8 @@ function viewBegin(dt) {
   // première personne (et si la caméra le frôle).
   const camD = Math.hypot(viewSt.pos.x - eye.x, viewSt.pos.z - eye.z);
   const opacity = (1 - sE) * (1 - fz) * (1 - fz) * sstep(0.5, 1.1, camD);
-  antenna.update(dt, _vFeet.set(eye.x, eye.y - 1.58, eye.z), opacity, playerSpeed > 0.4 && grounded);
+  if (seated) _vFeet.set(seated.px, seated.seat.top, seated.pz); else _vFeet.set(eye.x, eye.y - 1.58, eye.z);
+  antenna.update(dt, _vFeet, opacity, playerSpeed > 0.4 && grounded && !seated, seated ? 0.6 : 1);
   camera.position.copy(viewSt.pos);
   camera.quaternion.copy(viewSt.quat);
   camera.updateMatrixWorld();
@@ -12488,7 +12508,7 @@ function artFocusStep(dt) {
   if (best && best.detail && ctZoom.style.display === 'none') {
     const Z = 8, bw = 272 * Z, bh = bw * (best.h / best.w);
     ctZoom.style.display = '';
-    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur.jpg)`;
+    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${QUALITY === 'low' ? '-m' : ''}.jpg)`;
     ctZoom.style.backgroundSize = `${bw}px ${bh}px`;
     ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - 136)}px ${-(best.detail[1] * bh - 85)}px`;
   }
