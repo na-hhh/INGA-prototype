@@ -20,7 +20,7 @@ import { createPaintDecals } from './paintDecals.js';
 import { setIslesDaylight, createSkyIsles, defaultHallDoc, defaultLabDoc, pillarsDoc, setIslesAtmosphere, setAtmoQuality } from './skyIsles.js';
 import { createBirds } from './birds.js';
 import { createIslandFog } from './islandFog.js';
-import { createHangingPlants, createReeds } from './hangingPlants.js';
+import { createHangingPlants } from './hangingPlants.js';
 import { createProps } from './props.js';
 import { createEditor } from './editor.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, createBetonPanel, initBetonQuality, betonQuality, projectPieces, crackAt, betonDomain, setGalleryMoss } from './beton.js';
@@ -1784,7 +1784,6 @@ await bootYield();
 }
 installPanels(hallConcrete, 'wall');
 await bootYield();
-const bridgeMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#c3bfb5', 12), roughness: 0.7 });
 
 function softWaterEnv() {
   const envScene = new THREE.Scene();
@@ -1907,13 +1906,6 @@ function placeProp(id, i, x, y, z, { rot = 0, scale = 1, sink = 0 } = {}) {
   PROP_LOADS.push(p);
   return p;
 }
-function sphere(r, x, y, z, mat, seg = 16) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(r, seg, 12), mat);
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  scene.add(m);
-  return m;
-}
 
 // Hall: ~27 m wide, ~23 m deep, ceiling at 7.4 m.
 // The narrow canal is a recess at the foot of the walls, following the whole
@@ -2007,60 +1999,6 @@ const ISLAND = {
   z1: CHANNEL.iz1 - 2.2,
 };
 
-function ringGeometry(outer, inner) {
-  const position = [];
-  const normal = [];
-  const uv = [];
-  const index = [];
-  const step = 1.6;
-  function edge(a, b) {
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const n = Math.max(1, Math.round(len / step));
-    const pts = [];
-    for (let i = 0; i <= n; i++) {
-      const u = i / n;
-      pts.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
-    }
-    return pts;
-  }
-  const outerLoop = [
-    edge([outer.x0, outer.z0], [outer.x1, outer.z0]),
-    edge([outer.x1, outer.z0], [outer.x1, outer.z1]),
-    edge([outer.x1, outer.z1], [outer.x0, outer.z1]),
-    edge([outer.x0, outer.z1], [outer.x0, outer.z0]),
-  ];
-  const innerLoop = [
-    edge([inner.ix0, inner.iz0], [inner.ix1, inner.iz0]),
-    edge([inner.ix1, inner.iz0], [inner.ix1, inner.iz1]),
-    edge([inner.ix1, inner.iz1], [inner.ix0, inner.iz1]),
-    edge([inner.ix0, inner.iz1], [inner.ix0, inner.iz0]),
-  ];
-  for (let s = 0; s < 4; s++) {
-    const oPts = outerLoop[s];
-    const iPts = innerLoop[s];
-    const count = Math.min(oPts.length, iPts.length);
-    const base = position.length / 3;
-    for (let i = 0; i < count; i++) {
-      position.push(oPts[i][0], 0, oPts[i][1], iPts[i][0], 0, iPts[i][1]);
-      normal.push(0, 1, 0, 0, 1, 0);
-      uv.push(oPts[i][0] * 0.08, oPts[i][1] * 0.08, iPts[i][0] * 0.08, iPts[i][1] * 0.08);
-    }
-    const cols = count;
-    for (let i = 0; i < cols - 1; i++) {
-      const o0 = base + i * 2;
-      const i0 = o0 + 1;
-      const o1 = base + (i + 1) * 2;
-      const i1 = o1 + 1;
-      index.push(o0, i1, i0, o0, o1, i1);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(index);
-  return geo;
-}
 
 waterMat.onBeforeCompile = (shader) => {
   shader.uniforms.uTime = { value: 0 };
@@ -2689,16 +2627,6 @@ function rockFbm(x, z) {
   }
   return v;
 }
-function rockRidged(x, z) {
-  let v = 0, amp = 0.55, f = 1;
-  for (let o = 0; o < 4; o++) {
-    const n = 1 - Math.abs(2 * rockValueNoise(x * f, z * f) - 1);
-    v += amp * n * n;
-    amp *= 0.5;
-    f *= 2.11;
-  }
-  return v;
-}
 // Moss cushions (reference: soft, fully green hummocks lining a concrete
 // wall). The island outline wobbles so the edge along the path meanders
 // organically; the edge profile is a quarter-sine so each cushion rises with
@@ -2747,110 +2675,10 @@ function loungeHeight(x, z) {
   const t2 = rockFbm(x * 0.9 + 17, z * 0.9 - 4);
   return (0.04 + 0.13 * t * t * (3 - 2 * t) + 0.06 * t2 * t2 + 0.045 * (rockFbm(x * 1.8, z * 1.8 + 9) - 0.5) + 0.03 * (rockFbm(x * 3.4 + 5, z * 3.4 + 2) - 0.5) + 0.012 * (rockFbm(x * 9.0, z * 9.0) - 0.5)) * f;
 }
-function rockFade(x, z) {
-  const ax = Math.abs(x);
-  const side = x > 0 ? 40 : 0;
-  const dPath = ax - (PATH_HALF + 0.1 + 2.4 * Math.max(0, rockFbm(z * 0.3 + 3.7 + side, 1.3) - 0.32));
-  const dOut = ISLAND.x1 - 0.05 - 0.8 * Math.max(0, rockFbm(z * 0.27 + 11 + side, 5.1) - 0.3) - ax;
-  const dS = z - (ISLAND.z0 + 0.9 * Math.max(0, rockFbm(ax * 0.35 + 2, 9) - 0.3));
-  const dN = ISLAND.z1 - 0.9 * Math.max(0, rockFbm(ax * 0.35 + 6, 4) - 0.3) - z;
-  // Keep clear of the cross canal (and its coping), with a soft wobble.
-  const dX = NO_CROSS ? 9 : Math.abs(z - CROSS.zc) - (HALL.channel / 2 + 0.34 + 0.6 * Math.max(0, rockFbm(ax * 0.4 + 12, 3) - 0.35));
-  const d = Math.min(dPath, dOut, dS, dN, dX);
-  if (d <= 0) return 0;
-  return Math.sin(Math.min(1, d / 1.3) * Math.PI / 2);
-}
-function rockHeightBase(x, z) {
-  const ax = Math.abs(x);
-  return 0; // only the flat moss lounge (west / right-hand side) remains
-  if (ax <= PATH_HALF || ax >= ISLAND.x1 || z <= ISLAND.z0 || z >= ISLAND.z1) return 0;
-  const f = rockFade(x, z);
-  if (f <= 0) return 0;
-  // Domain-warped smooth fBm → separate rounded mounds with soft saddles.
-  const wx = x + 1.4 * (rockFbm(x * 0.3 + 7.2, z * 0.3) - 0.5);
-  const wz = z + 1.4 * (rockFbm(x * 0.3, z * 0.3 + 3.1) - 0.5);
-  // Kept low and broad (max ~0.45 m) so the moss blends into the room
-  // instead of drawing the eye.
-  const t = Math.min(1, Math.max(0, (rockFbm(wx * 0.3, wz * 0.3) - 0.28) / 0.5));
-  let h = 0.1 + 0.26 * t * t * (3 - 2 * t);
-  // Gentle cushion-scale swells so it still reads as moss, not lawn.
-  h += 0.22 * (rockFbm(x * 0.9 + 5, z * 0.9) - 0.5);
-  // A touch higher against the wall.
-  h += 0.1 * Math.min(1, Math.max(0, (ax - PATH_HALF) / (ISLAND.x1 - PATH_HALF)));
-  return Math.max(0, h) * f;
-}
-// Gravity: a thermal-erosion pass over the base field. Material steeper than
-// the talus angle slides to lower neighbours; where it lands is recorded in a
-// deposition map (scree fans read as loose bare grit, not moss).
-await bootYield();
-const ERO_GX = LITE ? 130 : 260;
-await bootYield();
-const ERO_GZ = LITE ? 150 : 300;
-await bootYield();
-const ERO_X0 = -ISLAND.x1, ERO_X1 = ISLAND.x1;
-await bootYield();
-const ERO_Z0 = ISLAND.z0, ERO_Z1 = ISLAND.z1;
-await bootYield();
-const eroH = new Float32Array(ERO_GX * ERO_GZ);
-await bootYield();
-const eroDep = new Float32Array(ERO_GX * ERO_GZ);
-await bootYield();
-{
-  const cellX = (ERO_X1 - ERO_X0) / (ERO_GX - 1);
-  await bootYield();
-  for (let j = 0; j < ERO_GZ; j++)
-    for (let i = 0; i < ERO_GX; i++)
-      eroH[j * ERO_GX + i] = rockHeightBase(ERO_X0 + i * ((ERO_X1 - ERO_X0) / (ERO_GX - 1)), ERO_Z0 + j * ((ERO_Z1 - ERO_Z0) / (ERO_GZ - 1)));
-  await bootYield();
-  const talus = cellX * 1.1;
-  // Erosion off: moss cushions keep their rounded shape (no scree fans).
-  await bootYield();
-  const iters = 0;
-  await bootYield();
-  for (let it = 0; it < iters; it++) {
-    for (let j = 1; j < ERO_GZ - 1; j++) {
-      for (let i = 1; i < ERO_GX - 1; i++) {
-        const k = j * ERO_GX + i;
-        const h0 = eroH[k];
-        let total = 0;
-        let d0 = 0, d1 = 0, d2 = 0, d3 = 0;
-        const n0 = eroH[k - 1], n1 = eroH[k + 1], n2 = eroH[k - ERO_GX], n3 = eroH[k + ERO_GX];
-        if (h0 - n0 > talus) { d0 = h0 - n0 - talus; total += d0; }
-        if (h0 - n1 > talus) { d1 = h0 - n1 - talus; total += d1; }
-        if (h0 - n2 > talus) { d2 = h0 - n2 - talus; total += d2; }
-        if (h0 - n3 > talus) { d3 = h0 - n3 - talus; total += d3; }
-        if (total <= 0) continue;
-        const move = Math.min(total * 0.18, h0 * 0.5);
-        eroH[k] -= move;
-        if (d0) { eroH[k - 1] += move * d0 / total; eroDep[k - 1] += move * d0 / total; }
-        if (d1) { eroH[k + 1] += move * d1 / total; eroDep[k + 1] += move * d1 / total; }
-        if (d2) { eroH[k - ERO_GX] += move * d2 / total; eroDep[k - ERO_GX] += move * d2 / total; }
-        if (d3) { eroH[k + ERO_GX] += move * d3 / total; eroDep[k + ERO_GX] += move * d3 / total; }
-      }
-    }
-  }
-  // Re-apply the envelope so slid material never creeps onto path or canal.
-  await bootYield();
-  if (iters > 0) for (let j = 0; j < ERO_GZ; j++)
-    for (let i = 0; i < ERO_GX; i++) {
-      const f = rockFade(ERO_X0 + i * ((ERO_X1 - ERO_X0) / (ERO_GX - 1)), ERO_Z0 + j * ((ERO_Z1 - ERO_Z0) / (ERO_GZ - 1)));
-      eroH[j * ERO_GX + i] *= Math.min(1, f * 1.4);
-    }
-}
-function eroSample(arr, x, z) {
-  const gx = ((x - ERO_X0) / (ERO_X1 - ERO_X0)) * (ERO_GX - 1);
-  const gz = ((z - ERO_Z0) / (ERO_Z1 - ERO_Z0)) * (ERO_GZ - 1);
-  if (gx < 0 || gz < 0 || gx > ERO_GX - 1 || gz > ERO_GZ - 1) return 0;
-  const i0 = Math.min(ERO_GX - 2, Math.floor(gx)), j0 = Math.min(ERO_GZ - 2, Math.floor(gz));
-  const fx = gx - i0, fz = gz - j0;
-  const a = arr[j0 * ERO_GX + i0], b = arr[j0 * ERO_GX + i0 + 1];
-  const c = arr[(j0 + 1) * ERO_GX + i0], d = arr[(j0 + 1) * ERO_GX + i0 + 1];
-  return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
-}
-await bootYield();
-const rockHeight = (x, z) => eroSample(eroH, x, z);
-await bootYield();
-const rockDeposit = (x, z) => eroSample(eroDep, x, z);
+// Les anciens îlots de roche moussue (de part et d'autre de l'allée) et leur
+// érosion ont été retirés : seul le tapis de mousse du salon reste. Hauteur
+// nulle partout (plus de grille de 78 000 points calculée au démarrage).
+const rockHeight = () => 0;
 await bootYield();
 const ROCK_BASE_Y = -0.03;
 
@@ -4394,9 +4222,7 @@ brutalBridge({ x0: 0.03, x1: 1.4, z0: -5.6, z1: -3.55, legXs: [0.25, 1.2], legZs
 await bootYield();
 const fish = [];
 await bootYield();
-const fishGeo = new THREE.SphereGeometry(0.12, 12, 8);
 await bootYield();
-const tailGeo = new THREE.ConeGeometry(0.05, 0.13, 4);
 // Swim routes along the true centre lines of the canals, with rounded
 // corners so fish turn smoothly. Two loops, both counter-clockwise like the
 // current: the full ring, and the southern loop that cuts back west through
@@ -4447,7 +4273,6 @@ const LOOP_SOUTH = NO_CROSS ? null : buildLoop([[-FISH_LINE.x, FISH_LINE.zS], [F
 await bootYield();
 const LOOP_ENTRY = buildLoop([[ENTRY.chX0 + 0.2, ENTRY.z0 + 0.5], [ENTRY.chX1 - 0.12, ENTRY.z0 + 0.5], [ENTRY.chX1 - 0.12, HALL.doorZ - 0.4], [ENTRY.chX0 + 0.2, HALL.doorZ - 0.4]], 0.11);
 await bootYield();
-const fishLoop = LOOP_RING.len;
 await bootYield();
 const _loopDir = new THREE.Vector3();
 function sampleLoop(distance, out, loop = LOOP_RING) {
@@ -4703,7 +4528,6 @@ function splashAt(pos, strength, silent = false) {
 // folded linen, stone pedestals with vases and dry branches along the
 // walkways, and a warm glow at the foot of the walls.
 await bootYield();
-const hallStone = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 12), color: '#ecebe2', roughness: 0.85 });
 await bootYield();
 const HALL_OBSTACLES = [];
 await bootYield();
@@ -4877,31 +4701,6 @@ const timeDial = (() => {
   };
 })();
 await bootYield();
-{
-  const fold = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.55), linen);
-  fold.visible = false; // (le linge plié était sur l'ancien banc de pierre, retiré)
-  await bootYield();
-  fold.position.set(-2.95, 0.45, 3.7); await bootYield(); fold.rotation.y = 0.08; await bootYield(); fold.castShadow = true; await bootYield(); scene.add(fold);
-}
-function vaseWithBranch(x, y, z, tone, sc) {
-  const prof = [];
-  for (let i = 0; i <= 12; i++) { const u = i / 12; prof.push(new THREE.Vector2(0.02 + 0.1 * Math.sin(Math.PI * Math.min(1, u * 1.15)) * (u < 0.85 ? 1 : 0.5) + (u > 0.85 ? 0.03 : 0), u * 0.42)); }
-  const v = new THREE.Mesh(new THREE.LatheGeometry(prof, 20), new THREE.MeshStandardMaterial({ color: tone, roughness: 0.85 }));
-  v.scale.setScalar(sc); v.position.set(x, y, z); v.castShadow = true; scene.add(v);
-  const bm = vaseWithBranch.m || (vaseWithBranch.m = new THREE.MeshStandardMaterial({ color: '#5a4636', roughness: 0.9 }));
-  let py = y + 0.36 * sc;
-  const tg = [];
-  const tmpO = new THREE.Object3D();
-  for (let k = 0; k < 5; k++) {
-    const len = (0.2 + Math.random() * 0.25) * sc;
-    const ax = (Math.random() - 0.5) * 0.9, az = (Math.random() - 0.5) * 0.9;
-    tmpO.position.set(x + Math.sin(az) * len * 0.15, py + len / 2, z + Math.sin(ax) * len * 0.3);
-    tmpO.rotation.set(ax, 0, az); tmpO.scale.set(1, 1, 1); tmpO.updateMatrix();
-    tg.push(new THREE.CylinderGeometry(0.004, 0.007, len, 5).applyMatrix4(tmpO.matrix));
-    if (k === 1) py += len * 0.7;
-  }
-  scene.add(new THREE.Mesh(mergeGeometries(tg), bm));
-}
 await bootYield();
 const PX = CHANNEL.ix1 - 0.9;
 await bootYield();
@@ -4935,133 +4734,13 @@ await bootYield();
   }
 }
 await bootYield();
-const stone = new THREE.MeshStandardMaterial({ color: '#97958b', roughness: 1 });
 
 // (Anciennes fissures en lignes vertes : remplacées par les fissures moussues
 // du sol, dessinées dans le béton — voir beton.js et buildCrackMoss.)
 
-function tuft(x, z) {
-  for (const [dx, dz, h, rot] of [[0, 0, 0.11, 0.2], [0.05, 0.03, 0.18, 1.1], [-0.04, 0.045, 0.08, 2.2], [0.02, -0.04, 0.15, 0.7]]) {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.014, h, 0.03), moss);
-    blade.position.set(x + dx, -0.04 + h * 0.5, z + dz);
-    blade.rotation.y = rot;
-    blade.rotation.z = dx * 1.4;
-    blade.castShadow = false;
-    blade.receiveShadow = true;
-    scene.add(blade);
-  }
-}
 // (Les deux petites touffes vertes dans le béton sont retirées.)
 
-// Lush wet plants along the canal: instanced leaves with a wet clearcoat,
-// glistening droplets, and slow drips falling into the water.
-function leafTexture() {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
-  const x = c.getContext('2d');
-  const g = x.createLinearGradient(0, 256, 0, 0);
-  g.addColorStop(0, '#24512b');
-  g.addColorStop(0.55, '#2f6336');
-  g.addColorStop(1, '#3a7340');
-  x.fillStyle = g;
-  x.fillRect(0, 0, 128, 256);
-  x.strokeStyle = 'rgba(214,232,200,0.5)';
-  x.lineWidth = 3;
-  x.beginPath();
-  x.moveTo(64, 252);
-  x.quadraticCurveTo(60, 128, 64, 8);
-  x.stroke();
-  x.lineWidth = 1.2;
-  x.strokeStyle = 'rgba(190,215,178,0.28)';
-  for (let i = 0; i < 9; i++) {
-    const y = 232 - i * 25;
-    x.beginPath();
-    x.moveTo(64, y);
-    x.quadraticCurveTo(96, y - 15, 122, y - 28);
-    x.stroke();
-    x.beginPath();
-    x.moveTo(64, y);
-    x.quadraticCurveTo(32, y - 15, 6, y - 28);
-    x.stroke();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  return t;
-}
-function leafGeometry() {
-  const s = new THREE.Shape();
-  s.moveTo(0, 0);
-  s.bezierCurveTo(0.17, 0.1, 0.21, 0.38, 0.025, 0.78);
-  s.bezierCurveTo(0.01, 0.81, -0.01, 0.81, -0.025, 0.78);
-  s.bezierCurveTo(-0.21, 0.38, -0.17, 0.1, 0, 0);
-  const geo = new THREE.ShapeGeometry(s, 10);
-  geo.computeBoundingBox();
-  const bb = geo.boundingBox;
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i);
-    const py = pos.getY(i);
-    uv.setXY(i, (px - bb.min.x) / (bb.max.x - bb.min.x), (py - bb.min.y) / (bb.max.y - bb.min.y));
-    const droop = (py / 0.8) ** 2 * 0.3;
-    pos.setZ(i, -droop + Math.abs(px) * 0.5);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-await bootYield();
-const leafMat = new THREE.MeshPhysicalMaterial({
-  map: leafTexture(),
-  color: '#cfd8c8',
-  roughness: 0.38,
-  clearcoat: 1,
-  clearcoatRoughness: 0.14,
-  envMapIntensity: 1.0,
-  side: THREE.DoubleSide,
-});
-await bootYield();
-const plantSpots = [];
-await bootYield();
-for (let z = 0; z <= 14; z += 4.5) {
-  plantSpots.push([-(CHANNEL.ix1 + 0.33), -0.16, z + (Math.random() - 0.5) * 1.4]);
-  plantSpots.push([CHANNEL.ix1 + 0.33, -0.16, z + 2.2 + (Math.random() - 0.5) * 1.4]);
-}
-plantSpots.push(
-  [-1.6, -0.16, -4.5],
-  [1.65, -0.16, -4.3],
-  [-4.6, ROCK_BASE_Y + loungeHeight(-4.6, 9.4), 9.4]
-);
-await bootYield();
-const LEAVES_PER_PLANT = 14;
-await bootYield();
-const leafMesh = new THREE.InstancedMesh(leafGeometry(), leafMat, plantSpots.length * LEAVES_PER_PLANT);
-leafMesh.castShadow = true;
-leafMesh.receiveShadow = true;
-await bootYield();
-const dummy = new THREE.Object3D();
-await bootYield();
-const tint = new THREE.Color();
-await bootYield();
-let li = 0;
-await bootYield();
-for (const [px, py, pz] of plantSpots) {
-  for (let k = 0; k < LEAVES_PER_PLANT; k++) {
-    dummy.position.set(px + (Math.random() - 0.5) * 0.3, py, pz + (Math.random() - 0.5) * 0.3);
-    dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
-    dummy.rotateX(-(0.35 + Math.random() * 0.75));
-    const sc = 0.65 + Math.random() * 1.15;
-    dummy.scale.setScalar(sc);
-    dummy.updateMatrix();
-    leafMesh.setMatrixAt(li, dummy.matrix);
-    tint.setScalar(0.78 + Math.random() * 0.3);
-    leafMesh.setColorAt(li, tint);
-    li++;
-  }
-}
-// (Les plantes basses en rosette le long du canal sont retirées : leafMesh n'est plus ajouté.)
-cullByZone(leafMesh, 4, 0.8);
+// (Les plantes basses du bord du canal sont retirées : seulement la mousse.)
 
 // Hanging vines (pothos-like) from the light-well frames: mostly short,
 // a few longer strands, swaying very slightly. Instanced heart leaves.
@@ -5204,193 +4883,10 @@ let vineKit = null; // shared heart-leaf geometry + swaying material
 }
 
 await bootYield();
-const dropletMat = new THREE.MeshPhysicalMaterial({
-  color: '#eef4f2',
-  roughness: 0.04,
-  metalness: 0,
-  transparent: true,
-  opacity: 0.5,
-  clearcoat: 1,
-  clearcoatRoughness: 0.03,
-  envMapIntensity: 2.4,
-});
-await bootYield();
-const dropletGeo = new THREE.SphereGeometry(0.014, 8, 6);
-await bootYield();
-const dropletMesh = new THREE.InstancedMesh(dropletGeo, dropletMat, plantSpots.length * 7);
-await bootYield();
-let di = 0;
-await bootYield();
-for (const [px, py, pz] of plantSpots) {
-  for (let k = 0; k < 7; k++) {
-    const a = Math.random() * Math.PI * 2;
-    const r = 0.15 + Math.random() * 0.55;
-    dummy.position.set(px + Math.cos(a) * r, py + 0.12 + Math.random() * 0.6, pz + Math.sin(a) * r);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(0.7 + Math.random() * 1.1);
-    dummy.updateMatrix();
-    dropletMesh.setMatrixAt(di++, dummy.matrix);
-  }
-}
-await bootYield();
-// (Les gouttes des plantes du bord du canal, retirées avec elles : elles
-// flottaient seules au-dessus de l'eau.)
 
-// Fractal ferns: each frond is built recursively (rachis -> pinnae -> pinnules),
-// the same branching rule applied at every level. uv.y stores the distance to the
-// tip so the wind shader can weight its displacement.
-function fernGeometry(frondCount) {
-  const pos = [];
-  const nor = [];
-  const uvA = [];
-  const idx = [];
-  let vi = 0;
-  const up = new THREE.Vector3(0, 1, 0);
-  const _side = new THREE.Vector3();
-  const _n = new THREE.Vector3();
-  const _tip = new THREE.Vector3();
-  function quad(o, dirN, l, w, t) {
-    _side.crossVectors(dirN, up);
-    if (_side.lengthSq() < 1e-6) _side.set(1, 0, 0);
-    _side.normalize();
-    _n.crossVectors(_side, dirN).normalize();
-    _tip.copy(o).addScaledVector(dirN, l);
-    const pts = [
-      [o.x + _side.x * w / 2, o.y + _side.y * w / 2, o.z + _side.z * w / 2],
-      [o.x - _side.x * w / 2, o.y - _side.y * w / 2, o.z - _side.z * w / 2],
-      [_tip.x - _side.x * w * 0.12, _tip.y - _side.y * w * 0.12, _tip.z - _side.z * w * 0.12],
-      [_tip.x + _side.x * w * 0.12, _tip.y + _side.y * w * 0.12, _tip.z + _side.z * w * 0.12],
-    ];
-    for (const p of pts) {
-      pos.push(p[0], p[1], p[2]);
-      nor.push(_n.x, _n.y, _n.z);
-      uvA.push(0, t);
-    }
-    idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
-    vi += 4;
-  }
-  const segsByLevel = LITE ? [0, 4, 9] : [0, 6, 13];
-  function branch(origin, dir, len, level, t0, t1) {
-    const d = dir.clone().normalize();
-    if (level === 0) {
-      quad(origin, d, len, len * 0.42, t1);
-      return;
-    }
-    const segs = segsByLevel[level];
-    const p = origin.clone();
-    const droop = level === 2 ? 0.055 : 0.1;
-    const sideV = new THREE.Vector3();
-    for (let i = 0; i < segs; i++) {
-      const f = i / segs;
-      const t = t0 + (t1 - t0) * f;
-      const segLen = len / segs;
-      d.y -= droop * (0.4 + f);
-      d.normalize();
-      quad(p, d, segLen * 1.06, len * 0.016 * (1.6 - f), t);
-      const childLen = len * (level === 2 ? 0.3 : 0.42) * (1 - f * 0.8);
-      sideV.crossVectors(d, up).normalize();
-      for (const s of [1, -1]) {
-        const cd = d.clone().multiplyScalar(0.5).addScaledVector(sideV, s);
-        cd.y += level === 2 ? 0.06 : 0.0;
-        branch(p, cd, childLen, level - 1, t, Math.min(1, t + 0.18));
-      }
-      p.addScaledVector(d, segLen);
-    }
-  }
-  for (let fIdx = 0; fIdx < frondCount; fIdx++) {
-    const yawA = (fIdx / frondCount) * Math.PI * 2 + Math.random() * 0.5;
-    const pitch = 0.95 + Math.random() * 0.4;
-    const dir = new THREE.Vector3(
-      Math.cos(yawA) * Math.cos(pitch),
-      Math.sin(pitch),
-      Math.sin(yawA) * Math.cos(pitch)
-    );
-    branch(new THREE.Vector3(0, 0, 0), dir, 0.85 + Math.random() * 0.45, 2, 0, 1);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvA, 2));
-  geo.setIndex(idx);
-  return geo;
-}
 await bootYield();
-const fernUniforms = { uTime: { value: 0 } };
-await bootYield();
-const fernMat = new THREE.MeshPhysicalMaterial({
-  color: '#2d5f35',
-  roughness: 0.4,
-  clearcoat: 0.9,
-  clearcoatRoughness: 0.18,
-  envMapIntensity: 0.9,
-  side: THREE.DoubleSide,
-});
-fernMat.onBeforeCompile = (sh) => {
-  sh.uniforms.uTime = fernUniforms.uTime;
-  sh.vertexShader = `uniform float uTime;\n${sh.vertexShader.replace(
-    '#include <begin_vertex>',
-    `#include <begin_vertex>
-     float windW = uv.y * uv.y;
-     transformed.x += sin(uTime * 1.4 + position.y * 2.0 + position.x * 3.1) * 0.028 * windW;
-     transformed.z += cos(uTime * 1.1 + position.z * 2.7 + position.x * 1.3) * 0.022 * windW;`
-  )}`;
-};
-fernMat.customProgramCacheKey = () => 'inga-fern-wind';
-await bootYield();
-const fernVariants = [];
-await bootYield();
-const FERN_FRONDS = LITE ? 6 : 9;
-await bootYield();
-for (let i = 0; i < 4; i++) fernVariants.push(fernGeometry(FERN_FRONDS));
-await bootYield();
-const ferns = [];
-function fern(x, y, z, scale) {
-  const mesh = new THREE.Mesh(fernVariants[Math.floor(Math.random() * fernVariants.length)], fernMat);
-  mesh.position.set(x, y, z);
-  mesh.rotation.y = Math.random() * Math.PI * 2;
-  mesh.scale.setScalar(scale);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  scene.add(mesh);
-  ferns.push({ mesh, bx: 0, bz: 0, vx: 0, vz: 0, phase: Math.random() * 6, yaw: mesh.rotation.y });
-}
-await bootYield();
-const fernSpots = [
-  [-2.3, 0, 3.1, 1.15], [3.0, 0, 5.3, 1.0], [2.2, 0, 4.6, 0.7],
-  [-3.1, 0, 4.0, 0.85], [6.9, 0, 9.1, 1.25], [-6.8, 0, 15.6, 1.2],
-  [-7.1, 0, 5.4, 0.9], [7.2, 0, 16.9, 1.05], [2.4, 0, -3.5, 0.8],
-  [-2.5, 0, -3.3, 0.95], [5.0, 0, 12.4, 1.1], [-4.6, 0, 10.2, 0.95],
-  [2.7, 0, 4.9, 1.3], [-(CHANNEL.ix1 + 0.23), -0.16, 13.0, 1.35], [CHANNEL.ix1 + 0.23, -0.16, 3.8, 1.3],
-  [2.7, 0, 16.9, 1.2],
-];
-await bootYield();
-// Plus de fougères dans la galerie : seulement la mousse.
-const SHOW_FERNS = false;
-for (const [x, y, z, s] of !SHOW_FERNS ? [] : (LITE ? fernSpots.slice(0, 8) : fernSpots).filter(([fx, , fz]) => !(fz > HALL.doorZ && fx > 0.5) && !(fx < LOUNGE.x1 + 0.3 && fx > LOUNGE.x0 - 0.3 && fz > LOUNGE.z0 && fz < LOUNGE.z1))) {
-  const onRocks = y === 0 && Math.abs(x) > PATH_HALF && Math.abs(x) < ISLAND.x1 && z > ISLAND.z0 && z < ISLAND.z1;
-  fern(x, onRocks ? ROCK_BASE_Y + rockHeight(x, z) : y, z, s);
-}
+// (Plus de fougères dans la galerie : seulement la mousse.)
 
-// Drips: a few droplets detach from canal-side plants and fall into the water.
-await bootYield();
-const drips = [];
-await bootYield();
-const dripGeo = new THREE.SphereGeometry(0.016, 8, 6);
-await bootYield();
-for (let i = 0; i < 0; i++) { // (gouttes retirées)
-  const spot = plantSpots[Math.floor(Math.random() * (plantSpots.length - 4))];
-  const m = new THREE.Mesh(dripGeo, dropletMat);
-  m.castShadow = false;
-  scene.add(m);
-  drips.push({
-    m,
-    x: spot[0] + (Math.random() - 0.5) * 0.4,
-    z: spot[2] + (Math.random() - 0.5) * 0.4,
-    top: 0.45 + Math.random() * 0.5,
-    period: 2.6 + Math.random() * 3.4,
-    phase: Math.random() * 6,
-  });
-}
 
 await bootYield();
 // ---- Les œuvres (catalogue : src/oeuvres.json) ----------------------------
@@ -5782,36 +5278,6 @@ const BAL = {
   z1: HALL.north + HALL.wallT + TERRACE.depth,
   halfW: HALL.x + HALL.wallT,
 };
-// Le canal du nord se prolonge sous la baie, traverse le balcon dans une
-// rigole de béton et se déverse dans le vide : une cascade qui tombe vers le
-// ciel en s'effilochant.
-const RUNNEL = { x: -10, w: 0.56 };
-// (Retirés pour l'instant : à refaire proprement.)
-if (false) {
-  const { x, w } = RUNNEL, za = HALL.north, zb = BAL.z1, L = zb - za;
-  for (const sx of [-1, 1]) box(0.08, 0.12, L, x + sx * (w / 2 + 0.04), 0.06, za + L / 2, hallConcrete);
-  box(w, 0.02, L, x, 0.005, za + L / 2, bedMat, false);
-  const wm = new THREE.Mesh(new THREE.PlaneGeometry(w, L).rotateX(-Math.PI / 2), canalWaterMat);
-  wm.position.set(x, 0.07, za + L / 2); wm.renderOrder = 1;
-  scene.add(wm);
-  const fallMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: canalLifeUniforms.uTime }, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
-    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; vec3 p = position; p.x *= 1.0 + (1.0 - uv.y) * 1.6; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }',
-    fragmentShader: `uniform float uTime; varying vec2 vUv;
-      float h(float n) { return fract(sin(n) * 43758.5453); }
-      void main() {
-        float x = vUv.x * 14.0, col = floor(x), fx = fract(x);
-        float speed = 0.55 + 0.45 * h(col);
-        float streak = smoothstep(0.5, 0.0, abs(fx - 0.5)) * (0.55 + 0.45 * sin((vUv.y * 9.0 + uTime * 6.0 * speed) + h(col) * 6.28));
-        float fade = smoothstep(0.0, 0.55, vUv.y) * (1.0 - smoothstep(0.92, 1.0, vUv.y) * 0.3);
-        float edge = smoothstep(0.0, 0.15, vUv.x) * smoothstep(1.0, 0.85, vUv.x);
-        gl_FragColor = vec4(vec3(0.86, 0.93, 0.98), (0.12 + 0.5 * streak) * fade * edge);
-      }`,
-  });
-  const fall = new THREE.Mesh(new THREE.PlaneGeometry(w, 34), fallMat);
-  fall.position.set(x, 0.07 - 17, zb + 0.06); fall.renderOrder = 2;
-  scene.add(fall);
-}
 // Glass bay after the reference photo: very large panes, slender dark steel
 // mullions (6 cm face, 16 cm deep), a single broader transom at sill/rail
 // height, thin head and floor frames. Five 4.8 m bays; the centre bay holds
@@ -6137,51 +5603,6 @@ await bootYield();
   box(outerX * 2, 1.0, BAL.z0 - plinthZ0, 0, CANAL_BED_Y - 0.06 - 0.5, (plinthZ0 + BAL.z0) / 2, hallConcrete, false); // top below the canal bed
 }
 
-// Moss lips and leafy tufts along the top edges of roof openings.
-function buildRoofPlants(rects, roofY) {
-  if (!vineKit) return;
-  const lipGeos = [], mats = [];
-  const d = new THREE.Object3D();
-  for (const [x0, z0, x1, z1] of rects) {
-    for (const [ez, out] of [[z0, -1], [z1, 1]]) {
-      const len = x1 - x0 + 0.3;
-      const lip = new THREE.CylinderGeometry(0.16, 0.16, len, 10, Math.max(4, Math.round(len * (LITE ? 2 : 4))), false);
-      lip.rotateZ(Math.PI / 2);
-      const p = lip.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const r = 0.75 + 0.5 * rockFbm(p.getX(i) * 1.3 + ez, p.getY(i) * 3 + p.getZ(i) * 3);
-        p.setY(i, p.getY(i) * r * 0.7);
-        p.setZ(i, p.getZ(i) * r);
-      }
-      lip.translate((x0 + x1) / 2, roofY + 0.04, ez + out * 0.06);
-      lipGeos.push(lip);
-      const tufts = Math.max(1, Math.round(len / (LITE ? 1.6 : 1.0)));
-      for (let k = 0; k < tufts; k++) {
-        const tx = x0 + Math.random() * (x1 - x0), tz = ez + out * (0.05 + Math.random() * 0.25);
-        for (let i = 0, n = 4 + ((Math.random() * 4) | 0); i < n; i++) {
-          d.position.set(tx + (Math.random() - 0.5) * 0.2, roofY + 0.05, tz + (Math.random() - 0.5) * 0.2);
-          d.rotation.set(Math.PI + (Math.random() - 0.5) * 0.9 - out * 0.5, Math.random() * 6.28, 0, 'YXZ');
-          d.scale.setScalar(0.18 + Math.random() * 0.22);
-          d.updateMatrix();
-          mats.push(d.matrix.clone());
-        }
-      }
-    }
-  }
-  const lipMesh = new THREE.Mesh(mergeGeometries(lipGeos), new THREE.MeshStandardMaterial({ color: '#4f6a31', roughness: 1 }));
-  lipMesh.castShadow = true;
-  lipMesh.receiveShadow = true;
-  scene.add(lipMesh);
-  const geo = vineKit.heartGeo.clone();
-  geo.setAttribute('aVine', new THREE.InstancedBufferAttribute(new Float32Array(mats.length * 2), 2));
-  const im = new THREE.InstancedMesh(geo, vineKit.vineMat, mats.length);
-  const c = new THREE.Color();
-  for (let i = 0; i < mats.length; i++) { im.setMatrixAt(i, mats[i]); im.setColorAt(i, c.setScalar(0.6 + Math.random() * 0.35)); }
-  im.castShadow = true;
-  im.frustumCulled = false;
-  scene.add(im);
-  cullByZone(im, 4, 0.8);
-}
 
 await bootYield();
 // ---- Mobilier & sculptures : béton brut où la nature reprend ----
@@ -6233,23 +5654,6 @@ await bootYield();
   }
   await bootYield();
   const mossGeosAll = [];
-  // 1. Flared concrete blocks with moss & lichen on top and in side hollows.
-  function mossBlock(x, z, w, d, h, flare, rotY) {
-    const g = new THREE.BoxGeometry(w, h, d, 1, 1, 1);
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) { p.setX(i, p.getX(i) * flare); p.setZ(i, p.getZ(i) * flare); }
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, concreteF);
-    m.position.set(x, h / 2, z); m.rotation.y = rotY; m.castShadow = true; m.receiveShadow = true;
-    scene.add(m);
-    const lumps = mossLumps(0, h / 2 + 0.01, 0, w * flare * 0.32, d * flare * 0.32, 4 + Math.round(w * d * 14), Math.min(w, d) * 0.32, 0.35);
-    // a hollow on one side, filled with moss
-    lumps.push(...mossLumps(w * (0.5 + (flare - 1) * 0.3) * 0.98, -h * 0.1, 0, d * 0.18, h * 0.16, 3, Math.min(d, h) * 0.18, 0.3, 'x'));
-    const tmp = new THREE.Object3D(); tmp.position.set(x, h / 2, z); tmp.rotation.y = rotY; tmp.updateMatrix();
-    for (const lg of lumps) { lg.applyMatrix4(tmp.matrix); mossGeosAll.push(lg); }
-    const r = Math.max(w, d) * flare * 0.6 + 0.2;
-    HALL_OBSTACLES.push([x - r, x + r, z - r, z + r]);
-  }
   // La mousse du sol monte délicatement sur le pilier du balcon : une fine
   // peau de mousse (le même matériau que le salon), au bord supérieur
   // irrégulier, plus haute par endroits, collée à la colonne.
@@ -6364,19 +5768,6 @@ await bootYield();
     }
     const m = new THREE.Mesh(mergeGeometries(gs), hallMossMat);
     m.receiveShadow = true; scene.add(m);
-  }
-  if (false) {
-    const col = TERRACE.column;
-    const n = LITE ? 26 : 44;
-    for (let k = 0; k < n; k++) {
-      const a = Math.random() * Math.PI * 2;
-      const hgt = Math.pow(Math.random(), 2.2) * 0.55;
-      const lumps = mossLumps(0, 0, 0, 0.02, 0.02, 1, 0.12 * (1 - hgt * 0.8) + 0.03, 0.12, 'x');
-      const tmp = new THREE.Object3D();
-      tmp.position.set(col.x + Math.cos(a) * (col.r - 0.01), 0.02 + hgt, col.z + Math.sin(a) * (col.r - 0.01));
-      tmp.rotation.y = -a; tmp.updateMatrix();
-      for (const lg of lumps) { lg.applyMatrix4(tmp.matrix); mossGeosAll.push(lg); }
-    }
   }
   await bootYield();
   const mossMesh = mossGeosAll.length ? new THREE.Mesh(mergeGeometries(mossGeosAll), mossMatF) : new THREE.Object3D();
@@ -10386,7 +9777,6 @@ function worldStep(dt) {
   birds.update(t, Math.min(1, skyLook.day * 1.4)); // ils se posent pour la nuit
   if (hall && started) plantClock += dt;
   hangingPlants.update(t, Math.min(1.12, (plantClock / PLANT_GROW_S) * 1.12));
-  reeds.update(t);
   ivyPlants.update(t, Math.min(1.12, (plantClock / IVY_GROW_S) * 1.12));
   islandFog.update(t, skyLook);
   setIslesAtmosphere(skyLook, atmoIsles); atmoIsles = null;
@@ -10608,26 +9998,6 @@ await bootYield();
 const PLANT_GROW_S = 75;
 await bootYield();
 let plantClock = 0;
-// Graminées : dans le ruisseau de l'entrée (plus serrées vers la salle) et
-// de part et d'autre du pont d'entrée, dans le canal : elles l'encadrent.
-await bootYield();
-const reeds = createReeds({ scene, lite: QUALITY === 'low' });
-await bootYield();
-{
-  const T = [], wy = CANAL_WATER_Y - 0.12;
-  await bootYield();
-  for (let z = ENTRY.z0 + 0.8; z < HALL.doorZ - 0.2; z += 0.9 + Math.random() * 0.8) {
-    const near = (z - ENTRY.z0) / (HALL.doorZ - ENTRY.z0);
-    if (Math.random() < 0.35 + near * 0.6) T.push({ x: ENTRY.chX0 + 0.15 + Math.random() * (ENTRY.chX1 - ENTRY.chX0 - 0.3), y: wy, z, n: 14 + near * 16, h: 1.0 + near * 0.6, r: 0.14 });
-  }
-  await bootYield();
-  for (const sx of [-1, 1]) for (let k = 0; k < 4; k++) {
-    T.push({ x: sx * (1.75 + k * 0.55 + Math.random() * 0.2), y: wy, z: HALL.doorZ + 0.25 + Math.random() * (CHANNEL.iz0 - HALL.doorZ - 0.5), n: 22 - k * 3, h: 1.6 - k * 0.15, r: 0.2 });
-  }
-  await bootYield();
-  // (Les touffes d'herbes de l'entrée, façon aloe vera, sont retirées.)
-  // (rien à poser)
-}
 // Murs moussus : le couloir d'entrée (coulures du plafond, mousse au pied
 // des murs) et la sortie du ruisseau dans la salle (la mousse monte depuis
 // l'eau) — voir beton.js.
@@ -11467,67 +10837,6 @@ const windRush = (() => {
     },
   };
 })();
-// Stone giving way, very softly: short low-mid grinding grains (no bright
-// clicks), each with a tiny dull knock. Barely there.
-function crackle(level = 0.4) {
-  try {
-    if (!uiCtx) uiCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (uiCtx.state === 'suspended') uiCtx.resume();
-    const ctx = uiCtx, sr = ctx.sampleRate, t0 = ctx.currentTime + 0.005;
-    const n = Math.floor(sr * (0.05 + Math.random() * 0.05));
-    const b = ctx.createBuffer(1, n, sr), d = b.getChannelData(0);
-    // Grainy: sparse impulses smeared together, not white hiss.
-    for (let i = 0; i < n; i++) d[i] = (Math.random() < 0.18 ? (Math.random() * 2 - 1) : 0) * Math.pow(1 - i / n, 1.6);
-    const src = ctx.createBufferSource(); src.buffer = b;
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 380 + Math.random() * 420; bp.Q.value = 0.9;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
-    const g = ctx.createGain(); g.gain.value = 0.05 * level;
-    src.connect(bp).connect(lp).connect(g).connect(ctx.destination);
-    src.start(t0);
-    const o = ctx.createOscillator(); o.frequency.setValueAtTime(120 + Math.random() * 40, t0); o.frequency.exponentialRampToValueAtTime(60, t0 + 0.06);
-    const og = ctx.createGain(); og.gain.setValueAtTime(0.0001, t0); og.gain.exponentialRampToValueAtTime(0.02 * level, t0 + 0.006); og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.08);
-    o.connect(og).connect(ctx.destination); o.start(t0); o.stop(t0 + 0.1);
-  } catch (e) { /* audio indisponible */ }
-}
-function concreteCrack() {
-  try {
-    if (!uiCtx) uiCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (uiCtx.state === 'suspended') uiCtx.resume();
-    const ctx = uiCtx, sr = ctx.sampleRate, now = ctx.currentTime + 0.01;
-    const out = ctx.createGain();
-    out.gain.value = 0.32;
-    out.connect(ctx.destination);
-    const noiseBuf = (sec, shape) => {
-      const n = Math.floor(sr * sec), b = ctx.createBuffer(1, n, sr), d = b.getChannelData(0);
-      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * shape(i / n);
-      return b;
-    };
-    const play = (buf, t, type, freq, q, gain) => {
-      const src = ctx.createBufferSource(); src.buffer = buf;
-      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-      const g = ctx.createGain(); g.gain.value = gain;
-      src.connect(f).connect(g).connect(out); src.start(t);
-    };
-    // Crackles: tiny clicks spread over ~0.35 s, getting fainter.
-    for (let i = 0; i < 11; i++) {
-      const t = now + Math.pow(Math.random(), 1.6) * 0.35;
-      play(noiseBuf(0.004 + Math.random() * 0.008, (u) => Math.pow(1 - u, 3)), t, 'bandpass', 1800 + Math.random() * 2600, 1.2, 0.5 * (1 - (t - now) / 0.4));
-    }
-    // The snap.
-    play(noiseBuf(0.06, (u) => Math.exp(-u * 9)), now + 0.04, 'highpass', 900, 0.7, 0.9);
-    // Gritty rumble of grains.
-    play(noiseBuf(0.5, (u) => Math.exp(-u * 4) * (0.6 + 0.4 * Math.random())), now + 0.05, 'lowpass', 420, 0.6, 0.6);
-    // Dull thud.
-    const o = ctx.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(95, now + 0.04);
-    o.frequency.exponentialRampToValueAtTime(42, now + 0.22);
-    const og = ctx.createGain();
-    og.gain.setValueAtTime(0.0001, now + 0.04);
-    og.gain.exponentialRampToValueAtTime(0.55, now + 0.05);
-    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
-    o.connect(og).connect(out); o.start(now + 0.04); o.stop(now + 0.35);
-  } catch (e) { /* audio indisponible */ }
-}
 function uiClick(level = 1) {
   try {
     if (!uiCtx) uiCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -11580,31 +10889,6 @@ function noiseBuffer(ctx, seconds, brown = false) {
   for (let i = 0; i < n; i++) {
     const w = Math.random() * 2 - 1;
     if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w;
-  }
-  return b;
-}
-// Recognisable running water: many tiny resonant "bubbles" (rising, fast
-// decaying sine chirps — the acoustic signature of a brook) over a soft
-// bed of filtered noise. Rendered once into a loopable buffer.
-function brookBuffer(ctx, seconds, density, fMin, fMax, bed) {
-  const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
-  const b = ctx.createBuffer(1, n, sr), d = b.getChannelData(0);
-  let lp = 0;
-  for (let i = 0; i < n; i++) { lp += 0.08 * ((Math.random() * 2 - 1) - lp); d[i] = lp * bed; }
-  const count = Math.floor(density * seconds);
-  for (let k = 0; k < count; k++) {
-    const start = Math.floor(Math.random() * n);
-    const f0 = fMin * Math.pow(fMax / fMin, Math.random());
-    const tau = 0.006 + Math.random() * 0.02;
-    const rise = 2 + Math.random() * 6;
-    const amp = (0.03 + Math.random() * 0.06) * Math.pow(fMin / f0, 0.35);
-    const len = Math.floor(sr * tau * 5);
-    let ph = 0;
-    for (let j = 0; j < len; j++) {
-      const t = j / sr;
-      ph += 2 * Math.PI * f0 * (1 + rise * t) / sr;
-      d[(start + j) % n] += Math.sin(ph) * amp * Math.exp(-t / tau);
-    }
   }
   return b;
 }
@@ -11765,19 +11049,6 @@ function scheduleDrip() {
     }
     scheduleDrip();
   }, 2500 + Math.random() * 8000);
-}
-// A fish brushing the water nearby: a soft, short swish.
-function fishSwish(level) {
-  if (!audioCtx || audioCtx.state !== 'running') return;
-  const ctx = audioCtx, t0 = ctx.currentTime + 0.01;
-  const src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, 0.35);
-  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(500, t0); bp.frequency.linearRampToValueAtTime(900, t0 + 0.3); bp.Q.value = 2;
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(0.05 * level, t0 + 0.08);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.33);
-  src.connect(bp).connect(g).connect(AUD.fx);
-  src.start(t0);
 }
 // A fish darting: a short string of bubbles and a swirl of water.
 // The big pivot door turning: a light, low rub along the floor that
@@ -13250,32 +12521,6 @@ function animate() {
   }
   dustGeo.attributes.position.needsUpdate = true;
   dustGeo.attributes.aFade.needsUpdate = true;
-  fernUniforms.uTime.value = t;
-  for (const f of ferns) {
-    const dx = camera.position.x - f.mesh.position.x;
-    const dz = camera.position.z - f.mesh.position.z;
-    const d = Math.hypot(dx, dz);
-    let tx = 0, tz = 0;
-    const R = 1.1 + 0.55 * f.mesh.scale.x;
-    if (started && d < R && camera.position.y < 2.4) {
-      const push = (1 - d / R) * 0.5;
-      const inv = 1 / (d || 1);
-      tx = -dx * inv * push;
-      tz = -dz * inv * push;
-    }
-    f.vx += ((tx - f.bx) * 26 - f.vx * 4.2) * dt;
-    f.vz += ((tz - f.bz) * 26 - f.vz * 4.2) * dt;
-    f.bx += f.vx * dt;
-    f.bz += f.vz * dt;
-    const sway = Math.sin(t * 0.8 + f.phase) * 0.018;
-    f.mesh.rotation.set(f.bz + sway, f.yaw, -f.bx + sway * 0.6);
-  }
-  for (const dr of drips) {
-    const cycle = ((t + dr.phase) % dr.period) / dr.period;
-    const fall = Math.min(1, cycle * 2.6);
-    dr.m.position.set(dr.x, dr.top - (dr.top + 0.09) * fall * fall, dr.z);
-    dr.m.visible = cycle < 0.42;
-  }
   updateAudio(dt, t);
   for (const s of shafts) {
     const d = Math.abs(s.position.z - camera.position.z);

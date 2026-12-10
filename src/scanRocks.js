@@ -94,26 +94,3 @@ export function placeScanRocks(group, list, { shadow = false, far = false } = {}
     });
   }
 }
-
-// Un modèle scanné quelconque (ex. la mousse de Poly Haven, 246 000
-// triangles) : chargé, réuni en une géométrie, simplifié à `tris` triangles.
-export async function loadSimplified(url, tris) {
-  const scene = (await new GLTFLoader().loadAsync(url)).scene;
-  let mesh = null;
-  scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
-  scene.updateMatrixWorld(true);
-  const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-  if (geometry.index && geometry.index.count / 3 > tris * 1.2) {
-    await MeshoptSimplifier.ready;
-    const p = geometry.attributes.position, pos = new Float32Array(p.count * 3);
-    for (let i = 0; i < p.count; i++) { pos[i * 3] = p.getX(i); pos[i * 3 + 1] = p.getY(i); pos[i * 3 + 2] = p.getZ(i); }
-    let [out] = MeshoptSimplifier.simplify(new Uint32Array(geometry.index.array), pos, 3, tris * 3, 0.03);
-    if (out.length > tris * 6) [out] = MeshoptSimplifier.simplify(new Uint32Array(geometry.index.array), pos, 3, tris * 3, 0.1);
-    geometry.setIndex(new THREE.BufferAttribute(out, 1));
-  }
-  geometry.computeBoundingBox();
-  const b = geometry.boundingBox, c = b.getCenter(new THREE.Vector3());
-  geometry.translate(-c.x, -b.min.y, -c.z);
-  geometry.computeBoundingSphere();
-  return { geometry, material: mesh.material, size: b.getSize(new THREE.Vector3()) };
-}
