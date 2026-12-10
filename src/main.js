@@ -4210,7 +4210,9 @@ function buildLoop(pts, r) {
 await bootYield();
 const LOOP_RING = buildLoop([[-FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, FISH_LINE.zN], [-FISH_LINE.x, FISH_LINE.zN]], FISH_LINE.r);
 await bootYield();
-const LOOP_SOUTH = buildLoop([[-FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, CROSS.zc], [-FISH_LINE.x, CROSS.zc]], FISH_LINE.r);
+// (sans canal transversal, la boucle « sud » passait par le bord du sol : les
+// poissons nageaient hors de l'eau. Ils restent alors dans le canal du tour.)
+const LOOP_SOUTH = NO_CROSS ? null : buildLoop([[-FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, FISH_LINE.zS], [FISH_LINE.x, CROSS.zc], [-FISH_LINE.x, CROSS.zc]], FISH_LINE.r);
 await bootYield();
 const LOOP_ENTRY = buildLoop([[ENTRY.chX0 + 0.2, ENTRY.z0 + 0.5], [ENTRY.chX1 - 0.12, ENTRY.z0 + 0.5], [ENTRY.chX1 - 0.12, HALL.doorZ - 0.4], [ENTRY.chX0 + 0.2, HALL.doorZ - 0.4]], 0.11);
 await bootYield();
@@ -4382,7 +4384,7 @@ fishSpecs.forEach((spec, i) => {
   const halfH = spec.len * (spec.cat ? 0.04 : 0.07);
   fish.push({
     group, mat, cat: spec.cat, len: spec.len,
-    loop: spec.entry ? LOOP_ENTRY : i % 3 === 1 ? LOOP_SOUTH : LOOP_RING,
+    loop: spec.entry ? LOOP_ENTRY : i % 3 === 1 && LOOP_SOUTH ? LOOP_SOUTH : LOOP_RING,
     dist: Math.random() * 200,
     // All with the current; each fish its own pace: small ones are quick,
     // koi and gold varied, catfish slow.
@@ -12577,7 +12579,7 @@ function animate() {
   canalLifeUniforms.uTime.value = t;
   for (const L of floatLeaves) {
     L.dist += L.speed * dt;
-    if (!L.loop) L.loop = L.south ? LOOP_SOUTH : LOOP_RING;
+    if (!L.loop) L.loop = L.south && LOOP_SOUTH ? LOOP_SOUTH : LOOP_RING;
     const dirL = sampleLoop(L.dist, _fishPos, L.loop);
     _fishPerp.set(-dirL.z, 0, dirL.x);
     _fishPos.addScaledVector(_fishPerp, L.lane + Math.sin(t * 0.2 + L.rot) * 0.06);
