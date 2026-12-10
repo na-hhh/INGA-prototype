@@ -5579,12 +5579,15 @@ await bootYield();
     const R = (() => { let a = 4242; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; })();
     const clear = { x0: ENTRY.x0 + 0.75, x1: ENTRY.chX0 - 0.15 };
     // (le lierre de l'entrée s'arrête à ~2,5 m du sol : il ne barre jamais la vue)
-    const patch = (x, z, w, len, dens, rot) => HANG_ANCHORS.push({ curtain: true, x, z, y: ENTRY.ceil, rot, width: w, len: Math.min(len, 1.6), dens, clear, grown: true });
+    // len est un FACTEUR (une tige fait jusqu'à ~2,6 m × len) : au-dessus du
+    // passage on reste court (le bas des tiges au-dessus de ~2,3 m) ; seuls
+    // les rideaux du ruisseau, à côté du passage, descendent vers l'eau.
+    const patch = (x, z, w, len, dens, rot, cap = 0.7) => HANG_ANCHORS.push({ curtain: true, x, z, y: ENTRY.ceil, rot, width: w, len: Math.min(len, cap), dens, clear, grown: true });
     // Au-dessus du ruisseau : nappes longues qui descendent jusqu'à l'eau, en
     // désordre (pas une ligne continue).
     for (let z = ENTRY.z0 + 0.6; z < ENTRY.z1 - 0.4;) {
       const w = 1.0 + R() * 2.2;
-      patch((ENTRY.chX0 + ENTRY.chX1) / 2 + (R() - 0.5) * 0.6, z + w / 2, w, 2.6 + R() * 1.6, 0.7 + R() * 0.6, Math.PI / 2 + (R() - 0.5) * 0.7);
+      patch((ENTRY.chX0 + ENTRY.chX1) / 2 + 0.15 + (R() - 0.5) * 0.3, z + w / 2, w, 2.6 + R() * 1.6, 0.7 + R() * 0.6, Math.PI / 2 + (R() - 0.5) * 0.3, 1.4);
       z += w * (0.7 + R() * 0.7);
     }
     // Contre le mur gauche : nappes de longueurs très variées, avec des trous.
@@ -5594,15 +5597,15 @@ await bootYield();
       z += w * (0.8 + R() * 0.9);
     }
     // Quelques touffes isolées au plafond, n'importe où.
-    for (let k = 0; k < 7; k++) patch(ENTRY.x0 + 0.6 + R() * (ENTRY.x1 - ENTRY.x0 - 1.2), ENTRY.z0 + 1 + R() * (eL - 2.5), 0.4 + R() * 0.7, 1.0 + R() * 1.4, 0.8, R() * Math.PI);
+    for (let k = 0; k < 7; k++) patch(ENTRY.x0 + 0.6 + R() * (ENTRY.x1 - ENTRY.x0 - 1.2), ENTRY.z0 + 1 + R() * (eL - 2.5), 0.4 + R() * 0.7, 1.0 + R() * 1.4, 0.8, R() * Math.PI, 0.45);
     // Vers la sortie : ça s'épaissit, en nappes de biais qui se chevauchent
     // (pas un portail), le chemin reste ouvert par des tiges plus courtes.
-    for (let k = 0; k < 5; k++) patch(ENTRY.x0 + 0.5 + R() * (ENTRY.x1 - ENTRY.x0 - 1), ENTRY.z1 - 0.4 - R() * 2.6, 1.0 + R() * 1.6, 2.6 + R() * 1.4, 0.8 + R() * 0.5, (R() - 0.5) * 1.4);
+    for (let k = 0; k < 5; k++) patch(ENTRY.x0 + 0.5 + R() * (ENTRY.x1 - ENTRY.x0 - 1), ENTRY.z1 - 0.4 - R() * 2.6, 1.0 + R() * 1.6, 2.6 + R() * 1.4, 0.8 + R() * 0.5, (R() - 0.5) * 1.4, 0.6);
     // Touffes fournies (pothos, perles, baies), semées irrégulièrement.
     // Couloirs : des rideaux de lierre tombent des fentes, au-dessus du ruisseau
     // (jamais sur le passage).
     for (const sx of [-1, 1]) for (let k = 0; k < 5; k++) HANG_ANCHORS.push({ x: sx * (outerX + HALL.wallT / 2 + 1.3 + k * 2.7 + R() * 0.5), z: CORR.z1 - 0.2, y: CORR.height, width: 0.8 + R() * 0.7, len: 0.45 + R() * 0.55, dens: 0.8 + R() * 0.3, grown: true });
-    for (let k = 0; k < 6; k++) HANG_ANCHORS.push({ x: ENTRY.x0 + 0.4 + R() * 1.2, z: ENTRY.z0 + 1 + R() * (eL - 2), y: ENTRY.ceil, rot: Math.PI / 2 + (R() - 0.5), width: 0.9 + R() * 1.0, len: 0.7 + R() * 0.6, dens: 0.8 + R() * 0.4, grown: true });
+    for (let k = 0; k < 6; k++) HANG_ANCHORS.push({ x: ENTRY.x0 + 0.4 + R() * 1.2, z: ENTRY.z0 + 1 + R() * (eL - 2), y: ENTRY.ceil, rot: Math.PI / 2 + (R() - 0.5), width: 0.9 + R() * 1.0, len: 0.35 + R() * 0.25, dens: 0.8 + R() * 0.4, grown: true });
   }
 
   // The building's underside, bedded on the island's rock.
