@@ -114,7 +114,7 @@ if (SAFE_MODE) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
 // MOYEN et ÉLEVÉ seulement ; LÉGER garde le filtrage PCF, plus rapide.
 // Réglage : PCSS_SOFT ci-dessous (taille apparente du soleil).
 if (QUALITY !== 'low') {
-  const N = QUALITY === 'high' ? 20 : 12;
+  const N = 12; // (20 en ÉLEVÉ : programmes bien plus longs à compiler, pour un gain à peine visible)
   const pcss = `
   #define PCSS_N ${N}
   #define PCSS_DEPTH_M 99.0      // far - near de la caméra d'ombre (m)
@@ -204,6 +204,50 @@ if (QUALITY !== 'low') {
   // Rubans de lumière éteints : sautés. (Allumés, ils restent calculés
   // partout : la lueur chaude du plafond vient de leur somme, même à 15 m.)
   sub(/(rectAreaLight = rectAreaLights\[ i \];\s*)RE_Direct_RectArea\(/, '$1if ( any( greaterThan( rectAreaLight.color, vec3( 0.0 ) ) ) ) RE_Direct_RectArea(');
+  // Programmes plus petits (compilation bien plus rapide, surtout à la
+  // première visite, quand rien n'est encore en cache) : three.js recopie
+  // tout le calcul d'éclairage une fois PAR LUMIÈRE dans chaque matériau
+  // (une vingtaine de projecteurs, onze rubans). Ici, seules les lectures
+  // d'ombre restent recopiées (obligatoire : une carte d'ombre ne se choisit
+  // pas par une variable) ; l'éclairage lui-même est une vraie boucle, écrit
+  // une seule fois. Même résultat.
+  {
+    const sa = c.indexOf('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )'), sb = c.indexOf('#if ( NUM_DIR_LIGHTS > 0 )', sa);
+    if (sa >= 0 && sb > sa) {
+      const block = c.slice(sa, sb), inner = block.slice(block.indexOf('\n') + 1, block.lastIndexOf('#endif'));
+      const SH = spotOk ? 'spotShadow' : 'getShadow';
+      const fast = `
+	SpotLight spotLight;
+	float ingaSpotK[ NUM_SPOT_LIGHTS ];
+	for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) ingaSpotK[ i ] = 1.0;
+	#if defined( USE_SHADOWMAP ) && NUM_SPOT_LIGHT_SHADOWS > 0
+	SpotLightShadow spotLightShadow;
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_SPOT_LIGHT_SHADOWS; i ++ ) {
+		spotLight = spotLights[ i ];
+		getSpotLightInfo( spotLight, geometryPosition, directLight );
+		if ( directLight.visible && receiveShadow ) {
+			spotLightShadow = spotLightShadows[ i ];
+			ingaSpotK[ i ] = ${SH}( spotShadowMap[ i ], spotLightShadow.shadowMapSize, spotLightShadow.shadowIntensity, spotLightShadow.shadowBias, spotLightShadow.shadowRadius, vSpotLightCoord[ i ] );
+		}
+	}
+	#pragma unroll_loop_end
+	#endif
+	for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) {
+		spotLight = spotLights[ i ];
+		getSpotLightInfo( spotLight, geometryPosition, directLight );
+		if ( directLight.visible ) {
+			directLight.color *= ingaSpotK[ i ];
+			RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+		}
+	}
+`;
+      c = c.slice(0, sa) + '#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )\n#if NUM_SPOT_LIGHT_MAPS == 0\n' + fast + '\n#else\n' + inner + '\n#endif\n#endif\n' + c.slice(sb);
+    } else ok = false;
+    const ra = c.indexOf('#if ( NUM_RECT_AREA_LIGHTS > 0 )'), rb = c.indexOf('#endif', ra);
+    if (ra >= 0 && rb > ra) c = c.slice(0, ra) + c.slice(ra, rb).replace('#pragma unroll_loop_start', '').replace('#pragma unroll_loop_end', '') + c.slice(rb);
+    else ok = false;
+  }
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('nolightopt')) ok = false; // dev : comparer avec/sans
   if (ok) {
     THREE.ShaderChunk.lights_fragment_begin = c;
@@ -295,7 +339,7 @@ function setLoad(p, txt) {
   ldP = Math.max(ldP, Math.min(1, p));
   if (txt) ldTxt.textContent = txt;
   if (!ldShown) return;
-  ldBar.style.transform = `scaleX(${ldP.toFixed(3)})`;
+  if (!ldBar.style.transition) ldBar.style.transform = `scaleX(${ldP.toFixed(3)})`;
   const pc = Math.floor(ldP * 100);
   if (pc !== ldPctShown) { ldPctShown = pc; ldPct.textContent = pc + ' %'; }
 }
@@ -1833,9 +1877,16 @@ const CHANNEL = {
 // Two side corridors: narrow, very tall, leaving from the south-west and
 // south-east corners of the hall straight west and east (rooms later).
 await bootYield();
+// Salle papier (au bout du couloir ouest) : intérieur X0..X1 (x), Z0..Z1 (z).
+const PAPER_DOOR_H = 3.4;
 const CORR = (() => {
   const w = 1.7, zc = HALL.doorZ + HALL.channel + 0.3 + w / 2;
   return { w, zc, z0: zc - w / 2, z1: zc + w / 2, len: 14, height: 11 };
+})();
+const PAPER = (() => {
+  const X1 = -(HALL.x + HALL.wallT / 2 + HALL.wallT / 2 + CORR.len + 0.3), X0 = X1 - 13.5;
+  const Z0 = CORR.zc - 7, Z1 = CORR.zc + 7, H = 6.2, T = 0.3;
+  return { X0, X1, Z0, Z1, H, T, cx: (X0 + X1) / 2, cz: (Z0 + Z1) / 2, stands: [] };
 })();
 // Cross canal: the stream also runs straight across the middle of the
 // hall, joining the west and east canals (same width as the ring).
@@ -2121,7 +2172,10 @@ for (const sx of [-1, 1]) {
   box(L, 0.25, CORR.w, xm, -0.125, CORR.zc, hallFloorMat);
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z0 - wt / 2, hallConcrete);
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z1 + wt / 2, hallConcrete);
-  box(wt, Hc + 1.4, CORR.w + wt * 2, sx * (xb + wt / 2), (Hc - 1.4) / 2, CORR.zc, hallConcrete);
+  // Le couloir ouest débouche sur la salle papier : son mur de fond n'existe
+  // plus qu'au-dessus de la porte de la salle.
+  if (sx < 0) box(wt, Hc - PAPER_DOOR_H + 0.3, CORR.w + wt * 2, sx * (xb + wt / 2), (PAPER_DOOR_H + Hc + 0.3) / 2, CORR.zc, hallConcrete);
+  else box(wt, Hc + 1.4, CORR.w + wt * 2, sx * (xb + wt / 2), (Hc - 1.4) / 2, CORR.zc, hallConcrete);
   // Above the hall's wall top, the corridor's mouth is closed by a lintel.
   box(HALL.wallT, Hc - HALL.wallTop + 0.3, CORR.w, sx * outerX, HALL.wallTop + (Hc - HALL.wallTop + 0.3) / 2, CORR.zc, hallConcrete);
   // Roof with one long thin skylight slit down the middle.
@@ -5154,9 +5208,11 @@ function hangPainting(o) {
   }, undefined, done)));
   if ((o.relief ?? 1) > 0) artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief.jpg', (t) => {
     t.anisotropy = artAniso;
-    mat.normalMap = t; mat.normalScale.set(0.9 * o.relief, 0.9 * o.relief); mat.needsUpdate = true;
+    mat.normalMap = t; mat.normalScale.set(1.15 * o.relief, 1.15 * o.relief); mat.needsUpdate = true;
     done();
   }, undefined, done)));
+  // Creux de la matière : ombre ambiante (les reliefs se détachent).
+  artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.aoMapIntensity = 1; mat.needsUpdate = true; }, undefined, () => {});
   // Brillance : les crêtes de peinture un peu satinées, les creux mats.
   artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1; mat.needsUpdate = true; }, undefined, () => {});
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, mat, artBackMat]);
@@ -5171,7 +5227,7 @@ function hangPainting(o) {
   scene.add(mesh);
   artPieces.push({ o, mesh, w, h, side });
   const meta = [o.annee, o.technique, `${String(o.largeur_cm).replace('.', ',')} × ${String(o.hauteur_cm).replace('.', ',')} cm`].filter(Boolean).join(' · ');
-  works.push({ name: o.titre || 'Sans titre', desc: o.texte || '', meta, pos: new THREE.Vector3(x - side * 0.3, Math.min(cy, 1.6) - 0.2, o.z) });
+  works.push({ name: o.titre || 'Sans titre', desc: o.texte || '', meta, o, w, h, center: mesh.position.clone(), normal: new THREE.Vector3(-side, 0, 0), pos: new THREE.Vector3(x - side * 0.3, Math.min(cy, 1.6) - 0.2, o.z) });
 }
 await bootYield();
 for (const o of OEUVRES) if (o.mur === 'est' || o.mur === 'ouest') hangPainting(o);
@@ -5220,6 +5276,80 @@ await bootYield();
   }
   await bootYield();
   if (LITE) for (const a of artSpots) a.base = 1.35; // moins de spots : un peu plus forts
+}
+
+await bootYield();
+// ---- Salle papier : au bout du couloir ouest --------------------------------
+// Une salle plus sobre pour les œuvres sur papier : les mêmes bétons et le
+// même sol, un plafond plus bas avec une seule fente de lumière, et une baie
+// vitrée sur tout le mur du fond (ouest, au bord de l'île, face au vide).
+// Au milieu, des présentoirs autoportants dont on fait le tour : un panneau
+// clair sur un pied de béton, l'œuvre à hauteur d'yeux, un spot au plafond.
+// Toute œuvre du catalogue marquée « salle-papier » y prend un présentoir.
+{
+  const { X0, X1, Z0, Z1, H, T, cx, cz } = PAPER;
+  const W = X1 - X0, D = Z1 - Z0;
+  await bootYield();
+  const floor = box(W, 0.25, D, cx, -0.125, cz, hallFloorMat, false);
+  ssrSelects.push(floor); // le sol reflète comme celui de la galerie
+  box(W + T * 2, 1.7, D + T * 2, cx, -0.95, cz, hallConcrete, false); // dalle sur la roche
+  // Murs sud et nord, mur est (ouverture du couloir), toit avec une fente.
+  box(W + T * 2, H + 1.4, T, cx, (H - 1.4) / 2, Z0 - T / 2, hallConcrete);
+  box(W + T * 2, H + 1.4, T, cx, (H - 1.4) / 2, Z1 + T / 2, hallConcrete);
+  const xe = X1 + T / 2;
+  box(T, H + 1.4, CORR.z0 - Z0, xe, (H - 1.4) / 2, (Z0 + CORR.z0) / 2, hallConcrete);
+  box(T, H + 1.4, Z1 - CORR.z1, xe, (H - 1.4) / 2, (CORR.z1 + Z1) / 2, hallConcrete);
+  box(T, H - PAPER_DOOR_H, CORR.w, xe, (PAPER_DOOR_H + H) / 2, CORR.zc, hallConcrete);
+  const slit = 0.16, half = (D + T * 2 - slit) / 2;
+  for (const dz of [-1, 1]) box(W + T * 2, 0.3, half, cx, H + 0.15, cz + dz * (slit + half) / 2, hallConcrete);
+  await bootYield();
+  // La baie (mur ouest) : verre du sol au plafond, montants d'acier, seuil de béton.
+  const glassMat = new THREE.MeshStandardMaterial({ color: '#c4d0d4', transparent: true, opacity: 0.08, roughness: 0.04, depthWrite: false, side: THREE.DoubleSide });
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#2e3134', roughness: 0.4, metalness: 0.55 });
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(D, H), glassMat);
+  pane.rotation.y = Math.PI / 2; pane.position.set(X0 - 0.1, H / 2, cz); pane.renderOrder = 2;
+  scene.add(pane);
+  box(T, 1.4, D + T * 2, X0 - T / 2, -0.7, cz, hallConcrete);
+  const bars = [];
+  const nb = 5;
+  for (let i = 0; i <= nb; i++) bars.push(new THREE.BoxGeometry(0.16, H, 0.06).translate(X0 - 0.1, H / 2, Z0 + D * i / nb));
+  bars.push(new THREE.BoxGeometry(0.18, 0.12, D).translate(X0 - 0.1, H - 0.06, cz), new THREE.BoxGeometry(0.18, 0.08, D).translate(X0 - 0.1, 0.04, cz));
+  const frame = new THREE.Mesh(mergeGeometries(bars), steelMat);
+  frame.castShadow = true; scene.add(frame);
+  await bootYield();
+  // Les présentoirs.
+  const papers = OEUVRES.filter((o) => o.mur === 'salle-papier');
+  const panelMat = new THREE.MeshStandardMaterial({ color: '#e4e0d6', roughness: 0.92 });
+  const gap = 3.6;
+  papers.forEach((o, i) => {
+    const z = cz + (i - (papers.length - 1) / 2) * gap, x = cx + 0.6;
+    const ph = o.hauteur_m || o.hauteur_cm / 100, pw = ph * o.largeur_cm / o.hauteur_cm;
+    const PW = Math.max(1.5, pw + 0.7), PH = Math.max(2.3, ph + 1.2), PD = 0.07;
+    box(0.55, 0.14, PW * 0.8, x, 0.07, z, hallConcrete); // pied
+    box(PD, PH, PW, x, 0.14 + PH / 2, z, panelMat);
+    // La feuille, posée à 1,5 cm du panneau (ombre fine), face à l'entrée (+x).
+    const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.85 });
+    const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.22; mat.needsUpdate = true; done(); }, undefined, done)));
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
+    artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1.1; mat.needsUpdate = true; }, undefined, () => {});
+    artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.needsUpdate = true; }, undefined, () => {});
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), mat);
+    sh.rotation.y = Math.PI / 2;
+    const cy = 1.5;
+    sh.position.set(x + PD / 2 + 0.015, cy, z);
+    sh.castShadow = true; sh.receiveShadow = true;
+    scene.add(sh);
+    artPieces.push({ o, mesh: sh, w: pw, h: ph, side: -1, paper: true });
+    // Un spot au plafond, devant le présentoir.
+    const sp = new THREE.SpotLight('#ffe4c4', 0, 0, 0.5, 0.85, 2);
+    sp.position.set(x + 2.4, H - 0.25, z); sp.target.position.set(x, cy, z);
+    scene.add(sp, sp.target);
+    artSpots.push({ light: sp, base: 0.55 });
+    const meta = [o.annee, o.technique, `${o.largeur_cm} × ${o.hauteur_cm} cm`].filter(Boolean).join(' · ');
+    works.push({ name: o.titre || 'Sans titre', desc: o.texte || '', meta, o, w: pw, h: ph, center: sh.position.clone(), normal: new THREE.Vector3(1, 0, 0), pos: new THREE.Vector3(x + 1.0, 1.4, z) });
+    PAPER.stands.push([x - 0.4, x + 0.4, z - PW / 2 - 0.15, z + PW / 2 + 0.15]);
+  });
 }
 
 
@@ -5720,6 +5850,7 @@ const isles = createSkyIsles({
       [-outerX - 0.3, outerX + 0.3, HALL.doorZ - HALL.wallT - 0.3, TERRACE_ROOF_EDGE_Z + 0.3], // hall + terrace
       [ENTRY.x0 - 0.7, ENTRY.x1 + 0.7, ENTRY.z0 - 0.8, HALL.doorZ],                         // threshold
       [-outerX - CORR.len - 1, outerX + CORR.len + 1, CORR.z0 - 0.6, CORR.z1 + 0.6],          // corridors
+      [PAPER.X0 - PAPER.T - 0.6, PAPER.X1 + PAPER.T + 0.4, PAPER.Z0 - PAPER.T - 0.6, PAPER.Z1 + PAPER.T + 0.6], // salle papier
     ],
   },
 });
@@ -9522,12 +9653,16 @@ await bootYield();
   await bootYield();
   const UP = { low: { perWall: 0, shadow: 0, south: false }, medium: { perWall: 4, shadow: 512, south: false }, high: { perWall: 5, shadow: 1024, south: true } }[QUALITY];
   await bootYield();
-  const uplight = (x, z, tx, tz) => {
+  // Un projecteur sur deux projette une ombre (les autres éclairent pareil,
+  // sans ombre) : chaque carte d'ombre alourdit le programme de TOUS les
+  // matériaux (compilation de plusieurs dizaines de secondes à la première
+  // visite, et la limite de certaines cartes graphiques approchait).
+  const uplight = (x, z, tx, tz, sh = true) => {
     const l = new THREE.SpotLight(WARM, 0, 11, 1.05, 0.95, 2);
     l.position.set(x, 0.04, z);
     l.target.position.set(tx, 4.6, tz);
     l.userData.k = 11;
-    if (UP.shadow) {
+    if (UP.shadow && sh) {
       l.castShadow = true;
       l.shadow.mapSize.set(UP.shadow, UP.shadow);
       l.shadow.camera.near = 0.1;
@@ -9560,7 +9695,7 @@ await bootYield();
     const ups = [];
     for (let i = 0; i < UP.perWall; i++) {
       const z = iz0 + (i + 0.5) * (iz1 - iz0) / UP.perWall;
-      ups.push(uplight(x, z, wallX, z));
+      ups.push(uplight(x, z, wallX, z, i % 2 === 0));
     }
     alongZ(x, iz0 + 0.3, CROSS.z0 - 0.1, ups);
     alongZ(x, CROSS.z1 + 0.1, iz1 - 0.3);
@@ -9568,9 +9703,9 @@ await bootYield();
   // Côté entrée (mur sud) : coupé au passage de la porte ; projecteurs vers le
   // mur en qualité ÉLEVÉ.
   await bootYield();
-  alongX(iz0 + IN, ix0 + 0.3, -GAP, UP.south ? [uplight(-7, iz0 + IN, -7, HALL.doorZ)] : [], [0, -1], LIT2);
+  alongX(iz0 + IN, ix0 + 0.3, -GAP, UP.south ? [uplight(-7, iz0 + IN, -7, HALL.doorZ, false)] : [], [0, -1], LIT2);
   await bootYield();
-  alongX(iz0 + IN, GAP, ix1 - 0.3, UP.south ? [uplight(7, iz0 + IN, 7, HALL.doorZ)] : [], [0, -1], LIT2);
+  alongX(iz0 + IN, GAP, ix1 - 0.3, UP.south ? [uplight(7, iz0 + IN, 7, HALL.doorZ, false)] : [], [0, -1], LIT2);
   // Côté baie : le néon seul (pas de mur, la vitre), tourné vers le canal.
   await bootYield();
   alongX(iz1 - IN, ix0 + 0.3, -GAP, [], [0, 1], LIT2);
@@ -9668,6 +9803,7 @@ await bootYield();
 const _sunCol = new THREE.Color();
 await bootYield();
 let sunColT = 0;
+let sunInPaper = false;
 // Chaque image : l'heure avance (dans la galerie) et tout ce qui en dépend suit.
 function worldStep(dt) {
   const hall = level === 'hall';
@@ -9690,6 +9826,14 @@ function worldStep(dt) {
     return;
   }
   const L = skyLook;
+  // L'ombre du soleil couvre la grande salle ; dans la salle papier (hors de
+  // ce cadre), elle se recentre sur elle, sinon le soleil traversait le toit.
+  const inPaper = camera.position.x < PAPER.X1 + 4;
+  if (inPaper !== sunInPaper) {
+    sunInPaper = inPaper;
+    if (inPaper) { const c = sun.shadow.camera; c.left = -12; c.right = 12; c.top = 12; c.bottom = -12; sun.target.position.set(PAPER.cx, 2, PAPER.cz); c.updateProjectionMatrix(); } else setSunRig();
+    sun.shadow.needsUpdate = true;
+  }
   setIslesDaylight(Math.max(L.day, 0.03)); // les îles s'éteignent avec le jour
   const moonLit = L.sunElev < -0.02;
   SUN_DIR.copy(moonLit ? L.moonDir : L.sunDir);
@@ -9743,7 +9887,7 @@ function worldStep(dt) {
   // lumière propre des toiles s'efface.
   const spotK = 0.9 - 0.3 * night;
   for (const a of artSpots) a.light.intensity = 70 * a.base * WORLD.spotGain * spotK; // (visibles toujours : pas de recompilation)
-  for (const p of artPieces) p.mesh.material[0].emissiveIntensity = 0.22 * (1 - 0.75 * night);
+  for (const p of artPieces) (p.mesh.material[0] || p.mesh.material).emissiveIntensity = 0.22 * (1 - 0.75 * night);
   sunDustStep();
 }
 // La boule du temps : maintenir E (ou le doigt sur le message) fait défiler
@@ -9958,7 +10102,9 @@ const labWorld = makeWorld({
   defaultDoc: () => ({ version: 1, isles: defaultLabDoc(), props: [] }),
   extraIslandActions: (id, W) => [{ label: '➜ Envoyer vers la galerie', title: 'Copier cette île dans le niveau galerie', run: (api) => sendIslandToHall(W.get('island', id), api) }],
 });
-await labWorld.loadAsync(labWorld.initialDoc(), bootYield);
+// Édition publique : l'atelier des îles (un monde entier, jamais montré aux
+// visiteurs) n'est pas construit — chargement plus court.
+await labWorld.loadAsync(PUBLIC ? { version: 1, isles: [], props: [] } : labWorld.initialDoc(), bootYield);
 isles.setEnv({}, false); // the gallery's island lighting is the active one
 const levelWorld = () => (level === 'hall' ? hallWorld : level === 'isles' ? labWorld : null);
 await bootYield();
@@ -10218,6 +10364,7 @@ const WALK = {
 // the water (except on the bridges), marble elsewhere.
 function hallGround(x, z) {
   if (level === 'atelier') return { y: 0, surface: 'stone' };
+  if (x < PAPER.X1 + 0.35 && x > PAPER.X0 - 0.2 && z > PAPER.Z0 - 0.2 && z < PAPER.Z1 + 0.2) return { y: 0, surface: 'stone' }; // salle papier
   const ax = Math.abs(x);
   if (z > CORR.z0 && z < CORR.z1 && ax > CHANNEL.ix1 - 0.1) return { y: ax <= HALL.x ? 0.07 : 0, surface: 'stone' };
   if (z <= HALL.doorZ - 0.6) return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
@@ -10263,7 +10410,9 @@ function canOccupy(x, z, free = false) {
   if (!free && builder.blocked(x, z, inRoom() ? camera.position.y - 1.58 : 0)) return false;
   if (level === 'atelier') return x > ROOM_LO.x && x < ROOM_HI.x && z > ROOM_LO.z && z < ROOM_HI.z;
   if (!free && door.angle > 0.05 && Math.abs(z - HALL.north) < DOOR_LEAF_W + 0.5 && doorLeafDist(x, z) < 0.32) return false;
-  if (z > CORR.z0 + 0.3 && z < CORR.z1 - 0.3 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len - 0.3) return true;
+  if (z > CORR.z0 + 0.3 && z < CORR.z1 - 0.3 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + (x < 0 ? 0.8 : -0.3)) return true;
+  // Salle papier : tout l'intérieur, sauf les présentoirs.
+  if (x > PAPER.X0 + 0.3 && x < PAPER.X1 - 0.3 && z > PAPER.Z0 + 0.3 && z < PAPER.Z1 - 0.3) return free || !PAPER.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
   if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + 0.85 && z > -14.4 && z < -10.4); // (bench)
   const onBridge = Math.abs(x) <= WALK.bridgeHalf && z >= WALK.bridgeZMin && z <= WALK.bridgeZMax;
   const ax = Math.abs(x);
@@ -10285,6 +10434,7 @@ function canOccupy(x, z, free = false) {
 }
 
 await bootYield();
+let lastLook = 0; // dernier geste du regard (souris, doigt) : le regard guidé s'efface devant lui
 let yaw = Math.PI, pitch = 0, verticalVelocity = 0, grounded = true, started = false, activeWork = null;
 // What's underfoot in the hall: 'stone' (marble/concrete), 'moss', 'water'.
 await bootYield();
@@ -10367,6 +10517,7 @@ async function calibrate() {
   // Les œuvres doivent être là (au plus 20 s d'attente).
   setLoad(0.88, 'Arrivée des œuvres');
   await Promise.race([Promise.all(artLoads), new Promise((r) => setTimeout(r, 20000))]);
+  ldBar.style.transition = ''; ldPct.style.opacity = '';
   setLoad(0.9, 'Réglage pour votre écran');
   await frameMs(600); // premières images : les dernières compilations
   if (QUALITY_FROM_URL) return;
@@ -10439,6 +10590,7 @@ renderer.domElement.addEventListener('click', () => {
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement === renderer.domElement) {
     yaw -= e.movementX * 0.0021;
+    lastLook = performance.now();
     pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0021));
   }
 });
@@ -10463,6 +10615,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (e.pointerId !== mouseLook.id || document.pointerLockElement) return;
   yaw -= e.movementX * 0.0032;
+  lastLook = performance.now();
   pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0032));
   mouseLook.x = e.clientX;
 });
@@ -10480,6 +10633,7 @@ function mouseEdgeTurn(dt) {
   const want = mouseLook.x < m ? 1 : mouseLook.x > W - m ? -1 : 0;
   mouseLook.edge += (want - mouseLook.edge) * Math.min(1, dt * 6);
   yaw += mouseLook.edge * 2.4 * dt;
+  if (mouseLook.edge) lastLook = performance.now();
 }
 await bootYield();
 // ---- S'asseoir sur un banc ----
@@ -10622,6 +10776,7 @@ function touchCamera(dt) {
   const want = ax > 0.12 ? Math.sign(movement.x) * Math.pow((ax - 0.12) / 0.88, 1.2) * 2.3 : 0;
   turnVel += (want - turnVel) * (1 - Math.exp(-dt / 0.12));
   yaw -= turnVel * dt;
+  if (Math.abs(turnVel) > 0.05) lastLook = performance.now();
   pitch += (-0.05 - pitch) * Math.min(1, dt * 1.5); // regard à l'horizontale
 }
 function interact() {
@@ -12005,6 +12160,101 @@ const SHED = [
 
 if (import.meta.env.DEV) window.__inga = { Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
+// ---- Œuvres : regard guidé et cartel flottant ------------------------------
+// Devant une œuvre (une zone invisible face à elle), si le visiteur ne
+// bouge pas la souris, son regard glisse doucement vers le meilleur cadrage
+// (le centre de l'œuvre) — jamais contre lui : au moindre geste, ça s'efface,
+// et seulement s'il regarde déjà à peu près vers elle. Un petit cartel
+// flotte à côté de l'œuvre (titre, dimensions) ; quand le regard est posé
+// dessus un instant, il glisse vers le bord de l'écran, sans gêner la vue,
+// et se déplie (technique, année, texte).
+const cartel = document.createElement('div');
+cartel.id = 'cartel';
+cartel.innerHTML = '<div class="ct-in"><b></b><span></span><div class="ct-more"><div class="ct-zoom"><i>Détail</i></div><p class="ct-tech"></p><p class="ct-txt"></p><em>E · fiche de l\'œuvre</em></div></div>';
+document.body.append(cartel);
+const ctZoom = cartel.querySelector('.ct-zoom'), ctTitle = cartel.querySelector('b'), ctDims = cartel.querySelector('span'), ctTech = cartel.querySelector('.ct-tech'), ctTxt = cartel.querySelector('.ct-txt');
+let cartelWork = null, lockT = 0, ctX = -1, ctY = -1;
+// Le détail le plus riche de chaque œuvre (calculé avec son relief : meta.json).
+for (const w of works) if (w.o) fetch(import.meta.env.BASE_URL + 'assets/oeuvres/' + w.o.id + '/meta.json').then((r) => r.json()).then((m) => { w.detail = m.detail; w.px = m.px; }).catch(() => {});
+const _ctV = new THREE.Vector3();
+function artFocusStep(dt) {
+  let best = null, bestScore = 0;
+  if (started && level === 'hall' && !seated && panel.style.display !== 'block' && !editor.isOpen) {
+    for (const w of works) {
+      if (!w.normal) continue;
+      const dx = camera.position.x - w.center.x, dz = camera.position.z - w.center.z;
+      const along = dx * w.normal.x + dz * w.normal.z; // distance devant l'œuvre
+      const lat = Math.abs(dx * w.normal.z - dz * w.normal.x);
+      const reach = Math.max(4.5, Math.max(w.w, w.h) * 1.2);
+      if (along < 0.7 || along > reach || lat > w.w / 2 + 1.2) continue;
+      const score = 1.2 - along / reach - lat / (w.w + 2.4);
+      if (score > bestScore) { bestScore = score; best = w; }
+    }
+  }
+  if (best) {
+    const tx = best.center.x - camera.position.x, ty = best.center.y - camera.position.y, tz = best.center.z - camera.position.z;
+    const tYaw = Math.atan2(-tx, -tz), tPitch = Math.atan2(ty, Math.hypot(tx, tz));
+    const dy = ((tYaw - yaw) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI, dp = tPitch - pitch;
+    const ang = Math.hypot(dy, dp);
+    // Assez loin pour la vue d'ensemble ? Plus près (pour les détails), le
+    // regard est entièrement libre : rien ne le ramène.
+    const along = (camera.position.x - best.center.x) * best.normal.x + (camera.position.z - best.center.z) * best.normal.z;
+    const fit = (Math.max(best.h, best.w / camera.aspect) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    best.close = along < fit * 0.55;
+    const idle = performance.now() - lastLook > 700 && joyId === null && !best.close;
+    if (idle && ang < 0.8) {
+      const k = (1 - Math.exp(-dt * 1.3)) * (1 - ang / 0.8) * (playerSpeed > 0.6 ? 0.35 : 1);
+      yaw += dy * k; pitch += dp * k * 0.8;
+    }
+    lockT = ang < 0.09 && !best.close ? lockT + dt : Math.max(0, lockT - dt * 2);
+  } else lockT = 0;
+  // Le cartel.
+  if (best !== cartelWork) {
+    cartelWork = best;
+    if (best) {
+      const o = best.o || {};
+      ctTitle.textContent = best.name;
+      ctDims.textContent = [o.largeur_cm && `${o.largeur_cm} × ${o.hauteur_cm} cm`, o.annee].filter(Boolean).join(' · ');
+      ctTech.textContent = o.technique || '';
+      ctTxt.textContent = best.desc || '';
+      ctX = -1;
+      ctZoom.style.display = 'none';
+    }
+  }
+  // La loupe : un endroit de la toile agrandi (une fois le détail connu).
+  if (best && best.detail && ctZoom.style.display === 'none') {
+    const Z = 8, bw = 272 * Z, bh = bw * (best.h / best.w);
+    ctZoom.style.display = '';
+    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur.jpg)`;
+    ctZoom.style.backgroundSize = `${bw}px ${bh}px`;
+    ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - 136)}px ${-(best.detail[1] * bh - 85)}px`;
+  }
+  {
+    {
+    }
+  }
+  cartel.classList.toggle('on', !!best);
+  if (!best) return;
+  const open = lockT > 1.1;
+  cartel.classList.toggle('open', open);
+  // À côté de l'œuvre (son bord droit vu du visiteur), ou, déplié, au bord de
+  // l'écran à droite, plus bas : la vue sur l'œuvre reste libre.
+  const cw = cartel.offsetWidth || 220, ch = cartel.offsetHeight || 60;
+  let x, y;
+  if (open) { x = innerWidth - cw - Math.max(24, innerWidth * 0.04); y = innerHeight * 0.58; }
+  else {
+    const n = best.normal;
+    _ctV.set(best.center.x + n.z * (best.w / 2 + 0.3), best.center.y + best.h * 0.18, best.center.z - n.x * (best.w / 2 + 0.3)).project(camera);
+    x = (_ctV.x * 0.5 + 0.5) * innerWidth + 8; y = (-_ctV.y * 0.5 + 0.5) * innerHeight - ch / 2;
+    if (_ctV.z > 1) x = innerWidth;
+  }
+  x = Math.max(20, Math.min(innerWidth - cw - 20, x)); y = Math.max(80, Math.min(innerHeight - ch - 120, y));
+  if (ctX < 0) { ctX = x; ctY = y; }
+  const k = 1 - Math.exp(-dt * (open ? 4 : 9));
+  ctX += (x - ctX) * k; ctY += (y - ctY) * k;
+  cartel.style.transform = `translate(${ctX.toFixed(1)}px, ${ctY.toFixed(1)}px)`;
+}
+
 function animate() {
   requestAnimationFrame(animate);
 
@@ -12258,6 +12508,7 @@ function animate() {
   }
   toolHud.style.display = canCreate() && started && !editor.isOpen && finePointer ? 'flex' : 'none';
   hudTick();
+  artFocusStep(dt);
   if (PUBLIC) resumeTick();
   builder.update();
   mannequin.update(dt);
@@ -12576,11 +12827,19 @@ try { localStorage.setItem('inga-boot-steps', String(bootSteps)); } catch { /* q
 // gèle pendant ce temps) : la barre de chargement continue d'avancer.
 {
   setLoad(0.72, 'Préparation de la lumière');
+  // La carte graphique assemble ensuite les programmes (longtemps à la première
+  // visite) et la page ne peut plus se redessiner : la barre avance alors
+  // toute seule, animée par le navigateur, et le pourcentage s'efface.
+  ldBar.style.transition = 'transform 22s cubic-bezier(.08,.55,.25,1)';
+  ldBar.style.transform = 'scaleX(0.89)';
+  ldPct.style.opacity = '0';
   const parts = [];
   scene.traverseVisible((o) => { if (o.material) parts.push(o); });
   let t0 = performance.now();
   for (let i = 0; i < parts.length; i++) {
+    const tc = performance.now();
     try { renderer.compile(parts[i], camera, scene); } catch { /* au premier rendu */ }
+    if (import.meta.env.DEV) { const o = parts[i], m = Array.isArray(o.material) ? o.material[0] : o.material; (window.__compileLog ||= []).push([Math.round(performance.now() - tc), (o.name || o.type) + '/' + (m.name || m.type) + (m.onBeforeCompile && m.onBeforeCompile.toString().length > 40 ? '*' : '')]); }
     if (performance.now() - t0 > 40) { setLoad(0.72 + 0.16 * i / parts.length); await nextFrame(); t0 = performance.now(); }
   }
   warmed = true;

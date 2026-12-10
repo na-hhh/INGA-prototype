@@ -317,3 +317,21 @@ body.public .isw, body.public .im, body.public .hotbar { display: none !importan
 @keyframes ldShine{from{transform:translateX(-100%)}to{transform:translateX(460%)}}
 #loader .ld-txt{display:flex;justify-content:space-between;margin-top:12px;font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--bois)}
 #loader .ld-txt b{font-weight:500;font-variant-numeric:tabular-nums;color:var(--ombre)}
+
+/* ---- Cartel flottant des œuvres ------------------------------------------ */
+#cartel{position:fixed;left:0;top:0;z-index:4;pointer-events:none;opacity:0;transition:opacity .6s ease;will-change:transform}
+#cartel.on{opacity:1}
+#cartel .ct-in{max-width:230px;padding:11px 14px 12px;border-radius:12px;background:#151816a8;color:#f1eee6;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid #ffffff14;box-shadow:0 10px 30px #0003;font:11px/1.45 Inter,'DM Sans',sans-serif;letter-spacing:.03em;animation:ctFloat 5s ease-in-out infinite;transition:max-width .6s ease,padding .6s ease}
+#cartel b{display:block;font-weight:500;font-size:12.5px;letter-spacing:.04em;color:#fbf8f1}
+#cartel span{display:block;margin-top:3px;font-size:10.5px;letter-spacing:.1em;color:#d8d2c6;font-variant-numeric:tabular-nums}
+#cartel .ct-more{max-height:0;overflow:hidden;opacity:0;transition:max-height .7s ease,opacity .5s ease .15s}
+#cartel.open .ct-in{max-width:300px}
+#cartel.open .ct-more{max-height:420px}
+#cartel.open .ct-more{max-height:440px;opacity:1}
+#cartel .ct-more p{margin:8px 0 0;color:#e7e2d8}
+#cartel .ct-more p:empty{display:none}
+#cartel .ct-tech{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#cfc8ba}
+#cartel em{display:block;margin-top:9px;font-style:normal;font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:#a9a294}
+@keyframes ctFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+#cartel .ct-zoom{position:relative;width:272px;max-width:100%;height:170px;margin-top:10px;border-radius:8px;background-color:#222;background-repeat:no-repeat;box-shadow:inset 0 0 0 1px #ffffff18}
+#cartel .ct-zoom i{position:absolute;left:8px;bottom:6px;font-style:normal;font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:#fff;text-shadow:0 1px 4px #000a}
