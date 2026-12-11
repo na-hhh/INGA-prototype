@@ -46,7 +46,8 @@ const TEX_PENDING = new Set();
   };
 }
 
-const isCoarse = matchMedia('(pointer:coarse)').matches;
+// (?touch, en développement seulement : simuler un téléphone pour les tests)
+const isCoarse = matchMedia('(pointer:coarse)').matches || (!PUBLIC && new URLSearchParams(location.search).has('touch'));
 
 // ---- Qualité graphique ----------------------------------------------------
 // 'low'    : machines modestes (puces Intel intégrées, mobiles). Pas de SSR,
@@ -115,6 +116,12 @@ const Q = {
 // (retenu par calibrate) — petite résolution, ombres espacées.
 const SAFE_MODE = SOFTWARE_GL || (() => { try { return localStorage.getItem('inga-safe') === '1'; } catch { return false; } })();
 if (SAFE_MODE) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
+// TÉLÉPHONES : même rendu LÉGER, mais une résolution bien plus haute. À 0,8
+// pixel interne par pixel CSS, un écran ×3 (iPhone) affichait ~4 fois moins
+// de détail qu'il n'en peut : les toiles semblaient sans résolution. Les
+// téléphones récents tiennent 1,2–1,35 ; la résolution adaptative redescend
+// (jusqu'à 0,7) si ça rame.
+else if (isCoarse) { Q.minScale = 0.7; Q.maxScale = 1.35; }
 // ---- Ombres du soleil à pénombre variable (PCSS) ------------------------------
 // Une vraie ombre de soleil est nette au pied de l'objet et s'adoucit en
 // s'éloignant : la pénombre grandit avec la distance entre l'objet qui fait
@@ -10810,7 +10817,7 @@ await bootYield();
 // La caméra est entièrement automatique : pas de regard libre au doigt, le
 // regard reste à l'horizontale.
 await bootYield();
-const TOUCH_UI = matchMedia('(pointer:coarse)').matches;
+const TOUCH_UI = isCoarse;
 await bootYield();
 const joy = document.querySelector('#joystick');
 await bootYield();
@@ -12141,6 +12148,33 @@ await bootYield();
 
 await bootYield();
 let scaleLock = 0; // dev : résolution figée pour les mesures (window.__inga.setScale)
+// DÉTAIL DEVANT UNE ŒUVRE : arrêté devant une toile (vue spectateur ou
+// première personne), la vue est quasi immobile — on monte la résolution à
+// celle de l'écran (jusqu'à ×2 sur téléphone), et sur téléphone on charge la
+// photo de l'œuvre en pleine définition (une seule fois, pour celle-là). En
+// repartant, la résolution redescend.
+const detailBoost = { on: false, base: 1, t: 0 };
+function setRenderScale(v) { renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); }
+const _artHi = new Set();
+function upgradeArt(w) {
+  if (QUALITY !== 'low' || !w?.o || _artHi.has(w.o.id)) return;
+  _artHi.add(w.o.id);
+  const piece = artPieces.find((p) => p.o === w.o);
+  if (!piece) return;
+  const mat = [].concat(piece.mesh.material)[0], base = import.meta.env.BASE_URL + 'assets/oeuvres/' + w.o.id + '/';
+  artTexLoader.load(base + 'couleur.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; const old = mat.map; mat.map = t; mat.emissiveMap = t; old?.dispose(); if (cartelWork?.o === w.o) ctZoom.style.display = 'none'; /* la loupe repasse en pleine définition */ });
+  artTexLoader.load(base + 'relief.jpg', (t) => { t.anisotropy = artAniso; const old = mat.normalMap; if (old) { mat.normalMap = t; old.dispose(); } });
+}
+function artDetailStep(dt) {
+  if (scaleLock || level !== 'hall') return;
+  const want = viewSt.on && Math.max(viewSt.sE || 0, viewSt.f || 0) > 0.7 && playerSpeed < 0.25;
+  detailBoost.t = want ? detailBoost.t + dt : 0;
+  if (!detailBoost.on && detailBoost.t > 0.5) {
+    const target = Math.min(devicePixelRatio, isCoarse ? 2.0 : Math.max(Q.maxScale, 1.5));
+    if (target > renderScale + 0.05) { detailBoost.on = true; detailBoost.base = renderScale; setRenderScale(target); }
+    upgradeArt(viewSt.best);
+  } else if (detailBoost.on && !want) { detailBoost.on = false; setRenderScale(detailBoost.base); }
+}
 function adaptResolution(now) {
   fpsFrames++;
   const span = now - fpsT0;
@@ -12150,6 +12184,9 @@ function adaptResolution(now) {
   fpsT0 = now;
   fpsNow = Math.round(fps);
   if (document.hidden || scaleLock) return;
+  // Pendant le détail devant une œuvre : on n'y touche pas, sauf si ça
+  // devient vraiment trop lent (on rend alors la résolution d'avant).
+  if (detailBoost.on) { if (fps < 20) { detailBoost.on = false; setRenderScale(detailBoost.base); } return; }
   const cap = Math.min(devicePixelRatio, Q.maxScale);
   let next = renderScale;
   if (fps < 40) next = Math.max(Q.minScale, renderScale * (fps < 25 ? 0.8 : 0.9));
@@ -12415,7 +12452,8 @@ function viewBegin(dt) {
   const rx = Math.cos(yaw), rz = -Math.sin(yaw);
   let side = 0.5;
   for (let d = 0.15; d <= 0.5; d += 0.15) if (!canOccupy(eye.x + bx * dist + rx * d, eye.z + bz * dist + rz * d, true)) { side = Math.max(0, d - 0.2); break; }
-  _vC.set(eye.x + bx * dist + rx * side, Math.min(eye.y + 0.55, ceilAt(eye.x, eye.z) - 0.4), eye.z + bz * dist + rz * side);
+  // (téléphone : caméra plus basse, à hauteur d'épaule — on voit le lieu, pas le plafond)
+  _vC.set(eye.x + bx * dist + rx * side, Math.min(eye.y + (TOUCH_UI ? 0.25 : 0.55), ceilAt(eye.x, eye.z) - 0.4), eye.z + bz * dist + rz * side);
   // Mélange des positions, puis de l'orientation (spectateur : regard posé
   // sur l'œuvre, avec un peu du regard du visiteur pour qu'il se sente libre).
   if (sw > 0) {
@@ -12492,7 +12530,7 @@ function artFocusStep(dt) {
     // (la loupe prend toute la largeur du cartel sur téléphone : on la mesure)
     const zw = ctZoom.clientWidth || 272, zh = ctZoom.clientHeight || 170;
     const Z = 8, bw = zw * Z, bh = bw * (best.h / best.w);
-    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${QUALITY === 'low' ? '-m' : ''}.jpg)`;
+    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${QUALITY === 'low' && !_artHi.has(best.o.id) ? '-m' : ''}.jpg)`;
     ctZoom.style.backgroundSize = `${bw}px ${bh}px`;
     ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - zw / 2)}px ${-(best.detail[1] * bh - zh / 2)}px`;
   }
@@ -12504,12 +12542,12 @@ function artFocusStep(dt) {
   // l'écran à droite, plus bas : la vue sur l'œuvre reste libre.
   const cw = cartel.offsetWidth || 220, ch = cartel.offsetHeight || 60;
   let x, y;
-  if (open) { x = innerWidth - cw - Math.max(24, innerWidth * 0.04); y = innerHeight * 0.58; }
+  if (open && innerWidth >= 640) { x = innerWidth - cw - Math.max(24, innerWidth * 0.04); y = innerHeight * 0.58; }
   else if (innerWidth < 640) {
     // Écran étroit (téléphone en portrait) : l'œuvre occupe la largeur, le
     // cartel se pose dessous, centré — il ne la recouvre jamais.
     _ctV.set(best.center.x, best.center.y - best.h / 2, best.center.z).project(camera);
-    x = (innerWidth - cw) / 2; y = (-_ctV.y * 0.5 + 0.5) * innerHeight + 14;
+    x = (innerWidth - cw) / 2; y = Math.min((-_ctV.y * 0.5 + 0.5) * innerHeight + 14, innerHeight - ch - (TOUCH_UI ? 175 : 100));
   } else {
     const n = best.normal;
     _ctV.set(best.center.x + n.z * (best.w / 2 + 0.3), best.center.y + best.h * 0.18, best.center.z - n.x * (best.w / 2 + 0.3)).project(camera);
@@ -13069,6 +13107,7 @@ function animate() {
   tpBegin(dt);
   const viewed = viewBegin(dt);
   artFocusStep(dt); // après la vue : le cartel se place sur l'image réellement montrée
+  artDetailStep(dt);
   const bobbed = applyCamBob(dt);
   composer.render();
   if (bobbed) unapplyCamBob();

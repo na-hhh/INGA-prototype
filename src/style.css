@@ -375,3 +375,6 @@ body.public .isw, body.public .im, body.public .hotbar { display: none !importan
   #subtitle{font-size:10px}
   #station,#creaBtn,#menuBtn{font-size:12px}
 }
+/* Téléphone en portrait : la fiche reste compacte sous l'œuvre (sans loupe,
+   l'œuvre elle-même est affichée en pleine définition à l'écran). */
+@media (max-width:640px){#cartel .ct-zoom{display:none!important}}
