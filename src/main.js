@@ -25,14 +25,26 @@ import { createProps } from './props.js';
 import { createEditor } from './editor.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, createBetonPanel, initBetonQuality, betonQuality, projectPieces, crackAt, betonDomain, setGalleryMoss } from './beton.js';
 import { createCraft } from './craft.js';
-import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
-RectAreaLightUniformsLib.init();
 import { createClock, skyState, newSkyState, hourLabel, DAWN_HOUR } from './worldTime.js';
 import { createCelestialSky } from './sky.js';
 import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { makeWorld, createPresetStore } from './worlds.js';
 import './style.css';
 import oeuvresData from './oeuvres.json';
+// CHARGEMENT : chaque texture qui arrive après la préparation des shaders
+// change le matériau (USE_MAP, USE_NORMALMAP…) et le fait recompiler — une
+// trentaine de programmes compilés deux fois à la première visite. On suit
+// toutes les textures en cours : la préparation attend qu'elles soient là.
+const TEX_PENDING = new Set();
+{
+  const load = THREE.TextureLoader.prototype.load;
+  THREE.TextureLoader.prototype.load = function (url, onLoad, onProgress, onError) {
+    let done; const p = new Promise((r) => { done = r; });
+    TEX_PENDING.add(p);
+    const fin = () => { TEX_PENDING.delete(p); done(); };
+    return load.call(this, url, (t) => { try { onLoad?.(t); } finally { fin(); } }, onProgress, (e) => { try { onError?.(e); } finally { fin(); } });
+  };
+}
 
 const isCoarse = matchMedia('(pointer:coarse)').matches;
 
@@ -1471,8 +1483,8 @@ await bootYield();
 // one hard sun blocked by the real ceiling/wall geometry, a whisper of bounce.
 await bootYield();
 const hemiFill = new THREE.HemisphereLight('#dfe8f2', '#4e4a44', 0.14);
-await bootYield();
-scene.add(hemiFill);
+// (CHARGEMENT : n'est plus ajoutée à la scène — sa lumière est versée dans
+// skyHemi, une seule lumière d'hémisphère pour tous les matériaux.)
 await bootYield();
 const sun = new THREE.DirectionalLight(SUN_COLOR, 3.6);
 // Son ombre est refaite au rythme choisi dans la boucle (Q.shadowEvery), pas
@@ -1500,8 +1512,7 @@ if (fogPass) fogPass.uniforms.uShadowMatrix.value = sun.shadow.matrix;
 await bootYield();
 const bounce = new THREE.DirectionalLight('#e1eaf4', 0.09);
 bounce.position.set(5, 8, 9);
-await bootYield();
-scene.add(bounce);
+// (idem : le rebond, très faible, est versé dans skyHemi.)
 // Soft daylight spilling in through the glass bay: a cool-warm fill from the
 // valley side, no shadows (the bay is open to the whole sky).
 await bootYield();
@@ -9442,6 +9453,7 @@ scene.background = HAZE_COLOR;
 scene.fog = new THREE.FogExp2(HAZE_COLOR, 0.0026);
 skyHemi.color.set('#c9d6e6');
 skyHemi.groundColor.set('#6b6455');
+const HEMI_GROUND_SKY = new THREE.Color('#6b6455'), _hemiC = new THREE.Color();
 skyHemi.intensity = HALL_SKY_HEMI;
 await bootYield();
 const HAZE_FOG = scene.fog;
@@ -9603,7 +9615,12 @@ await bootYield();
   // tournée vers le haut et vers l'eau. Elle éclaire le bord, le mur et ce qui
   // passe devant, et se reflète en longue traînée dans le ruisseau.
   await bootYield();
+  // CHARGEMENT : les deux rubans de lumière (RectAreaLight) coûtaient à eux
+  // seuls ~3,3 s de compilation à la première visite (le calcul des lumières
+  // surfaciques est ajouté à CHAQUE matériau). Les murs restent lavés par les
+  // projecteurs du sol, le néon brille par lui-même : plus de ruban.
   const strip = (x, z, len, alongX, toward) => {
+    if (true) return null;
     const l = new THREE.RectAreaLight(WARM, 0, 0.05, len);
     l.position.set(x, -0.01, z);
     l.up.set(alongX ? 1 : 0, 0, alongX ? 0 : 1); // la hauteur du rectangle suit le néon
@@ -9655,9 +9672,9 @@ await bootYield();
   // Un néon le long de z (ou de x), avec sa lumière en ruban tournée vers l'eau.
   // lit = false : le tube brille sans éclairer (qualité LÉGER, néons secondaires).
   await bootYield();
-  const alongZ = (x, za, zb, lights = [], toward = [Math.sign(x) || -1, 0], lit = true) => { if (zb - za > 0.2) tube(0.035, 0.022, zb - za, x, FY, (za + zb) / 2, WARM, [...(lit ? [strip(x, (za + zb) / 2, zb - za, false, toward)] : []), ...lights]); };
+  const alongZ = (x, za, zb, lights = [], toward = [Math.sign(x) || -1, 0], lit = true) => { if (zb - za > 0.2) tube(0.035, 0.022, zb - za, x, FY, (za + zb) / 2, WARM, [...(lit ? [strip(x, (za + zb) / 2, zb - za, false, toward)] : []), ...lights].filter(Boolean)); };
   await bootYield();
-  const alongX = (z, xa, xb, lights = [], toward = [0, Math.sign(z - CROSS.zc) || 1], lit = true) => { if (xb - xa > 0.2) tube(xb - xa, 0.022, 0.035, (xa + xb) / 2, FY, z, WARM, [...(lit ? [strip((xa + xb) / 2, z, xb - xa, true, toward)] : []), ...lights]); };
+  const alongX = (z, xa, xb, lights = [], toward = [0, Math.sign(z - CROSS.zc) || 1], lit = true) => { if (xb - xa > 0.2) tube(xb - xa, 0.022, 0.035, (xa + xb) / 2, FY, z, WARM, [...(lit ? [strip((xa + xb) / 2, z, xb - xa, true, toward)] : []), ...lights].filter(Boolean)); };
   await bootYield();
   // Seuls les rubans des deux grands murs éclairent hors ÉLEVÉ (les autres
   // tubes brillent sans projeter de lumière) : moins de lumières par pixel.
@@ -9818,11 +9835,14 @@ function worldStep(dt) {
   sun.intensity = moonLit ? L.moonI * 0.6 : L.sunI * 3.6 * WORLD.sunGain;
   sun.color.copy(moonLit ? MOON_COL : L.sunCol);
   const amb = 0.1 + 0.9 * L.day;
-  hemiFill.intensity = 0.14 * amb + 0.12 * L.night;
+  // Une seule lumière d'hémisphère (moins de code dans chaque shader) : le
+  // ciel, le remplissage et le rebond s'y additionnent, couleurs pondérées.
+  const fI = 0.14 * amb + 0.12 * L.night, sI = HALL_SKY_HEMI * amb + 0.16 * L.night, bI = 0.09 * L.day * 0.6;
+  const tI = Math.max(1e-4, fI + sI + bI);
   hemiFill.color.copy(L.zenith).lerp(_skyWhite, 0.55);
-  skyHemi.intensity = HALL_SKY_HEMI * amb + 0.16 * L.night;
-  skyHemi.color.copy(L.zenith).lerp(_skyWhite, 0.45);
-  bounce.intensity = 0.09 * L.day;
+  skyHemi.color.copy(L.zenith).lerp(_skyWhite, 0.45).multiplyScalar(sI / tI).add(_hemiC.copy(hemiFill.color).multiplyScalar(fI / tI)).add(_hemiC.copy(bounce.color).multiplyScalar(bI / tI));
+  skyHemi.groundColor.copy(HEMI_GROUND_SKY).multiplyScalar((sI + bI) / tI).add(_hemiC.copy(hemiFill.groundColor).multiplyScalar(fI / tI));
+  skyHemi.intensity = tI;
   bayFill.intensity = 0.42 * (0.12 + 0.88 * L.day) + 0.08 * L.night;
   bayFill.color.copy(L.horizon).lerp(_skyWhite, 0.5);
   scene.environmentIntensity = WORLD.ambient * (0.35 + 0.65 * L.day) + 0.05 * L.night;
@@ -10479,9 +10499,13 @@ async function calibrate() {
   if (!roomGroups.length) groupRooms();
   ldBar.style.transition = ''; ldPct.style.opacity = '';
   setLoad(0.9, 'Réglage pour votre écran');
-  await frameMs(600); // premières images : les dernières compilations
+  await frameMs(250); // premières images : les dernières compilations
   if (QUALITY_FROM_URL) return;
-  let med = await frameMs(1200);
+  // Déjà mesuré fluide sur cet appareil, à cette qualité : pas de nouvelle
+  // mesure (les visites suivantes entrent plus vite).
+  let okBefore = null; try { okBefore = localStorage.getItem('inga-calib-ok'); } catch { /* stockage indisponible */ }
+  if (okBefore === QUALITY) return;
+  let med = await frameMs(700);
   setLoad(0.95);
   if (med > 40 && renderScale > Q.minScale + 0.01) {
     renderScale = Q.minScale;
@@ -10489,7 +10513,7 @@ async function calibrate() {
     composer.setPixelRatio(renderScale);
     med = await frameMs(900);
   }
-  if (med <= 40) return;
+  if (med <= 40) { try { localStorage.setItem('inga-calib-ok', QUALITY); } catch { /* quota */ } return; }
   const i = QUALITIES.indexOf(QUALITY);
   if (i > 0) {
     try { localStorage.setItem('inga-quality-auto', QUALITIES[i - 1]); sessionStorage.setItem('inga-enter', '1'); } catch { /* stockage indisponible */ }
@@ -10507,7 +10531,37 @@ function applySafeMode() {
   renderer.setPixelRatio(renderScale);
   composer.setPixelRatio(renderScale);
 }
+// Après l'arrivée : prépare les programmes des îles un objet par image (on
+// force la liaison du programme tout de suite, pour qu'aucune image n'en
+// prenne plusieurs), puis les montre.
+function warmIslesLater() {
+  if (isles.root.userData.warmed) return;
+  const objs = [];
+  isles.root.traverse((o) => { if (o.material) objs.push(o); });
+  const gl = renderer.getContext(), seen = new Set();
+  let i = 0;
+  const step = () => {
+    const prevRT = renderer.getRenderTarget();
+    renderer.setRenderTarget(composer.readBuffer);
+    const t0 = performance.now();
+    while (i < objs.length && performance.now() - t0 < 12) {
+      const o = objs[i++];
+      const wasVis = o.visible; o.visible = true;
+      try { renderer.compile(o, camera, scene); } catch { /* au premier rendu */ }
+      o.visible = wasVis;
+      for (const m of [].concat(o.material)) {
+        const pr = renderer.properties.get(m).currentProgram;
+        if (pr && !seen.has(pr)) { seen.add(pr); gl.getProgramParameter(pr.program, gl.LINK_STATUS); break; }
+      }
+    }
+    renderer.setRenderTarget(prevRT);
+    if (i < objs.length) requestAnimationFrame(step);
+    else { isles.root.userData.warmed = true; isles.root.visible = true; }
+  };
+  requestAnimationFrame(step);
+}
 function reveal() {
+  setTimeout(warmIslesLater, 600);
   setLoad(1, 'Bienvenue');
   const intro = document.querySelector('#intro');
   setTimeout(() => intro.classList.add('leaving'), 250);
@@ -12938,22 +12992,58 @@ try { localStorage.setItem('inga-boot-steps', String(bootSteps)); } catch { /* q
 // Shaders préparés par tranches de ~40 ms (Firefox les compile un par un et
 // gèle pendant ce temps) : la barre de chargement continue d'avancer.
 {
+  // Toutes les matières d'abord (textures, œuvres, objets scannés) : chaque
+  // matériau est ainsi compilé une seule fois, dans son état final.
+  setLoad(0.7, 'Arrivée des matières');
+  {
+    const tw = performance.now(), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await Promise.race([Promise.all([...artLoads, ...PROP_LOADS]), wait(12000)]);
+    while (TEX_PENDING.size && performance.now() - tw < 12000) await Promise.race([Promise.all([...TEX_PENDING]), wait(250)]);
+    await nextFrame(); // (les rappels des textures ont marqué leurs matériaux)
+  }
   setLoad(0.72, 'Préparation de la lumière');
+  // CHARGEMENT : la galerie s'éclaire avec la lumière du ciel (une carte
+  // d'environnement plus petite que celle de la pièce neutre du départ). Si
+  // on préparait les shaders avec l'autre carte, TOUS les matériaux étaient
+  // recompilés à la première image (~40 programmes, plusieurs secondes).
+  if (level === 'hall') { refreshSkyEnv(); scene.environment = skyEnvRT.texture; }
+  // LA cause des longs chargements : préparés « vers l'écran » (sRGB + ton
+  // ACES), les programmes ne servaient à rien — la galerie dessine d'abord
+  // dans une image intermédiaire linéaire (effets, puis ton à la fin). Tous
+  // les matériaux étaient recompilés à la première image. On prépare donc
+  // vers cette même image intermédiaire.
+  const prevRT = renderer.getRenderTarget();
+  renderer.setRenderTarget(composer.readBuffer);
+  // Les îles flottantes (au loin, derrière la baie) ne sont préparées
+  // qu'après l'arrivée, une par image (warmIslesLater) : ~1 s de moins.
+  if (level === 'hall' && !isles.root.userData.warmed) isles.root.visible = false;
   // La carte graphique assemble ensuite les programmes (longtemps à la première
   // visite) et la page ne peut plus se redessiner : la barre avance alors
   // toute seule, animée par le navigateur, et le pourcentage s'efface.
   ldBar.style.transition = 'transform 22s cubic-bezier(.08,.55,.25,1)';
   ldBar.style.transform = 'scaleX(0.89)';
   ldPct.style.opacity = '0';
+  // Compilation en parallèle (KHR_parallel_shader_compile) : la carte
+  // graphique assemble tous les programmes à la fois, sur plusieurs fils, au
+  // lieu de un par un ; la page reste vivante pendant ce temps.
+  const PAR = renderer.extensions.has('KHR_parallel_shader_compile') && !new URLSearchParams(location.search).has('serial');
+  if (window.__ldMode === undefined) window.__ldMode = PAR ? 'parallèle' : 'série';
   const parts = [];
-  scene.traverseVisible((o) => { if (o.material) parts.push(o); });
+  if (PAR) {
+    // (sans vérification d'erreur : elle forcerait l'attente de chaque programme)
+    if (!import.meta.env.DEV) renderer.debug.checkShaderErrors = false;
+    const tc = performance.now();
+    await renderer.compileAsync(scene, camera);
+    if (import.meta.env.DEV) (window.__compileLog ||= []).push([Math.round(performance.now() - tc), 'compileAsync/tout']);
+  } else scene.traverseVisible((o) => { if (o.material) parts.push(o); });
   let t0 = performance.now();
   for (let i = 0; i < parts.length; i++) {
     const tc = performance.now();
     try { renderer.compile(parts[i], camera, scene); } catch { /* au premier rendu */ }
-    if (import.meta.env.DEV) { const o = parts[i], m = Array.isArray(o.material) ? o.material[0] : o.material; (window.__compileLog ||= []).push([Math.round(performance.now() - tc), (o.name || o.type) + '/' + (m.name || m.type) + (m.onBeforeCompile && m.onBeforeCompile.toString().length > 40 ? '*' : '')]); }
+    if (import.meta.env.DEV) { const o = parts[i], m = [].concat(o.material)[0]; let r = o; while (r.parent && r.parent !== scene) r = r.parent; (window.__compileLog ||= []).push([Math.round(performance.now() - tc), 'root:' + (r.name || r.type) + '/' + m.type + ' @' + o.getWorldPosition(new THREE.Vector3()).toArray().map((v) => v.toFixed(1)).join(',') + ' ' + (m.customProgramCacheKey?.() || '').slice(0, 40).replace(/\s+/g, ' ') + ' map=' + !!m.map + ' cc=' + !!m.clearcoat]); }
     if (performance.now() - t0 > 40) { setLoad(0.72 + 0.16 * i / parts.length); await nextFrame(); t0 = performance.now(); }
   }
+  renderer.setRenderTarget(prevRT);
   warmed = true;
 }
 bootDone = true;
