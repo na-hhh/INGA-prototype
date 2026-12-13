@@ -3886,14 +3886,20 @@ canalWaterMat.onBeforeCompile = (sh) => {
       '  vec2 g = vec2( 0.0 );',
       // Flow direction of the canal at this point (counter-clockwise seen
       // from above, toward the hall in the threshold, west in the middle).
-      `  vec2 fd = ( vWWP.z < ${(HALL.doorZ + 0.05).toFixed(2)} ) ? vec2( 0.0, 1.0 ) : ( vWWP.z > ${CROSS.z0.toFixed(2)} && vWWP.z < ${CROSS.z1.toFixed(2)} && abs( vWWP.x ) < ${CHANNEL.ix1.toFixed(2)} ) ? vec2( -1.0, 0.0 ) : vWWP.z < ${CHANNEL.iz0.toFixed(2)} ? vec2( 1.0, 0.0 ) : vWWP.z > ${CHANNEL.iz1.toFixed(2)} ? vec2( -1.0, 0.0 ) : vWWP.x > 0.0 ? vec2( 0.0, 1.0 ) : vec2( 0.0, -1.0 );`,
+      // UN SEUL RUISSEAU, mais pas partout pareil : dans les rigoles des
+      // couloirs le courant file vers la galerie (plus vif, vaguelettes plus
+      // fines) ; dans les bassins des salles, l'eau tourne lentement.
+      `  float ax = abs( vWWP.x ); float flowK = 1.0, waveK = 1.0;`,
+      `  vec2 pc = vWWP.x < 0.0 ? vec2( ${(PAPER.cx + 0.4).toFixed(2)}, ${CORR.zc.toFixed(2)} ) : vec2( ${(ROOM_E.cx + 0.6).toFixed(2)}, ${CORR.zc.toFixed(2)} );`,
+      `  vec2 fd = ax > ${(HALL.x + HALL.wallT + CORR.len + 0.3).toFixed(2)} ? normalize( vec2( -( vWWP.z - pc.y ), vWWP.x - pc.x ) + 1e-4 ) : ax > ${(HALL.x + 0.1).toFixed(2)} ? vec2( -sign( vWWP.x ), 0.0 ) : ( vWWP.z < ${(HALL.doorZ + 0.05).toFixed(2)} ) ? vec2( 0.0, 1.0 ) : ( vWWP.z > ${CROSS.z0.toFixed(2)} && vWWP.z < ${CROSS.z1.toFixed(2)} && abs( vWWP.x ) < ${CHANNEL.ix1.toFixed(2)} ) ? vec2( -1.0, 0.0 ) : vWWP.z < ${CHANNEL.iz0.toFixed(2)} ? vec2( 1.0, 0.0 ) : vWWP.z > ${CHANNEL.iz1.toFixed(2)} ? vec2( -1.0, 0.0 ) : vWWP.x > 0.0 ? vec2( 0.0, 1.0 ) : vec2( 0.0, -1.0 );`,
       '  vec2 fp = vec2( -fd.y, fd.x );',
       // Fourier synthesis: the surface is a sum of simple sine waves, each
       // with its own wavelength, direction (around the flow), amplitude ∝
       // wavelength (equal slope per octave, like real water) and speed from
       // deep-water dispersion ω = √(g·k), all carried by the current.
       // h = Σ Aᵢ sin(kᵢ (dᵢ·p) − ωᵢ t + φᵢ)  →  normal from −∇h.
-      '  const float FLOW = 0.35;',
+      '  if ( ax > ' + (HALL.x + HALL.wallT + CORR.len + 0.3).toFixed(2) + ' ) { flowK = 0.25; waveK = 0.6; } else if ( ax > ' + (HALL.x + 0.1).toFixed(2) + ' ) { flowK = 1.9; waveK = 0.7; }',
+      '  float FLOW = 0.35 * flowK;',
       '  vec2 pf = vec2( dot( vWWP.xz, fd ), dot( vWWP.xz, fp ) );',
       '  vec2 grad = vec2( 0.0 );',
       '  vec4 W[6];',
@@ -3907,7 +3913,7 @@ canalWaterMat.onBeforeCompile = (sh) => {
       '  for ( int i = 0; i < 6; i ++ ) {',
       '    vec2 dir = normalize( W[ i ].xy );',
       '    float k = 6.2832 / W[ i ].z;',
-      '    float A = 0.0062 * W[ i ].z;',
+      '    float A = 0.0062 * W[ i ].z * waveK;',
       '    float w = sqrt( 9.81 * k ) * 0.35;',
       '    float ph = k * dot( dir, pf - vec2( FLOW * uWTime, 0.0 ) ) - w * uWTime + W[ i ].w;',
       '    grad += dir * ( A * k * cos( ph ) );',
@@ -4394,6 +4400,9 @@ const FISH_TYPES = [
   [8, ['#f2c14a', '#f1b03c', '#e8b545', '#f5d06a'], 'gold', [0.34, 0.58]],
   [5, ['#ef9a3e', '#f4b850', '#e88a33'], 'koi', [0.22, 0.32]],
   [9, ['#6b5240', '#7d6250', '#5a4636', '#8a6e55', '#4d3d31', '#76604f'], 'cat', [0.5, 0.86]],
+  // (variation) carpes platine et bleu-gris (façon shusui)
+  [4, ['#ece8df', '#f2efe8', '#e3ddd0'], 'gold', [0.38, 0.62]],
+  [4, ['#7d8c97', '#8a98a0', '#6f7d88'], 'koi', [0.36, 0.6]],
 ];
 await bootYield();
 const fishSwimShared = { uTime: { value: 0 } };
@@ -4510,6 +4519,23 @@ for (let i = fishSpecs.length - 1; i > 0; i--) { const j = (Math.random() * (i +
 // Three small fish of the threshold's stream.
 await bootYield();
 for (const color of ['#ef9a3e', '#f2c14a', '#e88a33']) fishSpecs.push({ color, kind: 'koi', cat: false, len: 0.2 + Math.random() * 0.08, entry: true });
+// Le ruisseau continue dans les couloirs et les bassins des salles : de
+// petits poissons argentés remontent les rigoles, et chaque bassin a ses
+// carpes (des robes différentes d'une salle à l'autre).
+const LOOPS_EXTRA = {};
+{
+  const zb = CORR.z1 - CORR.stream / 2;
+  for (const R of ROOMS) {
+    const sx = R.sx, pcx = R.cx + (R === PAPER ? 0.4 : 0.6), half = R === PAPER ? 2.1 : 1.7, pNear = pcx - sx * half;
+    const xa = sx * (HALL.x + 0.25), xb = pNear + sx * 0.6;
+    LOOPS_EXTRA[sx + 'c'] = buildLoop(sx < 0 ? [[xb, zb - 0.1], [xa, zb - 0.1], [xa, zb + 0.1], [xb, zb + 0.1]] : [[xa, zb - 0.1], [xb, zb - 0.1], [xb, zb + 0.1], [xa, zb + 0.1]], 0.08);
+    const i0 = half - 0.55;
+    LOOPS_EXTRA[sx + 'p'] = buildLoop([[pcx - i0, CORR.zc - i0], [pcx + i0, CORR.zc - i0], [pcx + i0, CORR.zc + i0], [pcx - i0, CORR.zc + i0]], 0.5);
+    for (let k = 0; k < 4; k++) fishSpecs.push({ color: ['#c9d0d2', '#b9c2c4', '#d8dcd8'][k % 3], kind: 'gold', cat: false, len: 0.11 + Math.random() * 0.07, loopKey: sx + 'c', shallow: true });
+    const pool = sx < 0 ? [['#e8892f', 'koi'], ['#ece8df', 'gold'], ['#f2c14a', 'gold']] : [['#7d8c97', 'koi'], ['#ef9a3e', 'koi'], ['#e3ddd0', 'gold'], ['#6b5240', 'cat']];
+    for (const [color, kind] of pool) fishSpecs.push({ color, kind, cat: kind === 'cat', len: kind === 'cat' ? 0.45 : 0.3 + Math.random() * 0.18, loopKey: sx + 'p', shallow: true });
+  }
+}
 fishSpecs.forEach((spec, i) => {
   const freq = spec.cat ? 4 + Math.random() * 1.5 : 7 + Math.random() * 3;
   const mat = fishMaterial(spec.cat, freq, 0.1, Math.random() * 6);
@@ -4523,13 +4549,15 @@ fishSpecs.forEach((spec, i) => {
   const halfH = spec.len * (spec.cat ? 0.04 : 0.07);
   fish.push({
     group, mat, cat: spec.cat, len: spec.len,
-    loop: spec.entry ? LOOP_ENTRY : i % 3 === 1 && LOOP_SOUTH ? LOOP_SOUTH : LOOP_RING,
+    loop: spec.loopKey ? LOOPS_EXTRA[spec.loopKey] : spec.entry ? LOOP_ENTRY : i % 3 === 1 && LOOP_SOUTH ? LOOP_SOUTH : LOOP_RING,
     dist: Math.random() * 200,
     // All with the current; each fish its own pace: small ones are quick,
     // koi and gold varied, catfish slow.
     speed: spec.cat ? 0.15 + Math.random() * 0.2 : spec.len < 0.33 ? 0.6 + Math.random() * 0.5 : 0.32 + Math.random() * 0.45,
-    depth: spec.cat ? CANAL_BED_Y + halfH + 0.03 : Math.min(CANAL_WATER_Y - halfH - 0.05, -0.2 - Math.random() * 0.22),
-    lane: spec.entry ? 0 : (Math.random() - 0.5) * Math.max(0.05, 0.5 - spec.len * 0.35),
+    // (rigoles et bassins : ~38 cm d'eau seulement)
+    depth: spec.shallow ? (spec.cat ? -0.47 + halfH + 0.03 : -0.2 - Math.random() * 0.1) : spec.cat ? CANAL_BED_Y + halfH + 0.03 : Math.min(CANAL_WATER_Y - halfH - 0.05, -0.2 - Math.random() * 0.22),
+    halfH, dy: 0, curious: 0,
+    lane: spec.entry || spec.loopKey ? 0 : (Math.random() - 0.5) * Math.max(0.05, 0.5 - spec.len * 0.35),
     phase: Math.random() * 6, jump: null,
   });
 });
@@ -12842,12 +12870,28 @@ function animate() {
     }
     // Calm rhythm: sometimes they drift almost to a stop, then go on.
     const pace = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * (f.cat ? 0.07 : 0.11) + f.phase * 2.3));
-    const v = f.speed * pace * boost;
+    // LE VISITEUR : arrêté au bord, les poissons ralentissent, viennent de son
+    // côté et remontent un peu (ils le regardent) ; s'il passe vite tout près,
+    // ils filent.
+    const pp = viewSt.on ? viewSt.eye : camera.position;
+    const dP = Math.hypot(pp.x - f.group.position.x, pp.z - f.group.position.z);
+    if (dP < 2.6 && playerSpeed < 0.35 && level === 'hall') f.curious = Math.min(1, f.curious + dt * 0.35);
+    else f.curious = Math.max(0, f.curious - dt * 0.8);
+    if (dP < 1.8 && playerSpeed > 2.2 && !f.dart && !f.jump) { f.dart = { t0: t, dur: 0.6 + Math.random() * 0.4 }; f.curious = 0; f.dartIn = 20 + Math.random() * 30; }
+    const v = f.speed * pace * boost * (1 - 0.8 * f.curious);
     f.dist += v * dt;
     const dir = sampleLoop(f.dist, _fishPos, f.loop);
     _fishPerp.set(-dir.z, 0, dir.x);
-    _fishPos.addScaledVector(_fishPerp, f.lane + Math.sin(t * (0.35 + f.speed * 0.4) + f.phase) * 0.09 + wig);
-    _fishPos.y = f.depth + Math.sin(t * 0.5 + f.phase) * 0.015;
+    // (de son côté du ruisseau : l'écart signé du visiteur à la ligne de nage)
+    const side = f.curious > 0.01 ? THREE.MathUtils.clamp((pp.x - _fishPos.x) * _fishPerp.x + (pp.z - _fishPos.z) * _fishPerp.z, -1, 1) * (f.loop === LOOP_RING ? 0.25 : 0.06) * f.curious : 0;
+    _fishPos.addScaledVector(_fishPerp, f.lane + side + Math.sin(t * (0.35 + f.speed * 0.4) + f.phase) * 0.09 * (f.loop === LOOP_RING ? 1 : 0.3) + wig);
+    // SOUS UN PONT ou une plateforme : ils plongent (ils passaient au travers).
+    let ceilY = 0;
+    for (const [a0, a1, b0, b1, top] of BRIDGE_DECKS) if (_fishPos.x > a0 - 0.35 && _fishPos.x < a1 + 0.35 && _fishPos.z > b0 - 0.35 && _fishPos.z < b1 + 0.35) { ceilY = Math.min(ceilY, top - 0.3); }
+    const want = Math.min(f.depth + 0.07 * f.curious, ceilY < 0 ? ceilY - f.halfH - 0.05 : 0);
+    if (!f.dyInit) { f.dy = want; f.dyInit = true; } else f.dy += (want - f.dy) * Math.min(1, dt * 3);
+    f.underDeck = ceilY < 0;
+    _fishPos.y = f.dy + Math.sin(t * 0.5 + f.phase) * 0.015;
     let lift = 0;
     if (f.jump) {
       const u = (t - f.jump.t0) / f.jump.dur;
@@ -12895,7 +12939,7 @@ function animate() {
   if (fishJumpTimer <= 0) {
     fishJumpTimer = 4 + Math.random() * 7;
     const f = fish[(Math.random() * fish.length) | 0];
-    if (!f.jump && !f.cat) {
+    if (!f.jump && !f.cat && !f.underDeck && f.loop === LOOP_RING) {
       // Small hops: low arcs, quick.
       f.jump = { t0: t, dur: 0.45 + Math.random() * 0.25, h: 0.1 + Math.random() * 0.18 + f.len * 0.12 };
 
