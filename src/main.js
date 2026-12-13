@@ -138,7 +138,7 @@ if (QUALITY !== 'low') {
   #define PCSS_N ${N}
   #define PCSS_DEPTH_M 99.0      // far - near de la caméra d'ombre (m)
   #define PCSS_FRUSTUM_M 46.0    // largeur moyenne de la caméra d'ombre (m)
-  #define PCSS_SOFT 0.022        // ~1,3° : soleil un peu voilé, ombres douces au loin
+  #define PCSS_SOFT 0.014        // ~1,3° : soleil un peu voilé, ombres douces au loin
   #define PCSS_SEARCH 0.007      // rayon de recherche des bloqueurs (uv)
   vec2 pcssDisk[ PCSS_N ];
   void pcssInit( const in vec2 seed ) {
@@ -163,7 +163,9 @@ if (QUALITY !== 'low') {
     // 2. Pénombre proportionnelle à la distance bloqueur → surface (m).
     float pen = ( zr - sum / n ) * PCSS_DEPTH_M * PCSS_SOFT / PCSS_FRUSTUM_M;
     float texel = 1.0 / mapSize.x;
-    float rad = clamp( pen, texel * 1.2, 0.012 );
+    // (flou plafonné : la lumière des fentes et des puits suit l'ouverture au
+    // lieu de baver en larges taches dans les angles)
+    float rad = clamp( pen, texel * 1.2, 0.0045 );
     // 3. Filtrage à ce rayon (deux disques croisés).
     float lit = 0.0;
     for ( int i = 0; i < PCSS_N; i ++ ) {
@@ -1771,7 +1773,7 @@ await bootYield();
         // Concrete colonised by moss where it meets the water: irregular
         // damp green that climbs a little up the foot of the hall walls.
         '{',
-        `  bool wetWall = ( abs( vShWP.x ) > ${(HALL.x - 0.15).toFixed(2)} && abs( vShWP.x ) < ${(HALL.x + 0.3).toFixed(2)} ) || ( vShWP.z < ${(HALL.doorZ + 0.2).toFixed(2)} && vShWP.z > ${(HALL.doorZ - 0.3).toFixed(2)} );`,
+        `  bool wetWall = ( ( abs( vShWP.x ) > ${(HALL.x - 0.15).toFixed(2)} && abs( vShWP.x ) < ${(HALL.x + 0.3).toFixed(2)} ) || ( vShWP.z < ${(HALL.doorZ + 0.2).toFixed(2)} && vShWP.z > ${(HALL.doorZ - 0.3).toFixed(2)} ) ) && !( vShWP.z > ${(HALL.doorZ + HALL.channel + 0.3 - 0.05).toFixed(2)} && vShWP.z < ${(HALL.doorZ + HALL.channel + 0.3 + 3.0 + 0.05).toFixed(2)} && abs( vShWP.x ) > ${(HALL.x - 0.3).toFixed(2)} && vShWP.y > -0.02 ); // (pas dans la bouche des couloirs : pas d'eau dessous)`,
         '  if ( wetWall && vShWP.y < 1.4 ) {',
         '    float along = abs( vShWP.x ) > 13.0 ? vShWP.z : vShWP.x;',
         '    float n = 0.5 + 0.25 * sin( along * 1.7 + sin( along * 0.43 ) * 2.0 ) + 0.25 * sin( along * 4.9 + vShWP.y * 3.0 );',
@@ -1786,7 +1788,7 @@ await bootYield();
       .replace('#include <emissivemap_fragment>', [
         '#include <emissivemap_fragment>',
         '{',
-        `  bool sideW = abs( vShWP.x ) > ${(HALL.x - 0.15).toFixed(2)} && abs( vShWP.x ) < ${(HALL.x + 0.3).toFixed(2)} && vShWP.z > ${HALL.doorZ.toFixed(2)} && vShWP.z < ${HALL.north.toFixed(2)};`,
+        `  bool sideW = abs( vShWP.x ) > ${(HALL.x - 0.15).toFixed(2)} && abs( vShWP.x ) < ${(HALL.x + 0.3).toFixed(2)} && vShWP.z > ${HALL.doorZ.toFixed(2)} && vShWP.z < ${HALL.north.toFixed(2)} && !( vShWP.z > ${(HALL.doorZ + HALL.channel + 0.3 - 0.05).toFixed(2)} && vShWP.z < ${(HALL.doorZ + HALL.channel + 0.3 + 3.0 + 0.05).toFixed(2)} && vShWP.y > -0.02 );`,
         `  bool southW = vShWP.z < ${(HALL.doorZ + 0.2).toFixed(2)} && vShWP.z > ${(HALL.doorZ - 0.3).toFixed(2)} && abs( vShWP.x ) < ${HALL.x.toFixed(2)};`,
         '  if ( ( sideW || southW ) && vShWP.y > -0.1 && vShWP.y < 1.1 ) {',
         '    vec2 q = vec2( sideW ? vShWP.z : vShWP.x, vShWP.y * 2.2 ) * 3.0;',
@@ -9799,7 +9801,10 @@ await bootYield();
   for (const [x, wallX] of [[ix0 + IN, -HALL.x], [ix1 - IN, HALL.x]]) {
     const ups = [];
     for (let i = 0; i < UP.perWall; i++) {
-      const z = iz0 + (i + 0.5) * (iz1 - iz0) / UP.perWall;
+      let z = iz0 + (i + 0.5) * (iz1 - iz0) / UP.perWall;
+      // (jamais devant la bouche d'un couloir : le faisceau entrait dans le
+      // couloir et éclairait l'angle sans raison)
+      if (z > CORR.z0 - 1.2 && z < CORR.z1 + 1.2) z = CORR.z1 + 1.4;
       ups.push(uplight(x, z, wallX, z, i % 2 === 0));
     }
     alongZ(x, iz0 + 0.3, CROSS.z0 - 0.1, ups);
