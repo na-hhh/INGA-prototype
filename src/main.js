@@ -9920,7 +9920,7 @@ function worldStep(dt) {
   if (hall && started) worldClock.tick(dt);
   // Hors galerie, un ciel de jour fixe (les autres niveaux ont leur lumière).
   skyState(hall ? worldClock.state.hour : 10.5, dayCols, skyLook);
-  celestial.update(skyLook, t);
+  celestial.update(skyLook, t, worldClock.state.day || 0);
   HAZE_COLOR.copy(skyLook.horizon);
   HAZE_FOG.color.copy(skyLook.horizon);
   birds.update(t, Math.min(1, skyLook.day * 1.4)); // ils se posent pour la nuit
@@ -12024,7 +12024,7 @@ await bootYield();
     refreshers.push(slider(body, 'Intensité des spots (lumière des œuvres)', 0, 3, 0.05, () => W.look.spotGain, (v) => { W.look.spotGain = v; W.saveLook(); }));
     sec('CIEL');
     refreshers.push(slider(body, 'Étoiles', 0, 2.5, 0.05, () => W.celestial.uniforms.uStars.value, (v) => { W.celestial.uniforms.uStars.value = v; }));
-    refreshers.push(slider(body, 'Voie lactée', 0, 2.5, 0.05, () => W.celestial.uniforms.uMilkyGain.value, (v) => { W.celestial.uniforms.uMilkyGain.value = v; }));
+    refreshers.push(slider(body, 'Voie lactée', 0, 2.5, 0.05, () => W.celestial.uniforms.uMilkyGain.value, (v) => { W.celestial.flags.milkyGain = v; W.celestial.uniforms.uMilkyGain.value = v; }));
     const cr = mk('div', 'im-row', body);
     refreshers.push(check(cr, 'Lune', () => W.celestial.flags.moon, (v) => { W.celestial.flags.moon = v; }));
     refreshers.push(check(cr, 'Géante gazeuse', () => W.celestial.flags.planet, (v) => { W.celestial.flags.planet = v; }));

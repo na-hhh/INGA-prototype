@@ -18,6 +18,7 @@ export const DAWN_HOUR = 6.25;
 export function createClock() {
   const c = { hour: 16.5, cycleMin: 18, nightFast: 1.8, playing: true };
   try { Object.assign(c, JSON.parse(localStorage.getItem(STORE)) || {}); } catch { /* illisible */ }
+  if (!Number.isFinite(c.day)) c.day = Math.floor(Math.random() * 1000); // (chaque visiteur commence à un jour différent)
   let saveT = 0;
   const save = () => { try { localStorage.setItem(STORE, JSON.stringify(c)); } catch { /* quota */ } };
   // Heures par seconde réelle : le jour (14 h) au rythme r, la nuit (10 h)
@@ -29,7 +30,11 @@ export function createClock() {
     tick(dt) {
       // Le matin s'étire un peu (×0,65) : on a le temps de le voir.
       const morning = c.hour > 5.5 && c.hour < 9.5 ? 0.65 : 1;
-      if (c.playing) c.hour = (c.hour + dt * rate() * (isNight(c.hour) ? c.nightFast : 1) * morning) % 24;
+      if (c.playing) {
+        const before = c.hour;
+        c.hour = (c.hour + dt * rate() * (isNight(c.hour) ? c.nightFast : 1) * morning) % 24;
+        if (c.hour < before) c.day = (c.day || 0) + 1; // minuit passé : un nouveau jour (chaque nuit a son ciel)
+      }
       saveT += dt;
       if (saveT > 2) { saveT = 0; save(); }
     },

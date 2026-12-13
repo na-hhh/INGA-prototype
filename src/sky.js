@@ -32,6 +32,9 @@ uniform mat3 uPlanetRot; uniform sampler2D uPlanetMap, uRingMap;
 // Troisième planète : une géante pâle, immense (4 à 5 fois Jupiter), posée
 // sur l'horizon devant le balcon : on n'en voit qu'à peu près la moitié.
 uniform vec3 uGiant; uniform float uGiantR, uGiantOn; uniform mat3 uGiantRot;
+// Chaque nuit a son ciel : teinte des nébuleuses, et deux étoiles filantes
+// possibles (tête, queue, éclat).
+uniform vec3 uNightTint; uniform vec3 uMetH0, uMetT0, uMetH1, uMetT1; uniform vec2 uMetI;
 varying vec3 vDir;
 float h1( vec3 p ) { return fract( sin( dot( p, vec3( 127.1, 311.7, 74.7 ) ) ) * 43758.5453 ); }
 float n3( vec3 p ) {
@@ -112,33 +115,46 @@ vec3 rotAround( vec3 p, vec3 ax, float a ) {
   return p * cos( a ) + cross( ax, p ) * sin( a ) + ax * dot( ax, p ) * ( 1.0 - cos( a ) );
 }
 vec3 giantSurface( vec3 ln ) {
+  // Géante JAUNE (la seule planète bleue est Neptune) : bandes crème, ocre et
+  // ambre qui coulent chacune à sa vitesse, et des cyclones qui tournent et
+  // dérivent le long de leur latitude — un vrai mouvement, visible.
   vec3 p = ln;
-  // Cyclones : centre, taille, force.
   vec4 cy[ 4 ];
-  cy[ 0 ] = vec4( normalize( vec3( 0.35, 0.12, 0.93 ) ), 0.16 );
-  cy[ 1 ] = vec4( normalize( vec3( -0.5, -0.28, 0.82 ) ), 0.09 );
-  cy[ 2 ] = vec4( normalize( vec3( 0.75, -0.42, 0.5 ) ), 0.07 );
-  cy[ 3 ] = vec4( normalize( vec3( -0.1, 0.45, 0.89 ) ), 0.06 );
+  float t = uTime;
+  cy[ 0 ] = vec4( normalize( vec3( cos( 0.4 + t * 0.010 ), 0.14, sin( 0.4 + t * 0.010 ) ) ), 0.17 );
+  cy[ 1 ] = vec4( normalize( vec3( cos( 2.1 - t * 0.014 ), -0.30, sin( 2.1 - t * 0.014 ) ) ), 0.10 );
+  cy[ 2 ] = vec4( normalize( vec3( cos( 4.0 + t * 0.018 ), -0.44, sin( 4.0 + t * 0.018 ) ) ), 0.075 );
+  cy[ 3 ] = vec4( normalize( vec3( cos( 5.2 - t * 0.008 ), 0.46, sin( 5.2 - t * 0.008 ) ) ), 0.065 );
+  float eye = 0.0;
   for ( int i = 0; i < 4; i ++ ) {
     float d = length( p - cy[ i ].xyz );
     float k = exp( -d * d / ( cy[ i ].w * cy[ i ].w ) );
-    p = rotAround( p, cy[ i ].xyz, k * ( 5.5 + float( i ) ) + uTime * 0.02 * k );
+    p = rotAround( p, cy[ i ].xyz, k * ( 6.0 + float( i ) ) + t * ( 0.12 + 0.05 * float( i ) ) * k );
+    eye = max( eye, exp( -d * d / ( cy[ i ].w * cy[ i ].w * 0.06 ) ) );
   }
   float lat = p.y;
-  float w = uTime * 0.004;
-  vec3 q = vec3( p.x * 2.6, p.y * 9.0, p.z * 2.6 );
-  float w1 = fbm3( q * 0.7 + vec3( w, 0.0, 0.0 ) );
+  // Vents zonaux : chaque latitude tourne à sa vitesse.
+  float wz = t * ( 0.010 + 0.008 * sin( lat * 9.0 ) );
+  vec3 q0 = rotAround( p, vec3( 0.0, 1.0, 0.0 ), wz );
+  vec3 q = vec3( q0.x * 2.6, q0.y * 9.0, q0.z * 2.6 );
+  float w1 = fbm3( q * 0.7 + vec3( t * 0.006, 0.0, 0.0 ) );
   float w2 = fbm3( q * 1.4 + vec3( w1 * 2.2, w1, -w1 * 1.6 ) );
   float f = fbm3( q * 1.1 + vec3( w2 * 3.0, w2 * 0.6, -w2 * 2.4 ) );
   float bands = 0.5 + 0.5 * sin( lat * 13.0 + f * 5.0 );
-  vec3 deep = vec3( 0.10, 0.26, 0.70 ), cyan = vec3( 0.36, 0.72, 0.96 ), white = vec3( 0.90, 0.95, 1.0 ), violet = vec3( 0.66, 0.50, 0.86 ), rose = vec3( 0.86, 0.6, 0.82 );
-  vec3 col = mix( deep, cyan, smoothstep( 0.3, 0.72, f ) );
-  col = mix( col, white, smoothstep( 0.62, 0.92, f * 0.8 + bands * 0.3 ) * 0.55 );
-  // Une large bande violette, liserée de rose, vers le haut.
-  float vb = smoothstep( 0.18, 0.02, abs( lat - 0.42 + ( f - 0.5 ) * 0.12 ) );
-  col = mix( col, mix( violet, rose, smoothstep( 0.4, 0.7, w2 ) ), vb * 0.7 );
-  // Fines volutes claires et petites taches blanches (orages).
-  col += white * smoothstep( 0.74, 0.92, fbm3( q * 3.5 + w2 * 4.0 ) ) * 0.18;
+  vec3 cream = vec3( 0.98, 0.92, 0.74 ), gold = vec3( 0.95, 0.76, 0.34 ), ochre = vec3( 0.78, 0.52, 0.22 ), amber = vec3( 0.9, 0.62, 0.2 ), umber = vec3( 0.46, 0.3, 0.16 );
+  vec3 col = mix( ochre, gold, smoothstep( 0.3, 0.72, f ) );
+  col = mix( col, cream, smoothstep( 0.55, 0.9, f * 0.7 + bands * 0.4 ) * 0.7 );
+  col = mix( col, umber, smoothstep( 0.62, 0.95, 1.0 - bands ) * 0.35 * smoothstep( 0.3, 0.7, w2 ) );
+  // Une large bande ambre vers le haut, qui ondule.
+  float vb = smoothstep( 0.18, 0.02, abs( lat - 0.42 + ( f - 0.5 ) * 0.14 ) );
+  col = mix( col, amber, vb * 0.6 );
+  // Volutes claires et yeux des cyclones (orages blancs-jaunes).
+  col += cream * smoothstep( 0.74, 0.92, fbm3( q * 3.5 + w2 * 4.0 ) ) * 0.2;
+  col = mix( col, vec3( 1.0, 0.95, 0.78 ), eye * 0.5 );
+  // Plus de contraste : bandes et cyclones lisibles, pas un disque crème uni.
+  float m = dot( col, vec3( 0.3, 0.55, 0.15 ) );
+  col = max( vec3( 0.0 ), mix( vec3( m ), col, 1.35 ) );
+  col = mix( col * 0.72, col, smoothstep( 0.2, 0.8, f ) );
   return col;
 }
 // Un calque d'étoiles : au plus une par cellule, éclat en loi de puissance
@@ -152,7 +168,8 @@ vec3 starLayer( vec3 d, float scale, float density ) {
   float r = px * 1.3;
   float s = 1.0 - smoothstep( 0.0, r, length( f - c ) );
   float mag = pow( h1( id + 9.1 ), 7.0 ) * 2.2 + 0.06;
-  float tw = 0.7 + 0.3 * sin( uTime * ( 1.2 + h1( id + 4.0 ) * 3.0 ) + h * 70.0 );
+  // Scintillement plus vivant (l'air bouge) : deux fréquences mêlées.
+  float tw = 0.55 + 0.3 * sin( uTime * ( 1.2 + h1( id + 4.0 ) * 3.0 ) + h * 70.0 ) + 0.15 * sin( uTime * ( 5.0 + h1( id + 6.0 ) * 6.0 ) + h * 31.0 );
   float t = h1( id + 7.7 );
   vec3 col = t < 0.18 ? vec3( 0.68, 0.78, 1.0 ) : t < 0.75 ? vec3( 1.0, 0.97, 0.92 ) : vec3( 1.0, 0.8, 0.58 );
   return col * s * mag * tw;
@@ -175,6 +192,16 @@ vec3 brightStars( vec3 d ) {
   vec3 col = t < 0.45 ? vec3( 0.65, 0.78, 1.0 ) : t < 0.75 ? vec3( 1.0, 0.95, 0.88 ) : vec3( 1.0, 0.78, 0.5 );
   float tw = 0.8 + 0.2 * sin( uTime * ( 1.0 + h * 20.0 ) + h * 50.0 );
   return col * ( core * 1.4 + sp * 0.3 ) * tw * ( 0.35 + 0.65 * h );
+}
+// Une étoile filante : un trait fin de la queue T à la tête H (directions
+// unitaires proches), qui s'éclaire vers la tête.
+float meteor( vec3 v, vec3 H, vec3 T ) {
+  vec3 ab = H - T; float L2 = dot( ab, ab );
+  if ( L2 < 1e-8 ) return 0.0;
+  float u = clamp( dot( v - T, ab ) / L2, 0.0, 1.0 );
+  float d = length( v - ( T + ab * u ) );
+  float w = 0.0009 + 0.0011 * u;
+  return smoothstep( w, 0.0, d ) * u * u;
 }
 void main() {
   vec3 v = normalize( vDir );
@@ -199,9 +226,12 @@ void main() {
     // et un peu sarcelle.
     float c1 = fbm3( s * 1.6 + 3.0 ), c2 = fbm3( s * 2.3 + 11.0 );
     // Bleu marine et un peu de sarcelle (pas de violet).
-    vec3 tint = vec3( 0.006, 0.012, 0.032 ) * smoothstep( 0.35, 0.75, c1 ) + vec3( 0.0, 0.012, 0.018 ) * smoothstep( 0.45, 0.8, c2 );
+    vec3 tint = ( vec3( 0.006, 0.012, 0.032 ) * smoothstep( 0.35, 0.75, c1 ) + vec3( 0.0, 0.012, 0.018 ) * smoothstep( 0.45, 0.8, c2 ) ) * uNightTint;
+    // Lentes nappes qui dérivent (la nuit n'est jamais figée).
+    tint += uNightTint * 0.006 * smoothstep( 0.55, 0.85, fbm3( s * 3.1 + vec3( uTime * 0.01, 0.0, uTime * 0.007 ) ) );
     vec3 night = mwc * uMilkyGain + tint + ( starLayer( s, 80.0, 0.028 ) + starLayer( s, 190.0, 0.022 ) * 0.6 + brightStars( s ) ) * uStars;
     col += night * uNight * ext;
+    col += vec3( 0.9, 0.95, 1.0 ) * ( meteor( v, uMetH0, uMetT0 ) * uMetI.x + meteor( v, uMetH1, uMetT1 ) * uMetI.y ) * 2.2 * uNight * ext;
     float md = max( dot( v, uMoon ), 0.0 );
     col += vec3( 0.5, 0.62, 0.85 ) * ( pow( md, 30.0 ) * 0.18 + pow( md, 300.0 ) * 0.3 ) * uNight * uMoonOn * step( -0.05, uMoon.y );
   }
@@ -219,10 +249,10 @@ void main() {
       vec3 Lp = normalize( normalize( -C ) + vec3( 0.55, 0.4, 0.0 ) );
       float lit = smoothstep( -0.4, 0.55, dot( n, Lp ) );
       float rim = pow( 1.0 - max( dot( n, -v ), 0.0 ), 3.0 );
-      vec3 pc = sc * ( lit * 1.2 + 0.1 ) + vec3( 0.55, 0.8, 1.0 ) * rim * 0.5 * ( 0.4 + 0.6 * lit );
+      vec3 pc = sc * ( lit * 1.2 + 0.1 ) + vec3( 1.0, 0.86, 0.6 ) * rim * 0.45 * ( 0.4 + 0.6 * lit ); // liseré chaud
       // La nuit aussi elle éclaire le ciel (comme sur les références) : un
       // peu moins tamisée que les autres.
-      pc *= mix( 0.26, 0.95, uDay );
+      pc *= mix( 0.2, 0.85, uDay );
       pc = mix( pc, col, 0.16 * uDay ); // un peu d'air devant elle, le jour
       float pa = smoothstep( 0.0, max( fwidth( disc ) * 1.5, 1e-6 ), disc );
       float haze = mix( 0.95, 0.8, uDay ) * smoothstep( -0.22, 0.06, v.y );
@@ -239,9 +269,17 @@ void main() {
       tP = b - sqrt( disc );
       vec3 n = normalize( v * tP - C );
       vec3 ln = uPlanetRot * n;
-      vec2 uv = vec2( atan( ln.z, ln.x ) / 6.2831853 + 0.5 + uTime * 0.0012, asin( clamp( ln.y, -1.0, 1.0 ) ) / 3.14159265 + 0.5 );
-      // Les vraies bandes de Jupiter, un peu contrastées.
+      // Les bandes coulent (chaque latitude à sa vitesse, avec de lents
+      // remous), et une grande tempête jaune-orangé tourne sur elle-même.
+      float jl = asin( clamp( ln.y, -1.0, 1.0 ) );
+      vec2 uv = vec2( atan( ln.z, ln.x ) / 6.2831853 + 0.5 + uTime * ( 0.004 + 0.003 * sin( jl * 14.0 ) ), jl / 3.14159265 + 0.5 );
+      uv += 0.006 * vec2( fbm3( vec3( uv * vec2( 18.0, 40.0 ), uTime * 0.05 ) ) - 0.5, 0.0 );
       vec3 band = pow( sphTex( uPlanetMap, uv ).rgb, vec3( 1.12 ) ) * 1.08;
+      vec3 sc0 = normalize( vec3( cos( uTime * 0.02 + 1.0 ), -0.36, sin( uTime * 0.02 + 1.0 ) ) );
+      float sd0 = length( ln - sc0 );
+      float sk = exp( -sd0 * sd0 / 0.012 );
+      float sw = fbm3( rotAround( ln, sc0, sk * 6.0 + uTime * 0.25 * sk ) * 9.0 );
+      band = mix( band, mix( vec3( 0.95, 0.62, 0.25 ), vec3( 1.0, 0.86, 0.5 ), sw ), sk * 0.75 );
       // Éclairage de mise en scène, fixe : la planète est toujours vue aux
       // trois quarts éclairée (jamais sa face nocturne noire sur le ciel noir).
       // Presque de face : un croissant d'ombre fin sur le bord seulement (sinon
@@ -362,6 +400,8 @@ export function createCelestialSky({ dome, lite }) {
     uNepRot: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-0.25, 0.4, 0.18))) },
     uGiant: { value: new THREE.Vector3() }, uGiantR: { value: Math.sin(THREE.MathUtils.degToRad(50)) }, uGiantOn: { value: 1 },
     uGiantRot: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.22, 0.0, -0.18))) },
+    uNightTint: { value: new THREE.Vector3(1, 1, 1) },
+    uMetH0: { value: new THREE.Vector3(0, 1, 0) }, uMetT0: { value: new THREE.Vector3(0, 1, 0) }, uMetH1: { value: new THREE.Vector3(0, 1, 0) }, uMetT1: { value: new THREE.Vector3(0, 1, 0) }, uMetI: { value: new THREE.Vector2() },
     uPlanetMap: { value: tex('2k_jupiter.jpg') }, uRingMap: { value: new THREE.TextureLoader().load(BASE + '2k_saturn_ring_alpha.png') },
   };
   dome.material = new THREE.ShaderMaterial({ uniforms: U, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false });
@@ -387,16 +427,66 @@ export function createCelestialSky({ dome, lite }) {
     const a = THREE.MathUtils.degToRad(az), e = THREE.MathUtils.degToRad(el);
     return out.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
   };
+  // ---- Chaque nuit son ciel ----
+  // Un nombre par jour (le compteur de l'horloge) : orientation du ciel
+  // étoilé, éclat de la Voie lactée, teinte des nébuleuses, place des
+  // planètes, et le nombre d'étoiles filantes (certaines nuits, une pluie).
+  const hashN = (n, k) => { const x = Math.sin(n * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+  let nightIdx = -1;
+  const night = { rot: 0, tilt: 0, milky: 1, az: [0, 0, 0], el: [0, 0, 0], meteorRate: 0.02 };
+  const setNight = (n) => {
+    nightIdx = n;
+    night.rot = hashN(n, 1) * Math.PI * 2;
+    night.tilt = (hashN(n, 2) - 0.5) * 0.5;
+    night.milky = 0.75 + hashN(n, 3) * 0.6;
+    const hue = hashN(n, 4);
+    U.uNightTint.value.set(hue < 0.33 ? 1.4 : hue < 0.66 ? 0.8 : 1.1, hue < 0.33 ? 0.9 : hue < 0.66 ? 1.3 : 0.9, hue < 0.33 ? 1.3 : hue < 0.66 ? 1.1 : 0.7);
+    for (let k = 0; k < 3; k++) { night.az[k] = (hashN(n, 5 + k) - 0.5) * 18; night.el[k] = (hashN(n, 8 + k) - 0.5) * 7; }
+    night.meteorRate = hashN(n, 11) < 0.2 ? 0.45 : 0.03 + hashN(n, 12) * 0.06; // une nuit sur cinq : pluie d'étoiles filantes
+  };
+  const tiltAx = new THREE.Vector3(1, 0, 0), _qt = new THREE.Quaternion();
+  // Étoiles filantes : deux à la fois au plus.
+  const met = [{ life: 0, dur: 0, a: new THREE.Vector3(), b: new THREE.Vector3() }, { life: 0, dur: 0, a: new THREE.Vector3(), b: new THREE.Vector3() }];
+  const _mh = new THREE.Vector3(), _mt = new THREE.Vector3();
+  let lastT = 0;
   return {
     uniforms: U, flags,
     setPlanetSize(deg) { U.uPlanetR.value = Math.sin(THREE.MathUtils.degToRad(deg)); },
-    update(st, t) {
+    update(st, t, dayIdx = 0) {
+      const dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t;
+      // La nuit change au coucher du soleil (le jour d'après garde son ciel).
+      const nIdx = st.night > 0.5 ? dayIdx : dayIdx; if (nIdx !== nightIdx && st.night < 0.05) setNight(nIdx); else if (nightIdx < 0) setNight(nIdx);
       U.uSun.value.copy(st.sunDir); U.uMoon.value.copy(st.moonDir);
       U.uZenith.value.copy(st.zenith); U.uHorizon.value.copy(st.horizon); U.uGlow.value.copy(st.glow); U.uSunCol.value.copy(st.sunCol);
       U.uNight.value = st.night; U.uTime.value = t;
       U.uMoonOn.value = flags.moon ? 1 : 0;
-      _q.setFromAxisAngle(axis, st.starAngle);
+      _q.setFromAxisAngle(axis, st.starAngle + night.rot);
+      _qt.setFromAxisAngle(tiltAx, night.tilt);
+      _q.premultiply(_qt);
       U.uStarRot.value.setFromMatrix4(_m4.makeRotationFromQuaternion(_q));
+      U.uMilkyGain.value = night.milky * (flags.milkyGain ?? 1);
+      // Étoiles filantes, la nuit seulement.
+      for (let k = 0; k < 2; k++) {
+        const m = met[k];
+        if (m.life <= 0) {
+          if (st.night > 0.4 && Math.random() < night.meteorRate * dt * (k === 0 ? 1 : 0.4)) {
+            const az = Math.random() * Math.PI * 2, el = 0.35 + Math.random() * 0.8;
+            m.a.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+            const dAz = (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.3), dEl = -(0.12 + Math.random() * 0.25);
+            m.b.set(Math.sin(az + dAz) * Math.cos(el + dEl), Math.sin(el + dEl), Math.cos(az + dAz) * Math.cos(el + dEl));
+            m.dur = 0.5 + Math.random() * 0.7; m.life = m.dur;
+          }
+          U.uMetI.value.setComponent(k, 0);
+          continue;
+        }
+        m.life -= dt;
+        const prog = 1 - Math.max(0, m.life) / m.dur;
+        _mh.copy(m.a).lerp(m.b, prog).normalize();
+        _mt.copy(m.a).lerp(m.b, Math.max(0, prog - 0.28)).normalize();
+        (k === 0 ? U.uMetH0 : U.uMetH1).value.copy(_mh);
+        (k === 0 ? U.uMetT0 : U.uMetT1).value.copy(_mt);
+        U.uMetI.value.setComponent(k, Math.sin(Math.PI * prog));
+      }
       moon.visible = flags.moon && st.moonDir.y > -0.08;
       moon.position.copy(st.moonDir).multiplyScalar(R);
       moonU.uDay.value = st.day;
@@ -405,9 +495,10 @@ export function createCelestialSky({ dome, lite }) {
       // la bleue à gauche, Jupiter haut au milieu, la géante pâle à droite,
       // posée sur l'horizon. Elles dérivent à peine au fil du jour.
       const drift = Math.sin(st.starAngle) * 0.06;
-      dirAt(U.uPlanet.value, 16 + drift * 20, 31);
-      dirAt(U.uNep.value, 55 + drift * 30, 20);
-      dirAt(U.uGiant.value, -48 + drift * 10, -2);
+      // (chaque nuit, les planètes ne sont pas tout à fait au même endroit)
+      dirAt(U.uPlanet.value, 16 + drift * 20 + night.az[0], 31 + night.el[0]);
+      dirAt(U.uNep.value, 55 + drift * 30 + night.az[1], 20 + night.el[1]);
+      dirAt(U.uGiant.value, -48 + drift * 10 + night.az[2] * 0.5, -2 + Math.max(-2, night.el[2] * 0.4));
       U.uNepOn.value = U.uGiantOn.value = flags.planet ? 1 : 0;
       U.uDay.value = st.day;
     },
