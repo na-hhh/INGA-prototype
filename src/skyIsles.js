@@ -541,14 +541,23 @@ function getKit(lite) {
       uniform sampler2D uNoise;
       varying vec2 vUv;
       void main() {
+        // Trois couches d'eau qui tombent à des vitesses différentes (lames,
+        // filets, gouttes), bords qui ondulent, lèvre d'écume en haut, et la
+        // chute qui s'effiloche en embrun vers le bas.
         float fall = vUv.y;
-        float n = texture2D( uNoise, vec2( vUv.x * 0.9, fall * 2.2 - uTime * 0.55 ) ).r;
-        float n2 = texture2D( uNoise, vec2( vUv.x * 2.3 + 0.3, fall * 5.0 - uTime * 1.1 ) ).r;
-        float edge = smoothstep( 0.0, 0.25, vUv.x ) * smoothstep( 1.0, 0.75, vUv.x );
-        float a = smoothstep( 0.3, 0.75, n * 0.6 + n2 * 0.5 ) * edge;
-        a *= smoothstep( 0.0, 0.04, fall ) * ( 1.0 - smoothstep( 0.35, 1.0, fall ) );
-        a = max( a, edge * 0.35 * smoothstep( 0.25, 0.9, fall ) * ( 1.0 - smoothstep( 0.7, 1.0, fall ) ) * n );
-        gl_FragColor = vec4( vec3( 0.93, 0.96, 0.98 ), a * 0.88 );
+        float n1 = texture2D( uNoise, vec2( vUv.x * 1.1, fall * 1.4 - uTime * 0.65 ) ).r;
+        float n2 = texture2D( uNoise, vec2( vUv.x * 3.1 + 0.37, fall * 3.8 - uTime * 1.25 ) ).r;
+        float n3 = texture2D( uNoise, vec2( vUv.x * 7.0 + 0.11, fall * 9.0 - uTime * 2.3 ) ).r;
+        float streak = smoothstep( 0.38, 0.82, n1 * 0.5 + n2 * 0.35 + n3 * 0.25 );
+        float wob = texture2D( uNoise, vec2( fall * 2.0 - uTime * 0.3, 0.5 ) ).r;
+        float w = 0.16 + 0.12 * wob;
+        float edge = smoothstep( 0.0, w, vUv.x ) * smoothstep( 1.0, 1.0 - w, vUv.x );
+        float a = streak * edge * smoothstep( 0.0, 0.03, fall ) * ( 1.0 - smoothstep( 0.45, 1.0, fall ) );
+        a += smoothstep( 0.08, 0.0, fall ) * edge * 0.55 * n2;
+        float mist = smoothstep( 0.35, 0.95, fall ) * ( 1.0 - smoothstep( 0.85, 1.0, fall ) ) * n1 * edge;
+        a = max( a, mist * 0.45 );
+        vec3 col = mix( vec3( 0.76, 0.84, 0.88 ), vec3( 0.97, 0.99, 1.0 ), streak );
+        gl_FragColor = vec4( col, a * 0.9 );
         #include <fog_fragment>
       }`,
   });
@@ -580,7 +589,7 @@ function getKit(lite) {
   // toutes qualités — un buisson y fait une dizaine de pixels, mais il y en
   // a des dizaines de milliers (des millions de triangles par passe).
   const bushFar = lite ? bush : bushGeometry(0, 5), treeFar = lite ? tree : treeGeometry(0, 5, 8);
-  nightTint(fallMat, 'gl_FragColor = vec4( vec3( 0.93, 0.96, 0.98 ), a * 0.88 );', 'gl_FragColor = vec4( vec3( 0.93, 0.96, 0.98 ) * uDayTint, a * 0.88 );');
+  nightTint(fallMat, 'gl_FragColor = vec4( col, a * 0.9 );', 'gl_FragColor = vec4( col * uDayTint, a * 0.9 );');
   KIT = { time, detailTex, ambU, makeRockMat, leafMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, nearBush, tree, bushFar, treeFar };
   return KIT;
 }
@@ -607,26 +616,61 @@ function blob(detail, seed, sx, sy, ox, oy, oz) {
   g.setAttribute('color', new THREE.BufferAttribute(c, 3));
   return g;
 }
+// REFONTE DE LA VÉGÉTATION (références : piliers de Zhangjiajie, pins de
+// Huangshan) : plus de « pompons ».
+// - Buisson : un coussin bas et irrégulier, fait de plusieurs mottes
+//   aplaties qui se chevauchent (comme de la mousse épaisse sur la roche).
 function bushGeometry(detail, seed) {
   const rnd = mulberry32(seed);
-  const parts = [blob(detail, seed, 0.55, 0.42, 0, 0.32, 0)];
-  for (let b = 0; b < 2; b++) {
-    const a = rnd() * 6.28;
-    parts.push(blob(detail, seed + b + 1, 0.36, 0.3, Math.cos(a) * 0.32, 0.28 + rnd() * 0.15, Math.sin(a) * 0.32));
+  const parts = [blob(detail, seed, 0.62, 0.26, 0, 0.16, 0)];
+  const n = detail > 0 ? 3 : 2; // (il y en a des milliers : peu de mottes)
+  for (let b = 0; b < n; b++) {
+    const a = rnd() * 6.28, r = 0.28 + rnd() * 0.3, sx = 0.22 + rnd() * 0.2;
+    parts.push(blob(detail, seed + b + 1, sx, sx * (0.38 + rnd() * 0.2), Math.cos(a) * r, 0.1 + rnd() * 0.12, Math.sin(a) * r));
   }
   const g = mergeGeometries(parts);
   g.computeBoundingSphere();
   return g;
 }
+// - Arbre : un pin « en parasol » accroché à la falaise — tronc tordu et
+//   penché, branches qui partent de côté, et des étages de feuillage plats,
+//   larges et asymétriques (le plus large en haut).
 function treeGeometry(detail, blobs, seed) {
   const rnd = mulberry32(seed);
-  const t = new THREE.CylinderGeometry(0.02, 0.045, 0.72, 6, 1).translate(0, 0.36, 0);
-  t.deleteAttribute('uv');
-  t.setAttribute('color', new THREE.BufferAttribute(new Float32Array(t.attributes.position.count * 3).fill(0.28), 3));
-  const parts = [t];
-  for (let b = 0; b < blobs; b++) {
-    const a = rnd() * 6.28, r = b === 0 ? 0 : 0.12 + rnd() * 0.18;
-    parts.push(blob(detail, seed * 3 + b, 0.2 + rnd() * 0.12, 0.13 + rnd() * 0.06, Math.cos(a) * r, 0.74 + rnd() * 0.14 - r * 0.2, Math.sin(a) * r));
+  const trunk = [], col = (g, v) => g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(v), 3));
+  // Tronc : trois segments qui se penchent et se tordent.
+  let px = 0, py = 0, pz = 0, lean = 0.25 + rnd() * 0.25, dirA = rnd() * 6.28;
+  const pts = [[0, 0, 0]];
+  for (let k = 0; k < 3; k++) {
+    const l = 0.28 + rnd() * 0.08;
+    px += Math.cos(dirA) * lean * l; pz += Math.sin(dirA) * lean * l; py += l;
+    dirA += (rnd() - 0.5) * 1.6; lean *= 0.8;
+    pts.push([px, py, pz]);
+  }
+  for (let k = 0; k < 3; k++) {
+    const [ax, ay, az] = pts[k], [bx, by, bz] = pts[k + 1];
+    const len = Math.hypot(bx - ax, by - ay, bz - az);
+    const c = new THREE.CylinderGeometry(0.03 - k * 0.007, 0.045 - k * 0.008, len, 6, 1);
+    c.deleteAttribute('uv');
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(bx - ax, by - ay, bz - az).normalize());
+    c.applyQuaternion(q).translate((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+    col(c, 0.26); trunk.push(c);
+  }
+  const parts = [...trunk];
+  const pads = Math.max(3, Math.min(5, blobs));
+  for (let b = 0; b < pads; b++) {
+    const top = b === pads - 1;
+    const [tx, ty, tz] = pts[Math.min(3, 1 + Math.floor(b * 3 / pads))];
+    const a = rnd() * 6.28, reach = top ? 0.05 : 0.18 + rnd() * 0.22;
+    const sx = top ? 0.42 + rnd() * 0.1 : 0.22 + rnd() * 0.14;
+    const ox = tx + Math.cos(a) * reach, oz = tz + Math.sin(a) * reach, oy = ty + (top ? 0.06 : -0.04 + rnd() * 0.08);
+    // la branche qui porte l'étage
+    if (!top) {
+      const br = new THREE.CylinderGeometry(0.008, 0.014, reach + 0.02, 4, 1); br.deleteAttribute('uv');
+      br.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(a), 0.25, Math.sin(a)).normalize()));
+      br.translate((tx + ox) / 2, oy - 0.02, (tz + oz) / 2); col(br, 0.24); parts.push(br);
+    }
+    parts.push(blob(detail, seed * 3 + b, sx, sx * (0.22 + rnd() * 0.08), ox, oy, oz));
   }
   const g = mergeGeometries(parts);
   g.computeBoundingSphere();
@@ -670,7 +714,10 @@ export function islandGeometry(opt, P) {
       const hv = (k) => { const v = Math.sin((k + 1) * 127.1 + P.seed * 31.7) * 43758.5453; return v - Math.floor(v); };
       step = ((hv(i) - 0.5) * (1 - smooth(0.85, 1, fq)) + (hv(i + 1) - 0.5) * smooth(0.85, 1, fq)) * 2 * opt.Rmean * 0.25 * P.steps;
     }
-    return (flutes * 3.6 * P.flutes + bulge * 9 * P.buttress + strata * 0.8 * P.ledges * (1 - 0.6 * t) + cols * 4.5 * P.columns) * sz * (1 + 1.2 * t * t) + step;
+    // PLUS DE RELIEF : cannelures et colonnes plus marquées, et de profondes
+    // fissures verticales (les piliers karstiques sont fendus de haut en bas).
+    const crack = Math.pow(Math.max(0, ridged(N3, x * f * 1.3 + sd * 0.7, y * f * 0.018, z * f * 1.3, 2) - 0.5) * 2, 1.6);
+    return (flutes * 5.2 * P.flutes + bulge * 10 * P.buttress + strata * 1.1 * P.ledges * (1 - 0.6 * t) + cols * 6.5 * P.columns - crack * 5.5 * (0.4 + 0.6 * P.flutes)) * sz * (1 + 1.2 * t * t) + step;
   };
   const disp = (x, y, z, t, a) => mul(a, t) * dispRaw(x, y, z, t);
   const prof = (t) => Math.pow(Math.max(0, 1 - Math.pow(t, P.taper)), P.belly);
@@ -1224,7 +1271,18 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       }
       const curve = new THREE.CatmullRomCurve3(pts);
       const r = L.thickness * (0.7 + rnd() * 0.6);
-      tubes.push(new THREE.TubeGeometry(curve, 40, r, 5, false));
+      // Une vraie liane : deux brins torsadés l'un autour de l'autre.
+      const turns = 2 + span / 14, ph0 = rnd() * 6.28, side = new THREE.Vector3(), up = new THREE.Vector3(), tg = new THREE.Vector3();
+      for (const off of [0, Math.PI]) {
+        const tw = [];
+        for (let s2 = 0; s2 <= 60; s2++) {
+          const u = s2 / 60, c = curve.getPoint(u);
+          curve.getTangent(u, tg); side.set(-tg.z, 0, tg.x).normalize(); up.crossVectors(side, tg).normalize();
+          const ang = ph0 + off + u * turns * 6.28, rr = r * 1.1;
+          tw.push(c.clone().addScaledVector(side, Math.cos(ang) * rr).addScaledVector(up, Math.sin(ang) * rr));
+        }
+        tubes.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tw), 80, r * 0.62, 5, false));
+      }
       const tufts = Math.round(span / (lite ? 4 : 2.2));
       for (let q = 0; q < tufts; q++) {
         const u = 0.04 + rnd() * 0.92, p = curve.getPoint(u);
