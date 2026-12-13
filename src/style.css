@@ -378,3 +378,16 @@ body.public .isw, body.public .im, body.public .hotbar { display: none !importan
 /* Téléphone en portrait : la fiche reste compacte sous l'œuvre (sans loupe,
    l'œuvre elle-même est affichée en pleine définition à l'écran). */
 @media (max-width:640px){#cartel .ct-zoom{display:none!important}}
+/* Derrière la 3D : un fond sombre. Si la toile est un instant vide (changement
+   de taille, onglet qui revient), on voit du sombre, jamais un éclair clair. */
+#app>canvas{background:#121513}
+#app{background:#121513}
+/* Sensibilité de la souris : un rond discret, qui s'ouvre au survol. */
+#sens{display:none;position:fixed;right:22px;bottom:22px;z-index:7;pointer-events:auto;align-items:center;gap:0;height:30px;padding:0 9px;border-radius:30px;background:var(--mineral);color:var(--ombre);opacity:.5;font:500 10px Inter,'DM Sans',sans-serif;letter-spacing:.14em;text-transform:uppercase;transition:opacity .25s,gap .3s,padding .3s;box-shadow:0 4px 16px #1a1d1b22}
+@media (pointer:fine){#sens{display:flex}}
+#sens:hover,#sens:focus-within{opacity:.95;gap:10px;padding:0 14px 0 11px}
+#sens .sens-ico{width:12px;height:16px;border:1.5px solid currentColor;border-radius:7px;position:relative;flex:none}
+#sens .sens-ico i{position:absolute;left:50%;top:3px;width:1.5px;height:4px;margin-left:-.75px;background:currentColor;border-radius:1px}
+#sens label{display:flex;align-items:center;gap:9px;max-width:0;overflow:hidden;white-space:nowrap;transition:max-width .35s ease}
+#sens:hover label,#sens:focus-within label{max-width:180px}
+#sens input{width:88px;height:2px;accent-color:var(--ombre);cursor:pointer}

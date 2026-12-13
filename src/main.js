@@ -275,6 +275,8 @@ if (QUALITY !== 'low') {
 }
 // Résolution interne = taille CSS × renderScale (≤ devicePixelRatio).
 let renderScale = Math.min(devicePixelRatio, Q.maxScale);
+// (la résolution trouvée par l'analyse d'une visite précédente)
+try { const v = parseFloat(localStorage.getItem('inga-calib-scale-' + QUALITY)); if (v >= Q.minScale && v <= Q.maxScale) renderScale = Math.min(renderScale, v); } catch { /* stockage indisponible */ }
 
 const app = document.querySelector('#app');
 app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Glissez le pouce pour marcher · touchez pour sauter</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p id="artMeta" style="font-size:11px;opacity:.6"></p></div>`;
@@ -10618,14 +10620,22 @@ async function calibrate() {
   // mesure (les visites suivantes entrent plus vite).
   let okBefore = null; try { okBefore = localStorage.getItem('inga-calib-ok'); } catch { /* stockage indisponible */ }
   if (okBefore === QUALITY) return;
-  let med = await frameMs(700);
-  setLoad(0.95);
-  if (med > 40 && renderScale > Q.minScale + 0.01) {
-    renderScale = Q.minScale;
-    renderer.setPixelRatio(renderScale);
-    composer.setPixelRatio(renderScale);
-    med = await frameMs(900);
+  // ANALYSE DE L'APPAREIL : on mesure le temps d'une image à la résolution
+  // la plus haute permise, puis on vise ~55 images/s. Le coût d'une image
+  // suit à peu près le nombre de pixels (résolution²) : la bonne résolution
+  // se déduit de la mesure, on l'applique, on vérifie (deux essais au plus).
+  // Le téléphone garde ainsi la plus haute netteté qu'il peut tenir fluide.
+  const BUDGET = 18.5; // ms (~55 i/s ; un écran 60 Hz plafonne à 16,7)
+  const cap = Math.min(devicePixelRatio, Q.maxScale);
+  setRenderScale(cap);
+  let med = await frameMs(450);
+  for (let k = 0; k < 2 && med > BUDGET * 1.15 && renderScale > Q.minScale + 0.01; k++) {
+    setRenderScale(Math.max(Q.minScale, Math.min(cap, renderScale * Math.sqrt(BUDGET / med) * 0.95)));
+    setLoad(0.93 + k * 0.02);
+    med = await frameMs(450);
   }
+  setLoad(0.95);
+  try { localStorage.setItem('inga-calib-scale-' + QUALITY, renderScale.toFixed(3)); } catch { /* quota */ }
   if (med <= 40) { try { localStorage.setItem('inga-calib-ok', QUALITY); } catch { /* quota */ } return; }
   const i = QUALITIES.indexOf(QUALITY);
   if (i > 0) {
@@ -10719,11 +10729,29 @@ renderer.domElement.addEventListener('click', () => {
     setTimeout(() => { if (!document.pointerLockElement && started && !freeMouse()) lockRefused = true; }, 400);
   }
 });
+// ---- Sensibilité de la souris (ordinateur) ----
+// Un petit rond discret en bas à droite (seulement avec une souris) : au
+// survol, il s'ouvre sur une fine glissière à cinq crans. Retenu par le
+// navigateur. (La souris verrouillée, on y accède avec Échap.)
+const SENS_STEPS = [0.45, 0.7, 1, 1.4, 1.9];
+let mouseSens = 1;
+try { const v = parseFloat(localStorage.getItem('inga-mouse-sens')); if (v > 0.2 && v < 3) mouseSens = v; } catch { /* stockage indisponible */ }
+{
+  const el = document.createElement('div');
+  el.id = 'sens';
+  el.innerHTML = '<span class="sens-ico" aria-hidden="true"><i></i></span><label>Souris<input type="range" min="0" max="4" step="1" aria-label="Sensibilité de la souris"></label>';
+  document.querySelector('#hud').appendChild(el);
+  const r = el.querySelector('input');
+  r.value = String(SENS_STEPS.reduce((b, v, i) => (Math.abs(v - mouseSens) < Math.abs(SENS_STEPS[b] - mouseSens) ? i : b), 2));
+  r.addEventListener('input', () => { mouseSens = SENS_STEPS[+r.value]; try { localStorage.setItem('inga-mouse-sens', String(mouseSens)); } catch { /* quota */ } });
+  // Ne pas reprendre la souris en cliquant sur la glissière.
+  for (const t of ['pointerdown', 'click', 'mousedown']) el.addEventListener(t, (e) => e.stopPropagation());
+}
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement === renderer.domElement) {
-    yaw -= e.movementX * 0.0021;
+    yaw -= e.movementX * 0.0021 * mouseSens;
     lastLook = performance.now();
-    pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0021));
+    pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0021 * mouseSens));
   }
 });
 // ---- Regard sans verrouillage de la souris ----
@@ -10746,9 +10774,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 });
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (e.pointerId !== mouseLook.id || document.pointerLockElement) return;
-  yaw -= e.movementX * 0.0032;
+  yaw -= e.movementX * 0.0032 * mouseSens;
   lastLook = performance.now();
-  pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0032));
+  pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0032 * mouseSens));
   mouseLook.x = e.clientX;
 });
 await bootYield();
@@ -12154,7 +12182,18 @@ let scaleLock = 0; // dev : résolution figée pour les mesures (window.__inga.s
 // photo de l'œuvre en pleine définition (une seule fois, pour celle-là). En
 // repartant, la résolution redescend.
 const detailBoost = { on: false, base: 1, t: 0 };
-function setRenderScale(v) { renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); }
+// FLASHS BLANCS : changer la résolution redimensionne la toile, qui est vidée.
+// Fait après le rendu (fin d'image), le navigateur affichait une toile vide
+// jusqu'à l'image suivante — un éclair clair. La nouvelle résolution est donc
+// seulement notée ici, et appliquée juste AVANT de dessiner l'image suivante.
+let pendingScale = 0;
+function setRenderScale(v) { renderScale = v; pendingScale = v; }
+function applyPendingScale() {
+  if (!pendingScale) return;
+  renderer.setPixelRatio(pendingScale); composer.setPixelRatio(pendingScale);
+  pendingScale = 0;
+}
+let lastScaleUp = 0;
 const _artHi = new Set();
 function upgradeArt(w) {
   if (QUALITY !== 'low' || !w?.o || _artHi.has(w.o.id)) return;
@@ -12190,12 +12229,9 @@ function adaptResolution(now) {
   const cap = Math.min(devicePixelRatio, Q.maxScale);
   let next = renderScale;
   if (fps < 40) next = Math.max(Q.minScale, renderScale * (fps < 25 ? 0.8 : 0.9));
-  else if (fps > 57) next = Math.min(cap, renderScale * 1.08);
-  if (Math.abs(next - renderScale) > 0.02) {
-    renderScale = next;
-    renderer.setPixelRatio(renderScale);
-    composer.setPixelRatio(renderScale);
-  }
+  // (pas plus d'une hausse toutes les 6 s : la résolution n'oscille pas)
+  else if (fps > 57 && now - lastScaleUp > 6) { next = Math.min(cap, renderScale * 1.08); if (next > renderScale + 0.02) lastScaleUp = now; }
+  if (Math.abs(next - renderScale) > 0.02) setRenderScale(next);
   // Délestage : la résolution est déjà au plus bas et ça ne suit toujours pas
   // → on coupe un effet coûteux (deux mesures lentes d'affilée), du moins
   // visible au plus visible. Gardé pour la prochaine visite : on démarre un
@@ -13109,6 +13145,7 @@ function animate() {
   artFocusStep(dt); // après la vue : le cartel se place sur l'image réellement montrée
   artDetailStep(dt);
   const bobbed = applyCamBob(dt);
+  applyPendingScale(); // (redimensionner juste avant de dessiner : jamais de toile vide affichée)
   composer.render();
   if (bobbed) unapplyCamBob();
   if (viewed) viewEnd();
