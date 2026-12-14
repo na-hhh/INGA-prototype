@@ -19,7 +19,7 @@ import { createIslandFog } from './islandFog.js';
 import { createHangingPlants } from './hangingPlants.js';
 import { createProps } from './props.js';
 import { createEditor } from './editor.js';
-import { roomStreamLayout, POOL_WATER_Y, POOL_BED_Y } from './roomStream.js';
+import { roomStreamLayout, GAP, POOL_WATER_Y, POOL_BED_Y } from './roomStream.js';
 import { createFall } from './waterFall.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, initBetonQuality, betonQuality, setGalleryMoss } from './beton.js';
 import { createClock, skyState, newSkyState, hourLabel, DAWN_HOUR } from './worldTime.js';
@@ -1885,6 +1885,12 @@ const roomOf = (x, z, m = 0) => ROOMS.find((r) => x > r.X0 - m && x < r.X1 + m &
   const spec = (R, ps, dx, o) => {
     const pcx = R.cx + dx, pcz = R.cz, near = R.sx < 0 ? R.X1 : R.X0, wx = (u) => near + R.sx * u;
     R.pool = [pcx - ps / 2, pcx + ps / 2, pcz - ps / 2, pcz + ps / 2];
+    // L'ÎLOT (aménagement choisi par Léandre) : l'intérieur du T, de la barre
+    // jusqu'à 1,6 m au-delà du bassin côté baie, couvert de mousse ; les dalles
+    // des œuvres l'entourent, chacune tournée vers son centre.
+    const xNear = R.sx > 0 ? R.pool[0] : R.pool[1], xFar = R.sx > 0 ? R.pool[1] : R.pool[0];
+    R.island = { x: ((xNear - R.sx * GAP) + (xFar + R.sx * 1.6)) / 2, z: pcz };
+    o.slabs = o.slabs.map(([u, v]) => { const dx = R.island.x - wx(u), dz = R.island.z - (pcz + v); return [u, v, Math.atan2(R.sx * dz, -R.sx * dx)]; });
     R.spec = o;
     const keepOut = [...(o.fixed || [])];
     for (const [u, v, rot] of o.slabs) { const x = wx(u), z = pcz + v, c = Math.cos(rot), sn = Math.sin(rot), hx = (Math.abs(c) * 0.28 + Math.abs(sn) * 2.4) / 2 + 0.3, hz = (Math.abs(sn) * 0.28 + Math.abs(c) * 2.4) / 2 + 0.3; keepOut.push([x - hx, x + hx, z - hz, z + hz]); }
@@ -1893,15 +1899,15 @@ const roomOf = (x, z, m = 0) => ROOMS.find((r) => x > r.X0 - m && x < r.X1 + m &
     R.stream = roomStreamLayout({ sx: R.sx, near, zIn: CORR.z1 - CORR.stream / 2, zW: CORR.stream, pool: R.pool, keepOut });
   };
   spec(PAPER, 4.2, 0.4, {
-    slabs: [[4.2, -4.8, 0.12], [4.4, 4.6, -0.14], [18.2, -5.2, -0.1], [18.4, 5.0, 0.12], [11.2, -8.6, -Math.PI / 2]],
+    slabs: [[4.0, -4.8], [4.0, 4.8], [17.9, -5.0], [17.9, 5.0], [10.9, -7.4]], // [u, v] : tournées vers l'îlot
     benches: [], // (Léandre : les bancs et le livre, seulement dans la galerie)
-    rocks: [[4, -3.2, 2.6, 0.6, 0.7, 0.65], [1, -3.0, -2.6, 2.1, 0.55, 0.45]], // (côté baie : les bras passent côté porte)
+    rocks: [[4, -3.2, 2.6, 0.6, 0.7, 0.65], [1, -1.0, -2.55, 2.1, 0.45, 0.35]], // au bout de l'îlot ; près de la chute sud
   });
   spec(ROOM_E, 3.4, 0.6, {
-    slabs: [[3.6, -4.2, 0.12], [3.8, 4.0, -0.14], [14.2, -4.4, -0.1], [14.0, 4.2, 0.12]],
+    slabs: [[4.0, -4.2], [4.0, 4.3], [15.8, -4.0], [15.8, 4.0]],
     benches: [],
-    rocks: [[0, -3.8, 2.3, 3.3, 0.55, 0.4]],
-    fixed: [[ROOM_E.cx + 0.6 + 1.2, ROOM_E.cx + 0.6 + 5.8, ROOM_E.cz - 2.1, ROOM_E.cz + 1.3]], // le grand rocher, côté baie
+    rocks: [[0, 1.0, 2.15, 3.3, 0.45, 0.35]], // près de la chute nord
+    fixed: [[ROOM_E.cx + 0.6 + 1.7 + 2.0 - 1.7, ROOM_E.cx + 0.6 + 1.7 + 2.0 + 1.7, ROOM_E.cz - 1.3, ROOM_E.cz + 1.3]], // le grand rocher, au bout de l'îlot
   });
 }
 // Le canal transversal (au milieu du hall) est retiré : le sol est d'un seul
@@ -5211,7 +5217,7 @@ function buildRoom(R, opt) {
     const fade = (x, z) => {
       const dx = (x - mx) / rx, dz = (z - mz) / rz, a = Math.atan2(dz, dx);
       const edge = 0.78 + 0.22 * rockFbm(Math.cos(a) * 1.7 + mx, Math.sin(a) * 1.7 + mz);
-      let f = (edge - Math.hypot(dx, dz)) / 0.18;
+      let f = (edge - Math.pow(dx ** 4 + dz ** 4, 0.25)) / 0.18; // (un rectangle aux coins ronds : la forme de l'îlot)
       for (const av of [R.pool, ...R.stream.channels, ...R.stream.bridges]) { const [a0, a1, b0, b1] = av; const ox = Math.max(a0 - x, 0, x - a1), oz = Math.max(b0 - z, 0, z - b1); f = Math.min(f, Math.hypot(ox, oz) / 0.18 - 0.3); }
       if (x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15) f = Math.min(f, 0);
       return Math.min(1, f);
@@ -5286,15 +5292,15 @@ await bootYield();
   // bassin carré au centre, cerné d'un anneau de mousse ; cinq dalles autour
   // (deux de part et d'autre de l'entrée, deux vers la baie, une au sud
   // tournée vers le bassin) ; un banc face au bassin.
-  const R = PAPER, pcx = (R.pool[0] + R.pool[1]) / 2, pcz = R.cz;
-  buildRoom(R, { wall: 'salle-papier', slits: [0.2, 0.5, 0.8], ivy: 3, moss: { x: pcx, z: pcz, rx: 4.9, rz: 4.6 } });
+  const R = PAPER, pcz = R.cz;
+  buildRoom(R, { wall: 'salle-papier', slits: [0.2, 0.5, 0.8], ivy: 3, moss: { x: R.island.x, z: pcz, rx: 4.3, rz: 3.9 } });
 }
 await bootYield();
 {
   // Seconde salle (est, 18 × 16 m, plus haute) : un bassin carré au centre,
   // cerné d'un anneau de mousse ; quatre dalles autour ; un banc face au bassin.
-  const R = ROOM_E, pcx = (R.pool[0] + R.pool[1]) / 2, pcz = R.cz;
-  buildRoom(R, { wall: 'salle-2', slits: [0.2, 0.5, 0.8], ivy: 3, moss: { x: pcx, z: pcz, rx: 4.0, rz: 3.8 } });
+  const R = ROOM_E, pcz = R.cz;
+  buildRoom(R, { wall: 'salle-2', slits: [0.2, 0.5, 0.8], ivy: 3, moss: { x: R.island.x, z: pcz, rx: 3.8, rz: 3.4 } });
 }
 
 // Rochers moussus (scans Poly Haven « rock_moss_set_02 », CC0) dans les
@@ -5312,10 +5318,9 @@ await bootYield();
 }
 {
   const R = ROOM_E, pcx = (R.pool[0] + R.pool[1]) / 2, pcz = R.cz;
-  // LE GRAND ROCHER : derrière le bassin, côté baie, sur l'anneau de mousse —
+  // LE GRAND ROCHER : au bout de l'îlot, côté baie (≈ 3,3 m × 1,1 m) —
   // bas et long (≈ 4,6 m × 1,5 m), il tient la pièce sans masquer les dalles.
-  placeProp('rock_moss_set_02', 4, pcx + 3.5, 0, pcz - 0.4, { rot: 0.35, scale: 2.1, sink: 0.12, hi: true, mossCap: true });
-  R.stands.push([Math.max(pcx + 3.5 - 2.3, R.pool[1] + 0.05), pcx + 3.5 + 2.3, pcz - 0.4 - 1.7, pcz - 0.4 + 1.7]); // (jamais dans le bassin)
+  { const x = R.pool[1] + 2.0; placeProp('rock_moss_set_02', 4, x, 0, pcz, { rot: 0.35, scale: 1.5, sink: 0.12, hi: true, mossCap: true }); R.stands.push([x - 1.7, x + 1.7, pcz - 1.3, pcz + 1.3]); }
   for (const [i, dx, dz, rot, sc, r] of R.spec.rocks) { const x = pcx + dx, z = pcz + dz; placeProp('rock_moss_set_02', i, x, 0, z, { rot, scale: sc, sink: 0.06, mossCap: true }); R.stands.push([x - r, x + r, z - r, z + r]); }
   // Le socle aux vases, contre le mur sud.
   const px = R.X0 + 9, pz = R.Z0 + 0.6;
@@ -6022,13 +6027,14 @@ await bootYield();
   //    tourné vers l'allée ; un face au grand tableau du mur est.
   await bootYield();
   {
-    // Deux bancs dans la longueur, dos à dos au milieu de la galerie (Léandre) :
-    // l'un regarde le mur ouest (N°117 et le bleu), l'autre Dondotto, à l'est
-    // — c'est sur celui-là qu'est posé le livre.
-    GALLERY_BENCHES.push({ x: -1.0, z: 6.8, len: 2.6, mesh: concreteBench(-1.0, 0, 6.8, 2.6, false, [-1, 0]) });
-    GALLERY_BENCHES.push({ x: 1.0, z: 6.8, len: 2.6, mesh: concreteBench(1.0, 0, 6.8, 2.6, false, [1, 0]) });
+    // Deux bancs dans la longueur, sur la ligne du milieu de la galerie, bout
+    // à bout avec un passage entre eux (Léandre) : celui du sud regarde le mur
+    // ouest (N°117 et le bleu), celui du nord Dondotto, à l'est — c'est sur
+    // celui-là qu'est posé le livre.
+    GALLERY_BENCHES.push({ x: 0, z: 4.9, len: 2.6, mesh: concreteBench(0, 0, 4.9, 2.6, false, [-1, 0]) });
+    GALLERY_BENCHES.push({ x: 0, z: 8.7, len: 2.6, mesh: concreteBench(0, 0, 8.7, 2.6, false, [1, 0]) });
     const b = GALLERY_BENCHES[1], book = GALLERY_BOOK.mesh; // (banc le long de z : le livre près d'un bout)
-    if (book) { book.position.set(b.x + 0.05, 0.45 + GALLERY_BOOK.Tk / 2 + 0.001, b.z + b.len * 0.22); scene.add(book); }
+    if (book) { book.position.set(b.x + 0.12, 0.45 + GALLERY_BOOK.Tk / 2 + 0.001, b.z - b.len * 0.22); scene.add(book); }
   }
 }
 
