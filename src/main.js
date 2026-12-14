@@ -20,6 +20,7 @@ import { createHangingPlants } from './hangingPlants.js';
 import { createProps } from './props.js';
 import { createEditor } from './editor.js';
 import { roomStreamLayout, POOL_WATER_Y, POOL_BED_Y } from './roomStream.js';
+import { createFall } from './waterFall.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, initBetonQuality, betonQuality, setGalleryMoss } from './beton.js';
 import { createClock, skyState, newSkyState, hourLabel, DAWN_HOUR } from './worldTime.js';
 import { createCelestialSky } from './sky.js';
@@ -5196,6 +5197,8 @@ function buildRoom(R, opt) {
     }
     pm.receiveShadow = true; scene.add(pm);
     R.stands.push([p0 - 0.15, p1 + 0.15, q0 - 0.15, q1 + 0.15]); // (tâche 4 : on y entrera)
+    // Les deux petites cascades, une par bec (waterFall.js).
+    R.falls = R.stream.spouts.map((sp) => { const f = createFall({ x: sp.x, z: sp.z, dir: sp.dir, width: zW, top: CANAL_WATER_Y, bottom: POOL_WATER_Y, time: causticUniforms.uCausticTime }); scene.add(f); return f; });
   }
   // La mousse : un tapis en relief (même matériau que la galerie), au
   // contour organique, qui vient lécher le bord de l'eau.
@@ -9275,6 +9278,7 @@ function roomsVisibility() {
     const dx = Math.max(0, outerX - ax); // distance à la bouche du couloir (depuis le hall)
     const inAxis = Math.abs(p.z - CORR.zc) < CORR.w / 2 + 1.0 + 0.3 * dx;
     g.visible = level === 'hall' && (inSide || inAxis);
+    for (const f of R.falls) f.visible = g.visible;
   }
 }
 function animate() {
@@ -9406,6 +9410,7 @@ function animate() {
   if (waterMat.userData.shader) waterMat.userData.shader.uniforms.uTime.value = t;
   sky.position.copy(camera.position);
   causticUniforms.uCausticTime.value = t;
+  for (const R of ROOMS) if (R.falls[0].visible) for (const f of R.falls) f.userData.update(dt);
   canalLifeUniforms.uTime.value = t;
   for (const L of floatLeaves) {
     L.dist += L.speed * dt;
