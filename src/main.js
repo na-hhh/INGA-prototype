@@ -4431,7 +4431,7 @@ const LOOPS_EXTRA = {};
     LOOPS_EXTRA[sx + 'p'] = buildLoop([[pcx - i0, CORR.zc - i0], [pcx + i0, CORR.zc - i0], [pcx + i0, CORR.zc + i0], [pcx - i0, CORR.zc + i0]], 0.5);
     for (let k = 0; k < 4; k++) fishSpecs.push({ color: ['#c9d0d2', '#b9c2c4', '#d8dcd8'][k % 3], kind: 'gold', cat: false, len: 0.11 + Math.random() * 0.07, loopKey: sx + 'c', shallow: true });
     const pool = sx < 0 ? [['#e8892f', 'koi'], ['#ece8df', 'gold'], ['#f2c14a', 'gold']] : [['#7d8c97', 'koi'], ['#ef9a3e', 'koi'], ['#e3ddd0', 'gold'], ['#6b5240', 'cat']];
-    for (const [color, kind] of pool) fishSpecs.push({ color, kind, cat: kind === 'cat', len: kind === 'cat' ? 0.45 : 0.3 + Math.random() * 0.18, loopKey: sx + 'p', shallow: true });
+    for (const [color, kind] of pool) fishSpecs.push({ color, kind, cat: kind === 'cat', len: kind === 'cat' ? 0.45 : 0.3 + Math.random() * 0.18, loopKey: sx + 'p', shallow: true, pool: R.pool });
   }
 }
 fishSpecs.forEach((spec, i) => {
@@ -4453,8 +4453,9 @@ fishSpecs.forEach((spec, i) => {
     // koi and gold varied, catfish slow.
     speed: spec.cat ? 0.15 + Math.random() * 0.2 : spec.len < 0.33 ? 0.6 + Math.random() * 0.5 : 0.32 + Math.random() * 0.45,
     // (rigoles et bassins : ~38 cm d'eau seulement)
-    depth: spec.shallow ? (spec.cat ? -0.47 + halfH + 0.03 : -0.2 - Math.random() * 0.1) : spec.cat ? CANAL_BED_Y + halfH + 0.03 : Math.min(CANAL_WATER_Y - halfH - 0.05, -0.2 - Math.random() * 0.22),
-    halfH, dy: 0, curious: 0,
+    // (bassins : plus bas que les rigoles, ~45 cm d'eau)
+    depth: spec.pool ? (spec.cat ? POOL_BED_Y + halfH + 0.03 : POOL_WATER_Y - halfH - 0.08 - Math.random() * 0.15) : spec.shallow ? (spec.cat ? -0.47 + halfH + 0.03 : -0.2 - Math.random() * 0.1) : spec.cat ? CANAL_BED_Y + halfH + 0.03 : Math.min(CANAL_WATER_Y - halfH - 0.05, -0.2 - Math.random() * 0.22),
+    halfH, dy: 0, curious: 0, pool: spec.pool || null, surfY: spec.pool ? POOL_WATER_Y : CANAL_WATER_Y,
     lane: spec.entry || spec.loopKey ? 0 : (Math.random() - 0.5) * Math.max(0.05, 0.5 - spec.len * 0.35),
     phase: Math.random() * 6, jump: null,
   });
@@ -4523,7 +4524,8 @@ function updateDrops(dt) {
 function splashAt(pos, strength, silent = false) {
   if (strength > 0) flingDrops(pos, strength);
   const r = splashRings.find((x) => !x.mesh.visible) || splashRings[0];
-  r.mesh.position.set(pos.x, -0.085, pos.z);
+  const inPool = ROOMS.some((R) => inRect(R.pool, pos.x, pos.z)); // (l'eau des bassins est plus bas)
+  r.mesh.position.set(pos.x, inPool ? POOL_WATER_Y + 0.005 : -0.085, pos.z);
   r.mesh.visible = true;
   r.t0 = t;
   if (!silent && level === 'hall') {
@@ -5196,7 +5198,6 @@ function buildRoom(R, opt) {
       c.set(tones[i % tones.length]).offsetHSL(0, 0, (Math.random() - 0.5) * 0.06).multiplyScalar(0.62); pm.setColorAt(i, c);
     }
     pm.receiveShadow = true; scene.add(pm);
-    R.stands.push([p0 - 0.15, p1 + 0.15, q0 - 0.15, q1 + 0.15]); // (tâche 4 : on y entrera)
     // Les deux petites cascades, une par bec (waterFall.js).
     R.falls = R.stream.spouts.map((sp) => { const f = createFall({ x: sp.x, z: sp.z, dir: sp.dir, width: zW, top: CANAL_WATER_Y, bottom: POOL_WATER_Y, time: causticUniforms.uCausticTime }); scene.add(f); return f; });
   }
@@ -5312,7 +5313,7 @@ await bootYield();
   // LE GRAND ROCHER : derrière le bassin, côté baie, sur l'anneau de mousse —
   // bas et long (≈ 4,6 m × 1,5 m), il tient la pièce sans masquer les dalles.
   placeProp('rock_moss_set_02', 4, pcx + 3.5, 0, pcz - 0.4, { rot: 0.35, scale: 2.1, sink: 0.12, hi: true, mossCap: true });
-  R.stands.push([pcx + 3.5 - 2.3, pcx + 3.5 + 2.3, pcz - 0.4 - 1.7, pcz - 0.4 + 1.7]);
+  R.stands.push([Math.max(pcx + 3.5 - 2.3, R.pool[1] + 0.05), pcx + 3.5 + 2.3, pcz - 0.4 - 1.7, pcz - 0.4 + 1.7]); // (jamais dans le bassin)
   for (const [i, dx, dz, rot, sc, r] of R.spec.rocks) { const x = pcx + dx, z = pcz + dz; placeProp('rock_moss_set_02', i, x, 0, z, { rot, scale: sc, sink: 0.06, mossCap: true }); R.stands.push([x - r, x + r, z - r, z + r]); }
   // Le socle aux vases, contre le mur sud.
   const px = R.X0 + 9, pz = R.Z0 + 0.6;
@@ -7034,8 +7035,16 @@ const WALK = {
 };
 // Ground height in the hall: moss relief on the islands, the canal bed in
 // the water (except on the bridges), marble elsewhere.
+const inRect = ([a0, a1, b0, b1], x, z, m = 0) => x > a0 - m && x < a1 + m && z > b0 - m && z < b1 + m;
 function hallGround(x, z) {
-  { const r = roomOf(x, z, 0.3); if (r) { const h = r.mossH ? r.mossH(x, z) : 0; return h > 0.012 ? { y: h, surface: 'moss' } : { y: 0, surface: 'stone' }; } } // les salles
+  { // les salles : dalles-ponts, bassin (on y marche, l'eau aux genoux), mousse, sol
+    const r = roomOf(x, z, 0.3);
+    if (r) {
+      if (r.stream.bridges.some((b) => inRect(b, x, z))) return { y: 0.06, surface: 'stone' };
+      if (inRect(r.pool, x, z, -0.06)) return { y: POOL_BED_Y + 0.04, surface: 'water' };
+      const h = r.mossH ? r.mossH(x, z) : 0; return h > 0.012 ? { y: h, surface: 'moss' } : { y: 0, surface: 'stone' };
+    }
+  }
   const ax = Math.abs(x);
   if (z > CORR.z0 && z < CORR.z1 && ax > CHANNEL.ix1 - 0.1) return { y: ax <= HALL.x ? 0.07 : 0, surface: 'stone' };
   if (z <= HALL.doorZ - 0.6) return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
@@ -7081,7 +7090,7 @@ function canOccupy(x, z, free = false) {
   if (!free && door.angle > 0.05 && Math.abs(z - HALL.north) < DOOR_LEAF_W + 0.5 && doorLeafDist(x, z) < 0.32) return false;
   if (z > CORR.z0 + 0.3 && z < CORR.z1 - CORR.stream - 0.35 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + 0.8) return true;
   // Salle papier : tout l'intérieur, sauf les présentoirs.
-  for (const r of ROOMS) if (x > r.X0 + 0.3 && x < r.X1 - 0.3 && z > r.Z0 + 0.3 && z < r.Z1 - 0.3) return free || !r.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
+  for (const r of ROOMS) if (x > r.X0 + 0.3 && x < r.X1 - 0.3 && z > r.Z0 + 0.3 && z < r.Z1 - 0.3) return free || r.stream.bridges.some((b) => inRect(b, x, z)) || !r.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
   if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + (z > -13.55 && z < -11.35 ? 1.35 : 0.85) && z > -14.4 && z < -10.4); // (banc, caillebotis et chaussons)
   const onBridge = Math.abs(x) <= WALK.bridgeHalf && z >= WALK.bridgeZMin && z <= WALK.bridgeZMax;
   const ax = Math.abs(x);
@@ -8797,7 +8806,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { works, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { works, rooms: ROOMS, fish, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -9331,6 +9340,10 @@ function animate() {
     if (dP < 2.6 && playerSpeed < 0.35 && level === 'hall') f.curious = Math.min(1, f.curious + dt * 0.35);
     else f.curious = Math.max(0, f.curious - dt * 0.8);
     if (dP < 1.8 && playerSpeed > 2.2 && !f.dart && !f.jump) { f.dart = { t0: t, dur: 0.6 + Math.random() * 0.4 }; f.curious = 0; f.dartIn = 20 + Math.random() * 30; }
+    // Dans le bassin, le visiteur a les pieds dans l'eau : les carpes s'écartent.
+    const wading = f.pool && playerInWater && inRect(f.pool, pp.x, pp.z);
+    if (wading) { f.curious = 0; if (dP < 1.2 && !f.dart && !f.jump) { f.dart = { t0: t, dur: 0.5 + Math.random() * 0.3 }; f.dartIn = 15 + Math.random() * 20; } }
+    f.flee = (f.flee ?? 0) + ((wading ? Math.max(0, 1.6 - dP) : 0) - (f.flee ?? 0)) * Math.min(1, dt * 2.5);
     const v = f.speed * pace * boost * (1 - 0.8 * f.curious);
     f.dist += v * dt;
     const dir = sampleLoop(f.dist, _fishPos, f.loop);
@@ -9338,6 +9351,12 @@ function animate() {
     // (de son côté du ruisseau : l'écart signé du visiteur à la ligne de nage)
     const side = f.curious > 0.01 ? THREE.MathUtils.clamp((pp.x - _fishPos.x) * _fishPerp.x + (pp.z - _fishPos.z) * _fishPerp.z, -1, 1) * (f.loop === LOOP_RING ? 0.25 : 0.06) * f.curious : 0;
     _fishPos.addScaledVector(_fishPerp, f.lane + side + Math.sin(t * (0.35 + f.speed * 0.4) + f.phase) * 0.09 * (f.loop === LOOP_RING ? 1 : 0.3) + wig);
+    if (f.pool && f.flee > 0.01) {
+      // écartées du visiteur, sans sortir du bassin
+      const ax = _fishPos.x - pp.x, az = _fishPos.z - pp.z, al = Math.hypot(ax, az) || 1;
+      _fishPos.x = THREE.MathUtils.clamp(_fishPos.x + ax / al * f.flee, f.pool[0] + 0.2, f.pool[1] - 0.2);
+      _fishPos.z = THREE.MathUtils.clamp(_fishPos.z + az / al * f.flee, f.pool[2] + 0.2, f.pool[3] - 0.2);
+    }
     // SOUS UN PONT ou une plateforme : ils plongent (ils passaient au travers).
     let ceilY = 0;
     for (const [a0, a1, b0, b1, top] of BRIDGE_DECKS) if (_fishPos.x > a0 - 0.35 && _fishPos.x < a1 + 0.35 && _fishPos.z > b0 - 0.35 && _fishPos.z < b1 + 0.35) { ceilY = Math.min(ceilY, top - 0.3); }
@@ -9350,8 +9369,8 @@ function animate() {
       const u = (t - f.jump.t0) / f.jump.dur;
       if (u >= 1) f.jump = null;
       else {
-        lift = Math.sin(Math.PI * u) * ((CANAL_WATER_Y - f.depth) + f.jump.h);
-        const above = _fishPos.y + lift > CANAL_WATER_Y;
+        lift = Math.sin(Math.PI * u) * ((f.surfY - f.depth) + f.jump.h);
+        const above = _fishPos.y + lift > f.surfY;
         // Splash where it breaks the surface: out (lighter), then back in.
         if (above && !f.jump.out) { f.jump.out = true; splashAt(_fishPos, 0.35); }
         if (!above && f.jump.out && !f.jump.back) { f.jump.back = true; splashAt(_fishPos, 0.55); }
