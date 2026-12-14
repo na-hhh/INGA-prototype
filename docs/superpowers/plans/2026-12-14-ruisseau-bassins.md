@@ -39,7 +39,7 @@ fluidité téléphone).
 
 ---
 
-### Tâche 1 : le tracé de l'eau d'une salle (module pur)
+### Task 1: le tracé de l'eau d'une salle (module pur)
 
 **Fichiers :**
 - Créer : `src/roomStream.js`
@@ -83,7 +83,7 @@ Commande : `node --test tests/` · Attendu : tous les tests réussis.
 
 ---
 
-### Tâche 2 : construire le tracé dans les salles
+### Task 2: construire le tracé dans les salles
 
 **Fichiers :**
 - Modifier : `src/main.js`, `buildRoom` (~5026-5200 : trous `holes`/`runnel`, bassin, rigole, mousse `avoid`, bancs) et les deux appels (salle papier, seconde salle).
@@ -120,7 +120,7 @@ Attendu :
 
 ---
 
-### Tâche 3 : les cascades
+### Task 3: les cascades
 
 **Fichiers :**
 - Modifier : `src/roomStream.js` (ajouter `createFall({ x, z, dir, width, top, bottom, time })`, qui renvoie un `THREE.Group`) et `src/main.js` (une chute par bec, temps branché sur `causticUniforms.uCausticTime`).
@@ -147,7 +147,7 @@ Attendu :
 
 ---
 
-### Tâche 4 : marcher dans les bassins, sur les ponts ; les poissons
+### Task 4: marcher dans les bassins, sur les ponts ; les poissons
 
 **Fichiers :**
 - Modifier : `src/main.js`, `hallGround` (~6997, branche des salles), les `stands` de `buildRoom`, les poissons (~4386-4420 : `LOOPS_EXTRA[sx+'p']`, `depth` des poissons `shallow`).
@@ -186,7 +186,7 @@ Commande : `node walk2.mjs http://localhost:5173/` · Attendu : toutes les ligne
 
 ---
 
-### Tâche 5 : les bugs du parcours
+### Task 5: les bugs du parcours
 
 **Fichiers :**
 - Modifier : `src/main.js`, ruisseau des couloirs et jonction sous le mur de la galerie (~2180-2215, `CORR_STREAMS` ~3823), matériau de l'eau si les reflets en bâtonnets viennent de là.
@@ -215,7 +215,7 @@ Trouver leur source, avant toute retouche, en les coupant tour à tour : reflets
 
 ---
 
-### Tâche 6 : vérification d'ensemble et note de suite
+### Task 6: vérification d'ensemble et note de suite
 
 **Fichiers :**
 - Modifier : `SUITE.md` (session du 14 décembre : épuration, zones, ruisseau).
