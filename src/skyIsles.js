@@ -10,7 +10,7 @@
 // rebuilds only that island (and its lianas). Deterministic: same document,
 // same sky.
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SCAN_ROCKS, LIGHT_ROCKS, placeScanRocks } from './scanRocks.js';
 import { surfaceMapUrl } from '../plants/src/vines/scans.js';
 
@@ -174,34 +174,6 @@ function grassTextures(S = 512) {
   }
   return { map: dataTex(col, S, true), normal: normalTex(h, S, 2.5) };
 }
-// Foliage: overlapping small leaves, darker in the gaps — gives the bushes
-// their leafy cauliflower texture. Drawn with periodic wrap so it tiles.
-function leafTextures(S = 256) {
-  const rnd = mulberry32(31);
-  const h = new Float32Array(S * S), col = new Float32Array(S * S * 3);
-  for (let i = 0; i < S * S; i++) { col[i * 3] = 0.05; col[i * 3 + 1] = 0.09; col[i * 3 + 2] = 0.04; }
-  const greens = [[0.22, 0.36, 0.11], [0.30, 0.44, 0.13], [0.17, 0.30, 0.10], [0.38, 0.50, 0.16], [0.26, 0.40, 0.17]];
-  for (let n = 0; n < 1400; n++) {
-    const cx = rnd() * S, cy = rnd() * S, r = 4 + rnd() * 6, ang = rnd() * Math.PI, el = 0.45 + rnd() * 0.2;
-    const g = greens[Math.floor(rnd() * greens.length)], lift = 0.6 + rnd() * 0.4;
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
-      const u = (dx * ca + dy * sa) / r, w = (-dx * sa + dy * ca) / (r * el);
-      const q = u * u + w * w;
-      if (q > 1) continue;
-      const x = (Math.floor(cx + dx) + S) % S, y = (Math.floor(cy + dy) + S) % S, i = y * S + x;
-      const hh = lift * (1 - q) * 0.8 + 0.2 + n / 1400 * 0.25; // later leaves on top
-      if (hh < h[i]) continue;
-      h[i] = hh;
-      const vein = Math.abs(w) < 0.12 ? 1.18 : 1;
-      const sh = (0.7 + 0.4 * (1 - q)) * vein;
-      col[i * 3] = g[0] * sh; col[i * 3 + 1] = g[1] * sh; col[i * 3 + 2] = g[2] * sh;
-    }
-  }
-  const c8 = new Uint8Array(S * S * 4);
-  for (let i = 0; i < S * S; i++) { for (let k = 0; k < 3; k++) c8[i * 4 + k] = Math.min(255, col[i * 3 + k] * 255 * (0.55 + 0.6 * h[i])); c8[i * 4 + 3] = 255; }
-  return { map: dataTex(c8, S, true), normal: normalTex(h, S, 4) };
-}
 // Tileable grey noise for falls, clouds and mist breakup.
 function noiseTex(S, cells, oct, seed) {
   const f = periodicField(S, cells, cells, oct, seed);
@@ -209,7 +181,6 @@ function noiseTex(S, cells, oct, seed) {
   for (let i = 0; i < S * S; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = f[i] * 255; d[i * 4 + 3] = 255; }
   return dataTex(d, S, false);
 }
-
 
 // ---- Paramètres ------------------------------------------------------------------
 // Every island is a plain object of parameters (its "def"); the editor builds
@@ -348,7 +319,6 @@ function getKit(lite) {
   const detailTex = noiseTex(256, 8, 5, 77);
   const ROCK = rockTextures(lite ? 512 : 1024);
   const GRASS = grassTextures(512);
-  const LEAF = leafTextures(256);
   const ambU = { uAmbSky: { value: new THREE.Color('#9fb3c9') }, uAmbGround: { value: new THREE.Color('#6a5a44') }, ...ATMO };
   const ambientChunk = (scale = 1) => [
     '{',
@@ -380,6 +350,7 @@ function getKit(lite) {
   const rockTexU = {
     uRockMap: { value: ROCK.map }, uRockNrm: { value: ROCK.normal },
     uGrassMap: { value: GRASS.map }, uGrassNrm: { value: GRASS.normal }, uDetail: { value: detailTex },
+    uForest: { value: GRASS.map }, uForestNrm: { value: GRASS.normal }, // sol de forêt tropicale (chargé plus bas)
   };
   // La vraie roche : la paroi photoscannée du domaine PLANTES (Poly Haven,
   // rock_face_03, CC0), chargée comme là-bas (en local si les scans sont
@@ -395,6 +366,11 @@ function getKit(lite) {
       rockTexU.uRockMap.value = cm; rockTexU.uRockNrm.value = nm;
     } catch (e) { console.warn('roche photoscannée indisponible :', e.message || e); }
   })();
+  {
+    const ld = new THREE.TextureLoader(), base = (import.meta.env?.BASE_URL || '/') + 'assets/iles/';
+    ld.load(base + 'sol_foret_couleur.jpg', (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; rockTexU.uForest.value = t; });
+    ld.load(base + 'sol_foret_normal.jpg', (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; rockTexU.uForestNrm.value = t; });
+  }
   function makeRockMat() {
     const U = {
       uStrata: { value: new THREE.Vector3(26, 0.05, 1) }, // height, tilt, relief
@@ -412,7 +388,7 @@ function getKit(lite) {
         .replace('#include <common>', [
           '#include <common>',
           'varying vec3 vIsleLP; varying vec2 vIsle;',
-          'uniform sampler2D uRockMap, uRockNrm, uGrassMap, uGrassNrm, uDetail;',
+          'uniform sampler2D uRockMap, uRockNrm, uGrassMap, uGrassNrm, uDetail, uForest, uForestNrm;',
           'uniform vec3 uAmbSky, uAmbGround, uStrata, uTint;',
           ATMO_GLSL,
           'uniform vec2 uGrey, uMossK;',
@@ -428,6 +404,9 @@ function getKit(lite) {
           '  vec3 cX = mix( texture2D( uRockMap, uvX ).rgb, texture2D( uRockMap, uvX * 0.31 + 0.17 ).rgb, 0.35 );',
           '  vec3 cZ = mix( texture2D( uRockMap, uvZ ).rgb, texture2D( uRockMap, uvZ * 0.31 + 0.53 ).rgb, 0.35 );',
           '  vec3 cY = texture2D( uGrassMap, uvY ).rgb * mix( 0.8, 1.15, texture2D( uDetail, p.xz * 0.03 ).r );',
+          // Sol de forêt tropicale (mousse, litière, brindilles : Poly Haven forest_leaves_02) par grandes plaques sous la mousse.
+          '  float fm = smoothstep( 0.4, 0.62, texture2D( uDetail, p.xz * 0.009 + 0.37 ).r ) * 0.85;',
+          '  cY = mix( cY, texture2D( uForest, uvY * 0.6 ).rgb * vec3( 0.82, 1.0, 0.68 ) * 1.1, fm );',
           '  vec3 rock = ( cX * bw.x + cZ * bw.z ) / max( bw.x + bw.z, 1e-3 );',
           // Columnar grey underside (photo 3), from uGrey.x down.
           '  float lum = dot( rock, vec3( 0.3, 0.59, 0.11 ) );',
@@ -442,7 +421,7 @@ function getKit(lite) {
           '  diffuseColor.rgb *= mix( rock, cY, g );',
           '  vec3 nX = texture2D( uRockNrm, uvX ).xyz * 2.0 - 1.0; nX.xy *= uStrata.z;',
           '  vec3 nZ = texture2D( uRockNrm, uvZ ).xyz * 2.0 - 1.0; nZ.xy *= uStrata.z;',
-          '  vec3 nY = texture2D( uGrassNrm, uvY ).xyz * 2.0 - 1.0;',
+          '  vec3 nY = mix( texture2D( uGrassNrm, uvY ).xyz, texture2D( uForestNrm, uvY * 0.6 ).xyz, fm ) * 2.0 - 1.0;',
           TRIPLANAR_NORMAL,
           '}',
         ].join('\n'))
@@ -452,42 +431,58 @@ function getKit(lite) {
     m.userData.U = U;
     return m;
   }
-  // Foliage: lumpy blobs, triplanar leaf texture and leafy normals (world
-  // space, so it reads the same at any scale).
-  const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
-  leafMat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, ambU, { uLeafMap: { value: LEAF.map }, uLeafNrm: { value: LEAF.normal } });
+  // Feuillage tropical (cartes de vraies feuilles, voir tropBushGeometry) :
+  // découpe alpha, double face, normales bombées, une légère ondulation au
+  // vent, et la lumière qui TRAVERSE les feuilles à contre-jour.
+  const blank = () => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t; };
+  const cardMat = new THREE.MeshStandardMaterial({ map: blank(), alphaMap: blank(), alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true, roughness: 0.7 });
+  {
+    const ld = new THREE.TextureLoader(), base = (import.meta.env?.BASE_URL || '/') + 'assets/iles/';
+    ld.load(base + 'feuillage_couleur.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; cardMat.map = t; });
+    ld.load(base + 'feuillage_alpha.jpg', (t) => { t.anisotropy = 4; cardMat.alphaMap = t; });
+  }
+  cardMat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, ambU, { uTime: time });
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vIsleWP;')
-      .replace('#include <project_vertex>', [
-        '#include <project_vertex>',
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <begin_vertex>', [
+        '#include <begin_vertex>',
         '{',
-        '  vec4 wp = vec4( transformed, 1.0 );',
         '  #ifdef USE_INSTANCING',
-        '  wp = instanceMatrix * wp;',
+        '  vec3 ip = instanceMatrix[3].xyz;',
+        '  #else',
+        '  vec3 ip = vec3( 0.0 );',
         '  #endif',
-        '  vIsleWP = ( modelMatrix * wp ).xyz;',
+        '  float sw = sin( uTime * 1.1 + ip.x * 0.37 + ip.z * 0.23 ) + 0.5 * sin( uTime * 2.3 + ip.x * 0.9 + position.y * 3.0 + position.x * 4.0 );',
+        '  transformed.xz += vec2( 0.6, 0.4 ) * sw * 0.022 * max( position.y, 0.0 );',
         '}',
       ].join('\n'));
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vIsleWP;\nuniform sampler2D uLeafMap, uLeafNrm;\nuniform vec3 uAmbSky, uAmbGround;\n' + ATMO_GLSL)
-      .replace('#include <normal_fragment_begin>', [
-        '#include <normal_fragment_begin>',
+      .replace('#include <common>', '#include <common>\nuniform vec3 uAmbSky, uAmbGround;\n' + ATMO_GLSL)
+      // Au loin, les mipmaps moyennent l'alpha et les feuilles fines
+      // s'évaporent : on le rehausse selon le niveau de mip (Ben Golus,
+      // « Anti-aliased alpha test »).
+      // des verts plus profonds, plus saturés (forêt humide)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n{ float l = dot( diffuseColor.rgb, vec3( 0.3, 0.59, 0.11 ) ); diffuseColor.rgb = max( mix( vec3( l ), diffuseColor.rgb, 1.3 ), 0.0 ) * 0.95; }')
+      .replace('#include <alphamap_fragment>', [
         '{',
-        '  vec3 wn = inverseTransformDirection( normal, viewMatrix );',
-        '  vec3 bw = pow( abs( wn ), vec3( 3.0 ) ); bw /= bw.x + bw.y + bw.z;',
-        '  vec3 p = vIsleWP / 2.6;',
-        '  vec3 c = texture2D( uLeafMap, p.zy ).rgb * bw.x + texture2D( uLeafMap, p.xz ).rgb * bw.y + texture2D( uLeafMap, p.xy ).rgb * bw.z;',
-        '  diffuseColor.rgb *= c * 2.4;',
-        '  vec3 nX = texture2D( uLeafNrm, p.zy ).xyz * 2.0 - 1.0;',
-        '  vec3 nY = texture2D( uLeafNrm, p.xz ).xyz * 2.0 - 1.0;',
-        '  vec3 nZ = texture2D( uLeafNrm, p.xy ).xyz * 2.0 - 1.0;',
-        TRIPLANAR_NORMAL,
+        '  vec2 dx = dFdx( vAlphaMapUv * 1024.0 ), dy = dFdy( vAlphaMapUv * 1024.0 );',
+        '  float mip = max( 0.0, 0.5 * log2( max( dot( dx, dx ), dot( dy, dy ) ) ) );',
+        '  diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).g * ( 1.0 + mip * 0.28 );',
         '}',
       ].join('\n'))
-      .replace('#include <opaque_fragment>', ambientChunk(1.15));
+      // pas d'inversion de la normale au dos : la plante s'éclaire comme un volume
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize( vNormal ); nonPerturbedNormal = normal;')
+      .replace('#include <opaque_fragment>', [
+        '{',
+        '  vec3 vdS = inverseTransformDirection( normalize( -vViewPosition ), viewMatrix );',
+        '  float back = pow( max( dot( vdS, uAtmoSun ), 0.0 ), 3.0 );',
+        '  outgoingLight += diffuseColor.rgb * vec3( 0.8, 1.1, 0.4 ) * uAtmoGlow * back * 0.45;',
+        '}',
+        ambientChunk(1.1),
+      ].join('\n'));
   };
-  leafMat.customProgramCacheKey = () => 'inga-isle-leaf-v3';
+  cardMat.customProgramCacheKey = () => 'inga-isle-card-v1';
   // Hanging roots and moss beards: thin tapered strands that sway.
   const strandGeo = new THREE.CylinderGeometry(0.06, 0.018, 1, 4, 8, true).translate(0, -0.5, 0);
   strandGeo.deleteAttribute('uv');
@@ -581,96 +576,144 @@ function getKit(lite) {
     t.needsUpdate = true;
     return t;
   })();
-  // LÉGER (téléphones) : buissons et arbres des montagnes en boules de 20
-  // triangles au lieu de 80 — vus à plus de 100 m, la différence ne se voit
-  // pas, mais il y en a des dizaines de milliers.
-  const bush = bushGeometry(lite ? 0 : 1, 5), nearBush = bushGeometry(1, 3), tree = treeGeometry(lite ? 0 : 1, lite ? 3 : 5, 8);
-  // Îles lointaines (au-delà de FAR_VEG mètres) : boules de 20 triangles en
-  // toutes qualités — un buisson y fait une dizaine de pixels, mais il y en
-  // a des dizaines de milliers (des millions de triangles par passe).
-  const bushFar = lite ? bush : bushGeometry(0, 5), treeFar = lite ? tree : treeGeometry(0, 5, 8);
+  // Végétation proche et moyenne : cartes de vraies feuilles (deux variantes
+  // de chaque, alternées d'une plante à l'autre). Îles lointaines (au-delà
+  // de FAR_VEG mètres) : les anciennes mottes de 20 triangles — une plante y
+  // fait une dizaine de pixels, mais il y en a des dizaines de milliers.
+  // (téléphones : les versions allégées dès la distance moyenne)
+  const bushFar = tropBushGeometry(5, 0, true), bushFar2 = tropBushGeometry(11, 1, true), treeFar = tropTreeGeometry(8, 0, true), treeFar2 = tropTreeGeometry(13, 1, true);
+  const bush = lite ? bushFar : tropBushGeometry(5, 0), bush2 = lite ? bushFar2 : tropBushGeometry(11, 1), nearBush = tropBushGeometry(3, 0), nearBush2 = tropBushGeometry(7, 1);
+  const tree = lite ? treeFar : tropTreeGeometry(8, 0), tree2 = lite ? treeFar2 : tropTreeGeometry(13, 1);
   nightTint(fallMat, 'gl_FragColor = vec4( col, a * 0.9 );', 'gl_FragColor = vec4( col * uDayTint, a * 0.9 );');
-  KIT = { time, detailTex, ambU, makeRockMat, leafMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, nearBush, tree, bushFar, treeFar };
+  KIT = { time, detailTex, ambU, makeRockMat, cardMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, bush2, nearBush, nearBush2, tree, tree2, bushFar, bushFar2, treeFar, treeFar2 };
   return KIT;
 }
 
-// ---- Végétation : géométries ----
-// A bush is a small cluster of lumpy blobs (cauliflower); a tree is a thin
-// trunk under a cluster. Vertex colour: dark inside and below, light on top.
-function blob(detail, seed, sx, sy, ox, oy, oz) {
-  let g = new THREE.IcosahedronGeometry(1, detail);
-  g.deleteAttribute('uv'); g.deleteAttribute('normal');
-  g = mergeVertices(g);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const l = 1 + 0.22 * N1(x * 1.7 + seed, y * 1.7, z * 1.7) + 0.12 * N2(x * 3.6, y * 3.6 + seed, z * 3.6);
-    p.setXYZ(i, ox + x * sx * l, oy + y * sy * l * (y < 0 ? 0.55 : 1), oz + z * sx * l);
+// ---- Végétation tropicale : cartes de feuilles ----
+// Plus de boules : de VRAIES feuilles (Poly Haven island_tree_02, CC0),
+// recomposées hors ligne en un atlas de quatre cartes (feuillage_*.jpg) :
+//   FROND  (haut gauche)  fronde pennée — bananier sauvage, fougère arborescente
+//   ROSETTE (haut droite) couronne de feuilles larges vue de dessus
+//   CURTAIN (bas gauche)  rideau de feuilles qui pendent d'un rameau
+//   TUFT   (bas droite)   touffe de sous-bois en éventail
+// Chaque plante est un petit bouquet de cartes courbées (découpe alpha) :
+// une silhouette déchiquetée, des feuilles qui retombent, ~20 à 40
+// triangles — moins que les anciennes boules.
+const CELL = { FROND: [0, 0.5], ROSETTE: [0.5, 0.5], CURTAIN: [0, 0], TUFT: [0.5, 0] };
+const _cv = new THREE.Vector3(), _cs = new THREE.Vector3();
+// Une carte : base (b), axe de la longueur (ax, normalisé), côté (sd,
+// normalisé), longueur L, largeur W, retombée (droop, vers le bas, au carré
+// de la longueur). Normales « bombées » depuis le centre de la plante (cen) :
+// l'ensemble s'éclaire comme un volume et non comme des plans.
+function leafCard(cell, b, ax, sd, L, W, droop, cen, segs = 3, hang = false) {
+  const [u0, v0] = CELL[cell];
+  const n = (segs + 1) * 2, pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    // la fronde s'élargit au milieu (les folioles y sont plus longues)
+    const w = W * (cell === 'FROND' ? 0.55 + 0.45 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.95) : 1);
+    for (let s = 0; s < 2; s++) {
+      const k = i * 2 + s, sg = s ? 0.5 : -0.5;
+      _cv.set(b[0] + ax[0] * L * t + sd[0] * w * sg, b[1] + ax[1] * L * t + sd[1] * w * sg - droop * t * t, b[2] + ax[2] * L * t + sd[2] * w * sg);
+      pos.set([_cv.x, _cv.y, _cv.z], k * 3);
+      uv.set([u0 + (s ? 0.5 : 0), hang ? v0 + 0.5 - t * 0.5 : v0 + t * 0.5], k * 2);
+      _cs.set(_cv.x - cen[0], (_cv.y - cen[1]) * 0.7, _cv.z - cen[2]).normalize();
+      _cs.y += 0.75; _cs.normalize();
+      nor.set([_cs.x, _cs.y, _cs.z], k * 3);
+      const c = 0.5 + 0.55 * Math.min(1, Math.max(0, (_cv.y - cen[1] + 0.35) / 0.8));
+      col.set([c, c, c], k * 3);
+    }
+    if (i < segs) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   }
-  g.computeVertexNormals();
-  const c = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) {
-    const v = 0.45 + 0.6 * smooth(oy - sy * 0.6, oy + sy, p.getY(i));
-    c[i * 3] = v; c[i * 3 + 1] = v; c[i * 3 + 2] = v;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(idx);
   return g;
 }
-// REFONTE DE LA VÉGÉTATION (références : piliers de Zhangjiajie, pins de
-// Huangshan) : plus de « pompons ».
-// - Buisson : un coussin bas et irrégulier, fait de plusieurs mottes
-//   aplaties qui se chevauchent (comme de la mousse épaisse sur la roche).
-function bushGeometry(detail, seed) {
-  const rnd = mulberry32(seed);
-  const parts = [blob(detail, seed, 0.62, 0.26, 0, 0.16, 0)];
-  const n = detail > 0 ? 3 : 2; // (il y en a des milliers : peu de mottes)
-  for (let b = 0; b < n; b++) {
-    const a = rnd() * 6.28, r = 0.28 + rnd() * 0.3, sx = 0.22 + rnd() * 0.2;
-    parts.push(blob(detail, seed + b + 1, sx, sx * (0.38 + rnd() * 0.2), Math.cos(a) * r, 0.1 + rnd() * 0.12, Math.sin(a) * r));
+const dirA = (a, up) => { const c = Math.cos(up); return [Math.cos(a) * c, Math.sin(up), Math.sin(a) * c]; };
+const sideA = (a) => [-Math.sin(a), 0, Math.cos(a)];
+// Buisson tropical (unité : ~0,6 de haut, ~0,7 de rayon). kind 0 : touffe
+// de larges feuilles ; kind 1 : fougère (frondes en couronne qui retombent).
+function tropBushGeometry(seed, kind = 0, lod = false) {
+  const rnd = mulberry32(seed), parts = [], cen = [0, 0.12, 0];
+  // Au cœur : deux touffes de larges feuilles (kind 0) ou une seule (fougère).
+  const nT = kind ? 1 : 2;
+  for (let i = 0; i < nT; i++) {
+    const a = (i / nT) * Math.PI + rnd() * 0.5 + Math.PI / 2;
+    parts.push(leafCard('TUFT', [0, -0.05, 0], dirA(a, 1.3 + (rnd() - 0.5) * 0.25), sideA(a + Math.PI / 2), 0.5 + rnd() * 0.15, 0.8, 0, cen, 1));
+  }
+  // En éventail : des frondes de longueurs inégales, dressées ou couchées,
+  // qui retombent — une silhouette déchiquetée, jamais ronde.
+  const nF = lod ? 5 : kind ? 9 : 7;
+  for (let i = 0; i < nF; i++) {
+    const a = (i / nF) * Math.PI * 2 + (rnd() - 0.5) * 0.7, up = 0.25 + rnd() * (kind ? 0.75 : 0.9);
+    const L = ((kind ? 0.6 : 0.5) + rnd() * 0.45) * 1.2;
+    parts.push(leafCard('FROND', [Math.cos(a) * 0.05, 0.0, Math.sin(a) * 0.05], dirA(a, up), sideA(a), L, (kind ? 0.42 : 0.55) * (lod ? 1.35 : 1), L * (0.25 + rnd() * 0.3), cen, lod ? 1 : 3));
+  }
+  // quelques feuilles qui pendent (au bord d'une falaise, elles débordent)
+  for (let i = 0; i < (lod ? 0 : 2); i++) {
+    const a = rnd() * 6.28;
+    parts.push(leafCard('CURTAIN', [Math.cos(a) * 0.3, 0.12, Math.sin(a) * 0.3], [0, -1, 0], sideA(a), 0.35 + rnd() * 0.15, 0.45, 0, cen, 1, true));
   }
   const g = mergeGeometries(parts);
   g.computeBoundingSphere();
   return g;
 }
-// - Arbre : un pin « en parasol » accroché à la falaise — tronc tordu et
-//   penché, branches qui partent de côté, et des étages de feuillage plats,
-//   larges et asymétriques (le plus large en haut).
-function treeGeometry(detail, blobs, seed) {
-  const rnd = mulberry32(seed);
-  const trunk = [], col = (g, v) => g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(v), 3));
-  // Tronc : trois segments qui se penchent et se tordent.
-  let px = 0, py = 0, pz = 0, lean = 0.25 + rnd() * 0.25, dirA = rnd() * 6.28;
-  const pts = [[0, 0, 0]];
-  for (let k = 0; k < 3; k++) {
-    const l = 0.28 + rnd() * 0.08;
-    px += Math.cos(dirA) * lean * l; pz += Math.sin(dirA) * lean * l; py += l;
-    dirA += (rnd() - 0.5) * 1.6; lean *= 0.8;
+// Arbre tropical (unité : 1 de haut). kind 0 : grand arbre de canopée —
+// branches qui s'écartent en haut du tronc, au bout de chacune un bouquet de
+// frondes qui s'étalent et retombent, des rideaux de feuilles qui pendent ;
+// kind 1 : palmier-fougère (stipe fin et courbe, couronne de frondes).
+function tropTreeGeometry(seed, kind = 0, lod = false) {
+  const rnd = mulberry32(seed), parts = [];
+  const col = (g, v) => g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(v), 3));
+  const limb = (a, b, r0, r1, c = 0.3) => {
+    const cy = new THREE.CylinderGeometry(r0, r1, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), 5, 1);
+    cy.deleteAttribute('uv');
+    cy.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize()));
+    cy.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+    cy.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cy.attributes.position.count * 2).fill(0.008), 2)); // (coin bas-gauche de l'atlas : la pastille d'écorce, opaque)
+    col(cy, c); parts.push(cy);
+  };
+  // Tronc : 4 segments qui se courbent (le stipe du palmier plus fin, plus haut).
+  let px = 0, py = 0, pz = 0, lean = kind ? 0.35 : 0.16, dA = rnd() * 6.28;
+  const pts = [[0, 0, 0]], top = kind ? 0.82 : 0.62;
+  for (let k = 0; k < 4; k++) {
+    const l = top / 4;
+    px += Math.cos(dA) * lean * l; pz += Math.sin(dA) * lean * l; py += l;
+    dA += (rnd() - 0.5) * 0.9; lean *= kind ? 1.15 : 0.85;
     pts.push([px, py, pz]);
   }
-  for (let k = 0; k < 3; k++) {
-    const [ax, ay, az] = pts[k], [bx, by, bz] = pts[k + 1];
-    const len = Math.hypot(bx - ax, by - ay, bz - az);
-    const c = new THREE.CylinderGeometry(0.03 - k * 0.007, 0.045 - k * 0.008, len, 6, 1);
-    c.deleteAttribute('uv');
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(bx - ax, by - ay, bz - az).normalize());
-    c.applyQuaternion(q).translate((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
-    col(c, 0.26); trunk.push(c);
-  }
-  const parts = [...trunk];
-  const pads = Math.max(3, Math.min(5, blobs));
-  for (let b = 0; b < pads; b++) {
-    const top = b === pads - 1;
-    const [tx, ty, tz] = pts[Math.min(3, 1 + Math.floor(b * 3 / pads))];
-    const a = rnd() * 6.28, reach = top ? 0.05 : 0.18 + rnd() * 0.22;
-    const sx = top ? 0.42 + rnd() * 0.1 : 0.22 + rnd() * 0.14;
-    const ox = tx + Math.cos(a) * reach, oz = tz + Math.sin(a) * reach, oy = ty + (top ? 0.06 : -0.04 + rnd() * 0.08);
-    // la branche qui porte l'étage
-    if (!top) {
-      const br = new THREE.CylinderGeometry(0.008, 0.014, reach + 0.02, 4, 1); br.deleteAttribute('uv');
-      br.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(a), 0.25, Math.sin(a)).normalize()));
-      br.translate((tx + ox) / 2, oy - 0.02, (tz + oz) / 2); col(br, 0.24); parts.push(br);
+  for (let k = 0; k < 4; k++) limb(pts[k], pts[k + 1], (kind ? 0.022 : 0.038) * (1 - k * 0.18), (kind ? 0.026 : 0.05) * (1 - k * 0.18) * (k ? 1 : 1.6));
+  const [cx, cy, cz] = pts[4];
+  if (kind) {
+    const cen = [cx, cy - 0.05, cz];
+    // couronne de frondes : quelques-unes dressées, la plupart arquées vers le bas
+    for (let i = 0; i < (lod ? 6 : 10); i++) {
+      const a = (i / 10) * Math.PI * 2 + rnd() * 0.4, up = 0.1 + rnd() * 0.7;
+      parts.push(leafCard('FROND', [cx, cy, cz], dirA(a, up), sideA(a), 0.38 + rnd() * 0.12, lod ? 0.32 : 0.24, 0.14 + rnd() * 0.1, cen, lod ? 1 : 3));
     }
-    parts.push(blob(detail, seed * 3 + b, sx, sx * (0.22 + rnd() * 0.08), ox, oy, oz));
+  } else {
+    const cen = [cx, cy + 0.06, cz];
+    // 4 à 5 branches qui s'écartent ; au bout, un bouquet qui s'étale
+    const nb = lod ? 4 : 5 + (rnd() < 0.5 ? 1 : 0);
+    for (let b = 0; b < nb; b++) {
+      const a = (b / nb) * Math.PI * 2 + rnd() * 0.5, r = 0.16 + rnd() * 0.1, h = 0.08 + rnd() * 0.12;
+      const tip = [cx + Math.cos(a) * r, cy + h, cz + Math.sin(a) * r];
+      limb([cx, cy - 0.04, cz], tip, 0.012, 0.02, 0.28);
+      for (let i = 0; i < (lod ? 3 : 5); i++) {
+        const aa = a + (rnd() - 0.5) * 2.2, up = -0.05 + rnd() * 0.55, L = 0.2 + rnd() * 0.14;
+        parts.push(leafCard(rnd() < 0.7 ? 'FROND' : 'TUFT', tip, dirA(aa, up), sideA(aa), L * (lod ? 1.35 : 1.1), (0.26 + rnd() * 0.08) * (lod ? 1.45 : 1), L * 0.35, cen, lod ? 1 : 2));
+      }
+      if (!lod && rnd() < 0.75) parts.push(leafCard('CURTAIN', [tip[0] + Math.cos(a) * 0.06, tip[1], tip[2] + Math.sin(a) * 0.06], [0, -1, 0], sideA(a), 0.2 + rnd() * 0.14, 0.24, 0, cen, 1, true));
+    }
+    // le sommet : un bouquet dressé
+    for (let i = 0; i < (lod ? 0 : 4); i++) {
+      const a = rnd() * 6.28;
+      parts.push(leafCard('FROND', [cx, cy + 0.1, cz], dirA(a, 0.6 + rnd() * 0.5), sideA(a), 0.2 + rnd() * 0.08, 0.18, 0.05, cen, 2));
+    }
   }
   const g = mergeGeometries(parts);
   g.computeBoundingSphere();
@@ -1121,9 +1164,10 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       M.compose(Pv.set(pos.getX(v), pos.getY(v) + 0.3, pos.getZ(v)), Qn.identity(), S.set(w, L, w));
       strands.push([M.clone(), (isBeard ? mossC : rootC).clone().multiplyScalar(0.8 + rnd() * 0.5)]);
     }
-    instGroup(group, kit.nearBush, kit.leafMat, near, true);
-    instGroup(group, far ? kit.bushFar : kit.bush, kit.leafMat, bushes, false);
-    instGroup(group, far ? kit.treeFar : kit.tree, kit.leafMat, trees, false);
+    // (proche : vraies feuilles en deux variantes alternées ; lointain : mottes)
+    plants(group, kit.nearBush, kit.nearBush2, near, true);
+    if (far) plants(group, kit.bushFar, kit.bushFar2, bushes, false); else plants(group, kit.bush, kit.bush2, bushes, false);
+    if (far) plants(group, kit.treeFar, kit.treeFar2, trees, false); else plants(group, kit.tree, kit.tree2, trees, false);
     instGroup(group, kit.strandGeo, kit.strandMat, strands, false);
   }
   // ---- Roches scannées sur le dessus ----
@@ -1162,6 +1206,11 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       n++;
     }
     placeScanRocks(group, list, { shadow: isGallery, far });
+  }
+  // Deux variantes alternées d'une plante à l'autre, en cartes de feuilles.
+  function plants(parent, geoA, geoB, list, shadow) {
+    instGroup(parent, geoA, kit.cardMat, list.filter((_, i) => i % 2 === 0), shadow);
+    instGroup(parent, geoB, kit.cardMat, list.filter((_, i) => i % 2 === 1), shadow);
   }
   function instGroup(parent, geo, mat, list, shadow) {
     if (!list.length) return null;
@@ -1217,7 +1266,7 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
     const rockMesh = g.children.find((c) => c.userData.ed);
     if (rockMesh) rockMesh.material.dispose();
   }
-  const sharedGeo = new Set([kit.bush, kit.nearBush, kit.tree, kit.bushFar, kit.treeFar, kit.strandGeo]);
+  const sharedGeo = new Set([kit.bush, kit.bush2, kit.nearBush, kit.nearBush2, kit.tree, kit.tree2, kit.bushFar, kit.bushFar2, kit.treeFar, kit.treeFar2, kit.strandGeo]);
 
   // ---- Lianes entre deux îles ----
   // Anchors are picked on the facing sides near the top of each island; each
@@ -1305,7 +1354,7 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
     }
     // Liane loin de la galerie (milieu de la portée) : touffes légères.
     const farLink = lodCenter && Math.hypot((ca.x + cb.x) / 2, (ca.z + cb.z) / 2) > FAR_VEG;
-    instGroup(group, farLink ? kit.bushFar : kit.bush, kit.leafMat, bush, false);
+    if (farLink) plants(group, kit.bushFar, kit.bushFar2, bush, false); else plants(group, kit.bush, kit.bush2, bush, false);
     instGroup(group, kit.strandGeo, kit.strandMat, strands, false);
     return { group, L };
   }

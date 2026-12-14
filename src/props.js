@@ -111,8 +111,8 @@ export function createProps({ kit, root }) {
     return im;
   }
   const BUILD = {
-    bush: (d) => cluster(kit.nearBush, kit.leafMat, d, 1, true),
-    tree: (d) => cluster(kit.tree, kit.leafMat, d, 1, true),
+    bush: (d) => cluster(kit.nearBush, kit.cardMat, d, 1, true),
+    tree: (d) => cluster(kit.tree, kit.cardMat, d, 1, true),
     rock(d) {
       const P2 = { ...ISLE_DEFAULTS, depth: d.depth, flutes: d.flutes, ledges: d.ledges, seed: d.seed, taper: 1.6, belly: 0.6 };
       const rnd = mulberry32(d.seed);
@@ -200,7 +200,7 @@ export function createProps({ kit, root }) {
       if (o.isInstancedMesh) o.dispose();
       else if (o.isMesh && o.geometry !== helperGeo && o.geometry !== kit.strandGeo && o.geometry !== kit.nearBush && o.geometry !== kit.tree) {
         o.geometry.dispose();
-        if (o.material !== helperMat && o.material !== kit.fallMat && o.material !== kit.leafMat) o.material.dispose();
+        if (o.material !== helperMat && o.material !== kit.fallMat && o.material !== kit.cardMat) o.material.dispose();
       }
       if (o.isSprite) o.material.dispose();
       if (o.isLight) o.dispose?.();
