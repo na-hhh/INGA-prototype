@@ -12,6 +12,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { createSmoke2D } from './smoke2d.js';
 import { createSmoke3D } from './smoke3d.js';
 import { createBuilder } from './builder.js';
@@ -786,11 +787,17 @@ const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.08, 4
 // champ vertical, recalculé ici selon le format de la fenêtre et plafonné à
 // 100° (téléphone en portrait : sinon effet fisheye). Le bac à fumée garde 68°.
 await bootYield();
-const POV_HFOV = 100;
+// Première personne : champ large par défaut (108° en paysage), réglable de
+// 90° à 124° (glissière discrète « Champ », retenue par le navigateur).
+// Téléphone en portrait : l'écran est étroit, on ouvre en HAUTEUR (jusqu'à
+// 104°) — au-delà, les bords s'étirent comme un fisheye.
+const FOV_STEPS = [90, 100, 108, 116, 124];
+let POV_HFOV = 108;
+try { const v = parseFloat(localStorage.getItem('inga-fov')); if (v >= 80 && v <= 130) POV_HFOV = v; } catch { /* stockage indisponible */ }
 function updateCamFov(lv = 'hall') {
   const aspect = innerWidth / innerHeight;
   const vfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(POV_HFOV / 2)) / aspect);
-  camera.fov = lv === 'smoke' ? 68 : Math.min(100, THREE.MathUtils.radToDeg(vfov));
+  camera.fov = lv === 'smoke' ? 68 : Math.min(aspect < 1 ? POV_HFOV * 0.96 : 100, THREE.MathUtils.radToDeg(vfov));
   camera.aspect = aspect;
   camera.updateProjectionMatrix();
 }
@@ -6655,7 +6662,7 @@ const avatar = createDummy({ parent: roomRoot });
 // Par défaut on est en POV (première personne) ; T passe au mannequin vu de dos.
 await bootYield();
 let thirdPerson = false;
-try { const v = localStorage.getItem('ingaThirdPov'); if (v !== null) thirdPerson = v === '1'; } catch { /* stockage indisponible */ }
+try { const v = localStorage.getItem('inga-pov-antenne'); if (v !== null) thirdPerson = v === '1'; } catch { /* stockage indisponible */ }
 // Geste en cours (tir, lancer…) : il prime un instant sur la marche.
 await bootYield();
 let tpAct = '', tpActUntil = 0;
@@ -6669,7 +6676,7 @@ let tpActive = false, tpAnim = '';
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyT' || e.repeat || e.target instanceof HTMLInputElement || !inRoom() || !started) return;
   thirdPerson = !thirdPerson;
-  try { localStorage.setItem('ingaThirdPov', thirdPerson ? '1' : '0'); } catch { /* quota */ }
+  try { localStorage.setItem('inga-pov-antenne', thirdPerson ? '1' : '0'); } catch { /* quota */ }
 });
 function tpBegin(dt) {
   // Dans la galerie, c'est l'avatar-antenne et la vue à trois zones (viewBegin).
@@ -10759,7 +10766,7 @@ let joyRun = false; // téléphone : joystick poussé au bout un moment → on p
 // qui naissent et s'effacent en douceur ; un petit tassement à l'atterrissage.
 const camBob = { phase: 0, amp: 0, land: 0, landV: 0, y: 0, roll: 0 };
 function applyCamBob(dt) {
-  if (tpActive || godMode || seated || !started || freeMouse() || (viewSt.on && viewSt.f < 0.98)) { camBob.amp = 0; return false; }
+  if (tpActive || godMode || seated || !started || freeMouse() || (viewSt.on && !viewSt.fp && viewSt.f < 0.98)) { camBob.amp = 0; return false; }
   const sp = grounded ? Math.min(1.6, playerSpeed / 3.7) : 0;
   camBob.amp += (sp - camBob.amp) * Math.min(1, dt * 5);
   camBob.phase += dt * (5.6 + 2.2 * Math.min(1, playerSpeed / 5)) * Math.min(1, camBob.amp * 3);
@@ -10943,11 +10950,14 @@ try { const v = parseFloat(localStorage.getItem('inga-mouse-sens')); if (v > 0.2
 {
   const el = document.createElement('div');
   el.id = 'sens';
-  el.innerHTML = '<span class="sens-ico" aria-hidden="true"><i></i></span><label>Souris<input type="range" min="0" max="4" step="1" aria-label="Sensibilité de la souris"></label>';
+  el.innerHTML = '<span class="sens-ico" aria-hidden="true"><i></i></span><label>Souris<input type="range" min="0" max="4" step="1" aria-label="Sensibilité de la souris"></label><label>Champ<input type="range" min="0" max="4" step="1" aria-label="Champ de vision"></label>';
   document.querySelector('#hud').appendChild(el);
-  const r = el.querySelector('input');
-  r.value = String(SENS_STEPS.reduce((b, v, i) => (Math.abs(v - mouseSens) < Math.abs(SENS_STEPS[b] - mouseSens) ? i : b), 2));
+  const [r, rf] = el.querySelectorAll('input');
+  const near = (arr, v) => String(arr.reduce((b, x, i) => (Math.abs(x - v) < Math.abs(arr[b] - v) ? i : b), 2));
+  r.value = near(SENS_STEPS, mouseSens);
   r.addEventListener('input', () => { mouseSens = SENS_STEPS[+r.value]; try { localStorage.setItem('inga-mouse-sens', String(mouseSens)); } catch { /* quota */ } });
+  rf.value = near(FOV_STEPS, POV_HFOV);
+  rf.addEventListener('input', () => { POV_HFOV = FOV_STEPS[+rf.value]; updateCamFov(level); try { localStorage.setItem('inga-fov', String(POV_HFOV)); } catch { /* quota */ } });
   // Ne pas reprendre la souris en cliquant sur la glissière.
   for (const t of ['pointerdown', 'click', 'mousedown']) el.addEventListener(t, (e) => e.stopPropagation());
 }
@@ -10998,6 +11008,41 @@ function mouseEdgeTurn(dt) {
   mouseLook.edge += (want - mouseLook.edge) * Math.min(1, dt * 6);
   yaw += mouseLook.edge * 2.4 * dt;
   if (mouseLook.edge) lastLook = performance.now();
+}
+// ---- Manette (Xbox, PlayStation, Switch… : disposition « standard ») ----
+// Stick gauche : marcher (enfoncé ou gâchette droite : courir) ; stick
+// droit : regarder (courbe douce : précis au centre, vif en butée) ; A/✕ :
+// sauter ; X/□ : interagir (porte, œuvre, banc) ; B/○ : fermer ; Y/△ :
+// l'antenne (troisième personne). La sensibilité suit celle de la souris.
+const pad = { x: 0, y: 0, run: false, prev: [] };
+function padStick(x, y) {
+  const m = Math.hypot(x, y);
+  if (m < 0.16) return [0, 0];
+  const k = Math.pow(Math.min(1, (m - 0.16) / 0.8), 1.7) / m;
+  return [x * k, y * k];
+}
+function gamepadStep(dt) {
+  let g = null;
+  try { for (const q of navigator.getGamepads?.() || []) if (q && q.connected) { g = q; break; } } catch { /* refusé (iframe) */ }
+  if (!g) { pad.x = pad.y = 0; pad.run = false; return; }
+  const ax = g.axes, B = (i) => !!g.buttons[i]?.pressed, edge = (i) => B(i) && !pad.prev[i];
+  const [mx, my] = padStick(ax[0] || 0, ax[1] || 0);
+  pad.x = mx; pad.y = -my;
+  const [lx, ly] = padStick(ax[2] || 0, ax[3] || 0);
+  if (lx || ly) {
+    yaw -= lx * 3.1 * mouseSens * dt;
+    pitch = Math.max(-1.35, Math.min(1.35, pitch - ly * 2.2 * mouseSens * dt));
+    lastLook = performance.now();
+  }
+  pad.run = B(10) || (g.buttons[7]?.value || 0) > 0.45;
+  if (started && !editor.isOpen) {
+    if (edge(0)) jump();
+    if (edge(2)) { if (panel.style.display === 'block') panel.style.display = 'none'; else pressPrompt(); }
+    if (!B(2) && pad.prev[2]) releasePrompt(true);
+    if (edge(1)) panel.style.display = 'none';
+    if (edge(3) && inRoom()) { thirdPerson = !thirdPerson; try { localStorage.setItem('inga-pov-antenne', thirdPerson ? '1' : '0'); } catch { /* quota */ } }
+  }
+  pad.prev = g.buttons.map((b) => b.pressed);
 }
 await bootYield();
 // ---- S'asseoir sur un banc ----
@@ -11845,7 +11890,8 @@ function keyGroups() {
     if (walkMode) { /* déjà dit */ } else if (godMode) rows.push([K('Espace', 'C'), 'Monter / descendre'], [K('Maj'), 'Voler vite']);
     else rows.push([K('Espace'), 'Sauter'], [K('Maj'), 'Courir']);
     if (level === 'hall') rows.push([K('E'), 'Interagir : porte, œuvre, fenêtre']);
-    if (inRoom()) rows.push([K('T'), thirdPerson ? 'Troisième personne · activée' : 'Troisième personne']);
+    if (inRoom()) rows.push([K('T'), thirdPerson ? 'L\'antenne (3ᵉ personne) · activée' : 'Se voir en antenne (3ᵉ personne)']);
+    if ([...(navigator.getGamepads?.() || [])].some(Boolean)) rows.push([K('Manette'), 'Stick gauche marcher · droit regarder · A sauter · X interagir · Y antenne']);
     g.push(['SE DÉPLACER', rows]);
   }
   if (level === 'hall' && !creative) {
@@ -12155,7 +12201,7 @@ await bootYield();
       const t = mk('div', 'im-row', body);
       t.style.marginTop = '10px';
       if (creating || level === 'isles') refreshers.push(check(t, 'Vol libre (G)', () => godMode, (v) => { godMode = v; verticalVelocity = 0; }));
-      if (inRoom()) refreshers.push(check(t, 'Troisième personne (T)', () => thirdPerson, (v) => { thirdPerson = v; try { localStorage.setItem('ingaThirdPov', v ? '1' : '0'); } catch { /* quota */ } }));
+      if (inRoom()) refreshers.push(check(t, 'Troisième personne (T)', () => thirdPerson, (v) => { thirdPerson = v; try { localStorage.setItem('inga-pov-antenne', v ? '1' : '0'); } catch { /* quota */ } }));
     }
     if (creating) {
       sec('OUTIL EN MAIN · 1–9 OU MOLETTE');
@@ -12462,7 +12508,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { works, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -12576,15 +12622,20 @@ const antenna = (() => {
   let has = false, t = 0, lift = 0, spark = 0, sy = 1;
   return {
     group,
-    update(dt, feet, opacity, walking, sitK = 1, groundY = feet.y) {
+    mirror: 0, // > 0 : le miroir de l'entrée regarde (l'antenne s'y montre même en première personne)
+    update(dt, feet, opacity, walking, sitK = 1, groundY = feet.y, halo = 0) {
       // Assis : la silhouette se tasse (la tête garde sa forme ronde).
       sy += (sitK - sy) * Math.min(1, dt * 6);
       group.scale.set(1, sy, 1); head.scale.set(1, 1 / sy, 1);
       t += dt;
       U.uTime.value = t;
-      U.uOpacity.value = opacity;
-      groundMat.opacity = opacity * (0.55 + 0.1 * Math.sin(t * 1.7));
-      group.visible = opacity > 0.01;
+      // En première personne, le corps passe sur le calque 1 : invisible pour
+      // la caméra (elle est dedans), visible pour la caméra du miroir.
+      const body = Math.max(opacity, this.mirror);
+      U.uOpacity.value = body;
+      for (const m of [stem, head, sky, arc]) { m.visible = body > 0.01; if (opacity > 0.01) { m.layers.set(0); m.layers.enable(1); } else m.layers.set(1); }
+      groundMat.opacity = Math.max(opacity, halo) * (0.55 + 0.1 * Math.sin(t * 1.7));
+      group.visible = body > 0.01 || halo > 0.01;
       if (!has) { prev.copy(feet); has = true; }
       // Penche dans le sens de la marche (ressort amorti), puis se redresse.
       vel.subVectors(feet, prev).divideScalar(Math.max(dt, 1e-3)); prev.copy(feet);
@@ -12607,13 +12658,104 @@ const antenna = (() => {
       // L'arc : du sommet de la tige (penché) jusqu'au bas de la tête.
       arc.position.set(lean.x, H - 0.04, lean.y);
       arc.scale.set(1, Math.max(0.02, lift + 0.08), 1);
-      arc.visible = lift > 0.01 || spark > 0.01;
+      arc.visible = body > 0.01 && (lift > 0.01 || spark > 0.01);
       group.position.copy(feet);
       // Le reflet au sol reste au sol (il ne décolle pas avec un saut).
       ground.position.y = (groundY - feet.y) / sy + 0.012;
     },
   };
 })();
+
+// ---- Le miroir de l'entrée ----------------------------------------------------
+// Un grand miroir debout contre le mur du fond de l'entrée, là où l'on arrive :
+// on se retourne et l'on se voit — en antenne, même en première personne. De
+// loin, il prolonge toute la perspective du couloir jusqu'à la galerie.
+// Technique : le Reflector de Three.js (une seconde caméra, symétrique de la
+// nôtre par rapport au plan du miroir, dessine la scène dans une texture ; un
+// plan de coupe oblique écarte ce qui est derrière la glace). Économies :
+// - une seule image de reflet par image affichée (le composer dessine la
+//   scène plusieurs fois : AO, SSR… sans cette garde, autant de reflets) ;
+// - seulement dans l'entrée, face au miroir et à moins de 14 m ;
+// - texture à 75 % de l'écran (50 % sur téléphone, sans anticrénelage) ;
+// - la caméra du miroir voit le calque 1 : celui de l'antenne en première
+//   personne (notre propre caméra, elle, ne le voit pas).
+const entryMirror = (() => {
+  const W = 1.15, H = 2.3, X = (ENTRY.x0 + ENTRY.chX0) / 2, Z = ENTRY.z0 + 0.035, Y0 = 0.12;
+  const k = isCoarse ? 0.5 : 0.75;
+  const shader = {
+    name: 'IngaMirror',
+    uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
+    vertexShader: `
+      uniform mat4 textureMatrix; varying vec4 vUvP; varying vec2 vUv2;
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      void main() {
+        vUvP = textureMatrix * vec4(position, 1.0); vUv2 = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `
+      uniform vec3 color; uniform sampler2D tDiffuse; varying vec4 vUvP; varying vec2 vUv2;
+      #include <logdepthbuf_pars_fragment>
+      float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      void main() {
+        #include <logdepthbuf_fragment>
+        vec3 base = texture2DProj(tDiffuse, vUvP).rgb;
+        // Une glace ancienne, à peine : le tain s'assombrit sur les bords et
+        // au pied, un très léger voile piqueté.
+        vec2 e = min(vUv2, 1.0 - vUv2);
+        float edge = smoothstep(0.0, 0.05, min(e.x * 2.0, e.y));
+        float foot = smoothstep(0.0, 0.18, vUv2.y);
+        float speck = step(0.996, h21(floor(vUv2 * vec2(230.0, 460.0))));
+        vec3 c = base * color * mix(0.62, 1.0, edge) * mix(0.8, 1.0, foot);
+        c = mix(c, vec3(0.05, 0.055, 0.05), speck * 0.5 + (1.0 - edge) * 0.08);
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  };
+  const mirror = new Reflector(new THREE.PlaneGeometry(W, H), {
+    shader, color: 0xd2d6d2, clipBias: 0.003, multisample: isCoarse ? 0 : 2,
+    textureWidth: Math.round(innerWidth * k), textureHeight: Math.round(innerHeight * k),
+  });
+  mirror.position.set(X, Y0 + H / 2, Z);
+  mirror.camera.layers.enable(1);
+  // Le cadre : un fin profil de bronze sombre, et un socle de pierre.
+  const fm = new THREE.MeshStandardMaterial({ color: 0x2a2620, metalness: 0.85, roughness: 0.38 });
+  const frame = new THREE.Group(), T = 0.035, D = 0.05;
+  for (const [w, h, x, y] of [[W + 2 * T, T, 0, H / 2 + T / 2], [W + 2 * T, T, 0, -H / 2 - T / 2], [T, H, -W / 2 - T / 2, 0], [T, H, W / 2 + T / 2, 0]]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, D), fm);
+    b.position.set(x, y, -D / 2 + 0.008); b.castShadow = true; b.receiveShadow = true; frame.add(b);
+  }
+  frame.position.copy(mirror.position);
+  const sock = new THREE.Mesh(new THREE.BoxGeometry(W + 0.2, Y0 - 0.002, 0.16), new THREE.MeshStandardMaterial({ color: 0x8a8a84, roughness: 0.85 }));
+  sock.position.set(X, (Y0 - 0.002) / 2, ENTRY.z0 + 0.08); sock.receiveShadow = true;
+  scene.add(mirror, frame, sock);
+  const base = mirror.onBeforeRender;
+  let lastF = -1, on = false;
+  mirror.onBeforeRender = function (r, s, c) {
+    // Une fois par image, et jamais pendant une passe à matière imposée
+    // (normales de l'AO…) : le reflet serait faux.
+    if (!on || s.overrideMaterial || frameCount === lastF) return;
+    lastF = frameCount;
+    base.call(this, r, s, c);
+  };
+  addEventListener('resize', () => mirror.getRenderTarget().setSize(Math.round(innerWidth * k), Math.round(innerHeight * k)));
+  return {
+    mirror,
+    // Avant chaque image : le miroir travaille-t-il ? (dans l'entrée, devant lui)
+    step(eye) {
+      const show = level === 'hall';
+      mirror.visible = frame.visible = sock.visible = show;
+      const dz = eye.z - Z, dx = eye.x - X;
+      // (hors du cadre de la caméra, Three.js ne le dessine pas : pas de reflet calculé)
+      on = show && dz > 0 && dz < 14 && Math.abs(dx) < 4 && eye.z < HALL.doorZ + 0.5;
+      // L'antenne apparaît dans la glace dès qu'on en est assez près pour s'y voir.
+      antenna.mirror = on ? sstepM(9, 6, dz) : 0;
+    },
+  };
+})();
+function sstepM(e0, e1, x) { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
 
 // ---- La vue : avatar (3ᵉ personne), spectateur, première personne ----------
 // Trois points de vue, mélangés selon la SEULE position du personnage :
@@ -12643,6 +12785,9 @@ function viewBegin(dt) {
   // Les zones des œuvres.
   let sw = 0, sMax = 0, f = 0, best = null;
   _vS.set(0, 0, 0); _vT.set(0, 0, 0);
+  // Première personne : seule l'œuvre qu'on REGARDE compte (le cartel ne
+  // s'ouvre pas pour une toile dans le dos).
+  const fp = !thirdPerson, lfx = -Math.sin(yaw), lfz = -Math.cos(yaw);
   for (const w of seated ? [] : works) {
     if (!w.normal) continue;
     const dx = eye.x - w.center.x, dz = eye.z - w.center.z;
@@ -12652,7 +12797,8 @@ function viewBegin(dt) {
     const F = workFit(w);
     // Zone spectateur resserrée : bien en face, et pas trop loin (on en sort
     // en quelques pas en arrière ou de côté).
-    const gate = sstep(w.w / 2 + 0.6, w.w / 2 - Math.min(0.6, w.w * 0.15), lat);
+    let gate = sstep(w.w / 2 + 0.6, w.w / 2 - Math.min(0.6, w.w * 0.15), lat);
+    if (fp) { const dl = Math.hypot(dx, dz) || 1; gate *= sstep(0.45, 0.8, -(dx * lfx + dz * lfz) / dl); }
     // Entrée en douceur sur une plus longue distance (la caméra quitte
     // l'arrière de l'avatar sans à-coup) ; pleine vue à la même distance.
     const s = gate * sstep(F * 1.3 + 3.4, F * 1.0, along);
@@ -12679,6 +12825,17 @@ function viewBegin(dt) {
   viewSt.fS = (viewSt.fS ?? f) + (f - (viewSt.fS ?? f)) * kz;
   const fz = viewSt.fS, sE = viewSt.sS * (1 - fz);
   viewSt.s = sMax; viewSt.f = fz; viewSt.sE = sE; viewSt.best = best;
+  // Première personne (par défaut) : la caméra reste aux yeux, toujours. Les
+  // zones ne servent plus qu'au cartel et au détail des œuvres. De l'antenne,
+  // il reste le halo bleu sous les pieds (on le voit en baissant les yeux).
+  viewSt.fp = fp;
+  if (fp) {
+    viewSt.sE = viewSt.sS; viewSt.f = 1;
+    viewSt.freeW = null; viewSt.pos.copy(eye); viewSt.quat.copy(eyeQ); viewSt.init = true;
+    if (seated) _vFeet.set(seated.px, seated.seat.top, seated.pz); else _vFeet.set(eye.x, eye.y - 1.58, eye.z);
+    antenna.update(dt, _vFeet, 0, false, 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y, 0.75);
+    return false;
+  }
   // Derrière l'avatar : recule à l'horizontale, s'arrête avant les murs.
   const bx = Math.sin(yaw), bz = Math.cos(yaw);
   // Téléphone (écran étroit) : caméra plus proche, l'avatar reste lisible.
@@ -13213,11 +13370,12 @@ function animate() {
   if (level === 'beton' && !walkMode) betonControls.update();
   if (level === 'beton') craft.update();
   if (started && panel.style.display !== 'block' && !editor.isOpen) {
-    const forward = (keys.KeyW || keys.KeyZ || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + movement.y;
+    gamepadStep(dt);
+    const forward = (keys.KeyW || keys.KeyZ || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + movement.y + pad.y;
     // Téléphone : le joystick latéral tourne la vue (touchCamera) au lieu de pas chassés.
     touchCamera(dt);
     mouseEdgeTurn(dt);
-    const sideways = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.KeyQ || keys.ArrowLeft ? 1 : 0) + (TOUCH_UI && !godMode ? 0 : movement.x);
+    const sideways = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.KeyQ || keys.ArrowLeft ? 1 : 0) + (TOUCH_UI && !godMode ? 0 : movement.x) + pad.x;
     move.set(sideways, forward);
     if (move.length() > 1) move.normalize();
     if (freeMouse()) {
@@ -13251,7 +13409,7 @@ function animate() {
     const surfSlow = level === 'hall' ? (playerSurface === 'water' ? 0.62 : playerSurface === 'moss' ? 0.88 : 1) : 1;
     // Marche fluide : on accélère et on freine en ~0,1 s ; en l'air on garde
     // son élan (le saut porte), avec un peu de contrôle seulement.
-    const runSp = (keys.ShiftLeft || keys.ShiftRight ? 5.6 : 3.7) * (joyRun ? 1.4 : 1) * surfSlow;
+    const runSp = (keys.ShiftLeft || keys.ShiftRight || pad.run ? 5.6 : 3.7) * (joyRun ? 1.4 : 1) * surfSlow;
     _walkWant.set(Math.cos(yaw) * move.x - Math.sin(yaw) * move.y, 0, -Math.sin(yaw) * move.x - Math.cos(yaw) * move.y).multiplyScalar(runSp);
     const moving = _walkWant.lengthSq() > 0;
     // Départ et arrêt coulés (une glisse courte, pas un arrêt sec) ; en l'air
@@ -13360,6 +13518,7 @@ function animate() {
   const shTurn = frameCount % Q.shadowEvery;
   if (shTurn === 0) { sun.shadow.needsUpdate = true; renderer.shadowMap.needsUpdate = true; }
   else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
+  entryMirror.step(camera.position);
   tpBegin(dt);
   const viewed = viewBegin(dt);
   artFocusStep(dt); // après la vue : le cartel se place sur l'image réellement montrée
