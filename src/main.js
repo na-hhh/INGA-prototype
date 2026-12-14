@@ -12508,7 +12508,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { works, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { works, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -12553,6 +12553,7 @@ const antenna = (() => {
       }`,
     fragmentShader: `
       uniform float uTime, uOpacity, uH, uSpark, uGap; varying float vY; varying vec3 vN; varying vec3 vV;
+      float sq(float x) { return x * x; } // (pow(x, 2.0) est indéfini pour x < 0 : NaN, des points noirs dans le miroir)
       ${frag}`,
   });
   // La tige : un cœur clair, des bords qui s'illuminent (fantôme), des
@@ -12563,14 +12564,14 @@ const antenna = (() => {
       // Un fluide d'énergie monte de la terre, un autre descend du ciel : deux
       // trains d'ondes qui se croisent dans la tige, ondulants.
       float w = 0.08 * sin(vY * 9.0 + uTime * 2.3);
-      float up = exp(-pow((fract(vY * 0.85 - uTime * 0.62 + w) - 0.5) * 7.0, 2.0));
-      float dn = exp(-pow((fract(vY * 0.7 + uTime * 0.8 - w + 0.37) - 0.5) * 8.0, 2.0));
+      float up = exp(-sq((fract(vY * 0.85 - uTime * 0.62 + w) - 0.5) * 7.0));
+      float dn = exp(-sq((fract(vY * 0.7 + uTime * 0.8 - w + 0.37) - 0.5) * 8.0));
       float pulse = up;
       // Bleu électrique : plus profond au pied, plus vif vers la tête.
       vec3 col = mix(vec3(0.05, 0.34, 1.0), vec3(0.16, 0.66, 1.0), smoothstep(0.0, uH, vY));
       gl_FragColor = vec4(col * (0.9 + 2.4 * fr) * flick + vec3(0.3, 0.85, 1.0) * up * 1.25 + vec3(0.55, 0.45, 1.0) * dn * 1.1
-        + vec3(0.7, 0.92, 1.0) * (exp(-pow((uH - vY) * 9.0, 2.0)) * (0.6 + 4.0 * uSpark)),
-        (0.62 + 0.38 * fr + 0.18 * (up + dn) + uSpark * exp(-pow((uH - vY) * 6.0, 2.0))) * uOpacity);
+        + vec3(0.7, 0.92, 1.0) * (exp(-sq((uH - vY) * 9.0)) * (0.6 + 4.0 * uSpark)),
+        (0.62 + 0.38 * fr + 0.18 * (up + dn) + uSpark * exp(-sq((uH - vY) * 6.0))) * uOpacity);
     }`);
   const headMat = glowMat(`void main() {
       float fr = pow(1.0 - abs(dot(vN, vV)), 2.0);
@@ -12582,7 +12583,7 @@ const antenna = (() => {
       float h = (vY - uH) / 9.0;
       // Le lien au ciel : presque invisible, seules des gouttes d'énergie qui
       // descendent vers la tête le trahissent.
-      float pulse = exp(-pow((fract(h * 3.0 + uTime * 0.5) - 0.5) * 9.0, 2.0));
+      float pulse = exp(-sq((fract(h * 3.0 + uTime * 0.5) - 0.5) * 9.0));
       float a = (1.0 - smoothstep(0.0, 0.8, h)) * (0.03 + 0.35 * pulse);
       gl_FragColor = vec4(vec3(0.1, 0.5, 1.0) * (1.1 + 1.6 * pulse), a * uOpacity);
     }`);
@@ -12676,12 +12677,12 @@ const antenna = (() => {
 // - une seule image de reflet par image affichée (le composer dessine la
 //   scène plusieurs fois : AO, SSR… sans cette garde, autant de reflets) ;
 // - seulement dans l'entrée, face au miroir et à moins de 14 m ;
-// - texture à 75 % de l'écran (50 % sur téléphone, sans anticrénelage) ;
+// - texture à 75 % de l'écran (38 % sur téléphone, sans anticrénelage ; une image sur deux, sans les îles) ;
 // - la caméra du miroir voit le calque 1 : celui de l'antenne en première
 //   personne (notre propre caméra, elle, ne le voit pas).
 const entryMirror = (() => {
   const W = 1.15, H = 2.3, X = (ENTRY.x0 + ENTRY.chX0) / 2, Z = ENTRY.z0 + 0.035, Y0 = 0.12;
-  const k = isCoarse ? 0.5 : 0.75;
+  const k = isCoarse ? 0.38 : 0.75;
   const shader = {
     name: 'IngaMirror',
     uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
@@ -12737,8 +12738,15 @@ const entryMirror = (() => {
     // Une fois par image, et jamais pendant une passe à matière imposée
     // (normales de l'AO…) : le reflet serait faux.
     if (!on || s.overrideMaterial || frameCount === lastF) return;
+    // Téléphone (mesuré : le reflet triplait le coût de l'image dans
+    // l'entrée) : reflet recalculé une image sur deux, et sans les îles —
+    // au fond du couloir, derrière la baie, elles n'y font que quelques pixels.
+    if (isCoarse && frameCount - lastF < 2) return;
     lastF = frameCount;
+    const iv = isles.root.visible;
+    if (isCoarse) isles.root.visible = false;
     base.call(this, r, s, c);
+    isles.root.visible = iv;
   };
   addEventListener('resize', () => mirror.getRenderTarget().setSize(Math.round(innerWidth * k), Math.round(innerHeight * k)));
   return {
@@ -12749,7 +12757,7 @@ const entryMirror = (() => {
       mirror.visible = frame.visible = sock.visible = show;
       const dz = eye.z - Z, dx = eye.x - X;
       // (hors du cadre de la caméra, Three.js ne le dessine pas : pas de reflet calculé)
-      on = show && dz > 0 && dz < 14 && Math.abs(dx) < 4 && eye.z < HALL.doorZ + 0.5;
+      on = !this.off && show && dz > 0 && dz < 14 && Math.abs(dx) < 4 && eye.z < HALL.doorZ + 0.5;
       // L'antenne apparaît dans la glace dès qu'on en est assez près pour s'y voir.
       antenna.mirror = on ? sstepM(9, 6, dz) : 0;
     },
