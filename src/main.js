@@ -4556,6 +4556,8 @@ let _benchMat = null;
 await bootYield();
 const benchMat = () => (_benchMat ??= new THREE.MeshStandardMaterial({ map: hallConcrete.map, normalMap: hallConcrete.normalMap, roughnessMap: hallConcrete.roughnessMap, color: hallConcrete.color.clone(), roughness: 1 }));
 // Un banc : un simple parallélépipède de béton (2,6 × 0,45 × 0,62 m).
+const GALLERY_BENCHES = [];
+const GALLERY_BOOK = { mesh: null, Tk: 0 }; // le livre, posé quand les bancs de la galerie existent
 function concreteBench(x, y, z, len, alongX, face) {
   const w = alongX ? len : 0.62, d = alongX ? 0.62 : len;
   const m = new THREE.Mesh(worldUVs(new THREE.BoxGeometry(w, 0.45, d), w, 0.45, d), benchMat());
@@ -5401,8 +5403,7 @@ await bootYield();
   const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.05, 0.0008), new THREE.MeshStandardMaterial({ color: '#8c2f2a', roughness: 0.7 }));
   ribbon.position.set(0.02, -Hb / 2 - 0.022, 0); book.add(ribbon);
   book.castShadow = true; book.receiveShadow = true;
-  const b = PAPER.benches?.[0];
-  if (b) { book.position.set(b.x + b.len * 0.22, 0.45 + Tk / 2 + 0.001, b.z + 0.05); scene.add(book); }
+  GALLERY_BOOK.mesh = book; GALLERY_BOOK.Tk = Tk;
 }
 
 await bootYield();
@@ -6021,11 +6022,13 @@ await bootYield();
   //    tourné vers l'allée ; un face au grand tableau du mur est.
   await bootYield();
   {
-    // Tournés vers les œuvres : sur la mousse, face au rouge et au bleu (entre
-    // les deux) ; près de Dondotto, centré sur la toile.
-    // Un seul banc dans la galerie : face à Dondotto, centré sur la toile
-    // (l'autre est sur le balcon).
-    concreteBench(7.4, 0, 6.8, 2.6, false, [1, 0]);
+    // Deux bancs dans la longueur, dos à dos au milieu de la galerie (Léandre) :
+    // l'un regarde le mur ouest (N°117 et le bleu), l'autre Dondotto, à l'est
+    // — c'est sur celui-là qu'est posé le livre.
+    GALLERY_BENCHES.push({ x: -1.0, z: 6.8, len: 2.6, mesh: concreteBench(-1.0, 0, 6.8, 2.6, false, [-1, 0]) });
+    GALLERY_BENCHES.push({ x: 1.0, z: 6.8, len: 2.6, mesh: concreteBench(1.0, 0, 6.8, 2.6, false, [1, 0]) });
+    const b = GALLERY_BENCHES[1], book = GALLERY_BOOK.mesh; // (banc le long de z : le livre près d'un bout)
+    if (book) { book.position.set(b.x + 0.05, 0.45 + GALLERY_BOOK.Tk / 2 + 0.001, b.z + b.len * 0.22); scene.add(book); }
   }
 }
 
