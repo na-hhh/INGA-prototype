@@ -6197,10 +6197,10 @@ const inRoom = () => level === 'hall' || level === 'atelier';
 // La galerie expose les travaux finis : on y est en visite, X passe en mode
 // créatif (outils, fumée, construction, éditeur). Les domaines de travail
 // (atelier, ville…) sont toujours ouverts à la création.
-// EN PAUSE pour l'instant (plantes trop lourdes, on se recentre sur la
-// galerie) : la galerie reste en visite. Repasser à false pour rouvrir X.
+// En pause seulement dans l'édition PUBLIQUE (la galerie y reste en visite) ;
+// rouvert dans le prototype (14/12/2026) : X créatif, G vol libre.
 await bootYield();
-const CREATIVE_PAUSED = true;
+const CREATIVE_PAUSED = PUBLIC;
 await bootYield();
 let creative = false;
 try { creative = !CREATIVE_PAUSED && localStorage.getItem('ingaCreative') === '1'; } catch { /* stockage indisponible */ }
@@ -11755,7 +11755,7 @@ const STATIONS = [
       ['Placer et arranger les îles finies', K('F2') + ' éditeur'],
       ['Recevoir une île finie des ÎLES FLOTTANTES', 'îles → ➜ Envoyer vers la galerie'],
       ['Piloter le temps : heure, jour et nuit, néons, ciel', K('Échap') + ' → MONDE'],
-      ['Mode créatif (plantes, fumée, outils)', 'en pause'],
+      ['Mode créatif (plantes, fumée, outils) · vol libre ' + K('G'), CREATIVE_PAUSED ? 'en pause' : K('X')],
     ] },
   { id: 'isles', name: 'ÎLES FLOTTANTES', desc: 'Modeler une île et sa végétation, puis l\'envoyer vers la galerie.',
     can: [

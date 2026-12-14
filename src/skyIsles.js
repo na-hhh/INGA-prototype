@@ -651,10 +651,19 @@ function tropBushGeometry(seed, kind = 0, lod = false) {
   for (let i = 0; i < nF; i++) {
     const a = (i / nF) * Math.PI * 2 + (rnd() - 0.5) * 0.7, up = 0.25 + rnd() * (kind ? 0.75 : 0.9);
     const L = ((kind ? 0.6 : 0.5) + rnd() * 0.45) * 1.2;
-    parts.push(leafCard('FROND', [Math.cos(a) * 0.05, 0.0, Math.sin(a) * 0.05], dirA(a, up), sideA(a), L, (kind ? 0.42 : 0.55) * (lod ? 1.35 : 1), L * (0.25 + rnd() * 0.3), cen, lod ? 1 : 3));
+    parts.push(leafCard('FROND', [Math.cos(a) * 0.05, 0.0, Math.sin(a) * 0.05], dirA(a, up), sideA(a), L, (kind ? 0.42 : 0.55) * (lod ? 1.6 : 1), L * (0.25 + rnd() * 0.3), cen, lod ? 1 : 3));
+  }
+  // Le chapeau : deux couronnes de feuilles (case ROSETTE, presque pleine)
+  // croisées et franchement dressées (40–52°) — de loin, le buisson se
+  // remplit au lieu de montrer des frondes isolées ; jamais à plat, sinon de
+  // profil elles se lisent comme des assiettes (4 triangles).
+  for (let i = 0; i < 2; i++) {
+    const a = rnd() * 6.28 + i * Math.PI / 2, ax = dirA(a, 0.7 + rnd() * 0.2), S = (kind ? 0.8 : 0.95) * (lod ? 1.15 : 1);
+    const b = [-ax[0] * S * 0.5, 0.12 + i * 0.1 - ax[1] * S * 0.5, -ax[2] * S * 0.5];
+    parts.push(leafCard('ROSETTE', b, ax, sideA(a), S, S, 0.08, cen, 1));
   }
   // quelques feuilles qui pendent (au bord d'une falaise, elles débordent)
-  for (let i = 0; i < (lod ? 0 : 2); i++) {
+  for (let i = 0; i < (lod ? 1 : 2); i++) {
     const a = rnd() * 6.28;
     parts.push(leafCard('CURTAIN', [Math.cos(a) * 0.3, 0.12, Math.sin(a) * 0.3], [0, -1, 0], sideA(a), 0.35 + rnd() * 0.15, 0.45, 0, cen, 1, true));
   }
@@ -707,6 +716,9 @@ function tropTreeGeometry(seed, kind = 0, lod = false) {
         const aa = a + (rnd() - 0.5) * 2.2, up = -0.05 + rnd() * 0.55, L = 0.2 + rnd() * 0.14;
         parts.push(leafCard(rnd() < 0.7 ? 'FROND' : 'TUFT', tip, dirA(aa, up), sideA(aa), L * (lod ? 1.35 : 1.1), (0.26 + rnd() * 0.08) * (lod ? 1.45 : 1), L * 0.35, cen, lod ? 1 : 2));
       }
+      // au bout de la branche, une couronne pleine qui ferme la canopée
+      { const ra = a + (rnd() - 0.5) * 0.8, rx = dirA(ra, 0.75), S = 0.34 * (lod ? 1.2 : 1);
+        parts.push(leafCard('ROSETTE', [tip[0] - rx[0] * S * 0.5, tip[1] + 0.03 - rx[1] * S * 0.5, tip[2] - rx[2] * S * 0.5], rx, sideA(ra), S, S, 0.04, cen, 1)); }
       if (!lod && rnd() < 0.75) parts.push(leafCard('CURTAIN', [tip[0] + Math.cos(a) * 0.06, tip[1], tip[2] + Math.sin(a) * 0.06], [0, -1, 0], sideA(a), 0.2 + rnd() * 0.14, 0.24, 0, cen, 1, true));
     }
     // le sommet : un bouquet dressé
@@ -1133,7 +1145,8 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
     // Cliffs: clumps on ledges; rim and belly: moss beards and roots.
     const n0 = 1 + ud.rings * ud.seg;
     const sideCount = pos.count - n0;
-    const clumps = Math.round(sideCount * (isGallery ? 0.02 : 0.012 / farK) * (lite ? 0.75 : 1) * P.cliffClumps);
+    // (×1,5 depuis les cartes de feuilles : une touffe couvre moins qu'une motte)
+    const clumps = Math.round(sideCount * (isGallery ? 0.02 : 0.018 / farK) * (lite ? 0.7 : 1) * P.cliffClumps);
     for (let n = 0; n < clumps; n++) {
       const v = n0 + Math.floor(rnd() * sideCount);
       const t = ud.tArr[v];
@@ -1144,8 +1157,8 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       tmpN.set(nor.getX(v), 0, nor.getZ(v)).normalize();
       const k = mtn ? 1 + Math.floor(rnd() * 3) : 1;
       for (let c = 0; c < k; c++) {
-        const h = (1.2 + rnd() * 2.5) * Math.max(scale, mtn ? 0.8 : 0) * P.bushSize * (mtn ? P.bushTall * 0.8 : 1);
-        push(bushes, pos.getX(v) + tmpN.x * 0.5, pos.getY(v) - h * 0.3 - c * h * 0.8, pos.getZ(v) + tmpN.z * 0.5, h, h * 1.2, leafTint(0.85), 0.4);
+        const h = (1.4 + rnd() * 2.9) * Math.max(scale, mtn ? 0.8 : 0) * P.bushSize * (mtn ? P.bushTall * 0.8 : 1);
+        push(bushes, pos.getX(v) + tmpN.x * 0.5, pos.getY(v) - h * 0.3 - c * h * 0.8, pos.getZ(v) + tmpN.z * 0.5, h, h * 1.45, leafTint(0.85), 0.4);
       }
     }
     const mossC = new THREE.Color('#5d7a33'), rootC = new THREE.Color('#5a4c38');
