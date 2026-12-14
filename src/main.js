@@ -12553,6 +12553,7 @@ const antenna = (() => {
       }`,
     fragmentShader: `
       uniform float uTime, uOpacity, uH, uSpark, uGap; varying float vY; varying vec3 vN; varying vec3 vV;
+      float sq(float x) { return x * x; } // (pow(x, 2.0) est indéfini pour x < 0 : NaN, des points noirs dans le miroir)
       ${frag}`,
   });
   // La tige : un cœur clair, des bords qui s'illuminent (fantôme), des
@@ -12563,14 +12564,14 @@ const antenna = (() => {
       // Un fluide d'énergie monte de la terre, un autre descend du ciel : deux
       // trains d'ondes qui se croisent dans la tige, ondulants.
       float w = 0.08 * sin(vY * 9.0 + uTime * 2.3);
-      float up = exp(-pow((fract(vY * 0.85 - uTime * 0.62 + w) - 0.5) * 7.0, 2.0));
-      float dn = exp(-pow((fract(vY * 0.7 + uTime * 0.8 - w + 0.37) - 0.5) * 8.0, 2.0));
+      float up = exp(-sq((fract(vY * 0.85 - uTime * 0.62 + w) - 0.5) * 7.0));
+      float dn = exp(-sq((fract(vY * 0.7 + uTime * 0.8 - w + 0.37) - 0.5) * 8.0));
       float pulse = up;
       // Bleu électrique : plus profond au pied, plus vif vers la tête.
       vec3 col = mix(vec3(0.05, 0.34, 1.0), vec3(0.16, 0.66, 1.0), smoothstep(0.0, uH, vY));
       gl_FragColor = vec4(col * (0.9 + 2.4 * fr) * flick + vec3(0.3, 0.85, 1.0) * up * 1.25 + vec3(0.55, 0.45, 1.0) * dn * 1.1
-        + vec3(0.7, 0.92, 1.0) * (exp(-pow((uH - vY) * 9.0, 2.0)) * (0.6 + 4.0 * uSpark)),
-        (0.62 + 0.38 * fr + 0.18 * (up + dn) + uSpark * exp(-pow((uH - vY) * 6.0, 2.0))) * uOpacity);
+        + vec3(0.7, 0.92, 1.0) * (exp(-sq((uH - vY) * 9.0)) * (0.6 + 4.0 * uSpark)),
+        (0.62 + 0.38 * fr + 0.18 * (up + dn) + uSpark * exp(-sq((uH - vY) * 6.0))) * uOpacity);
     }`);
   const headMat = glowMat(`void main() {
       float fr = pow(1.0 - abs(dot(vN, vV)), 2.0);
@@ -12582,7 +12583,7 @@ const antenna = (() => {
       float h = (vY - uH) / 9.0;
       // Le lien au ciel : presque invisible, seules des gouttes d'énergie qui
       // descendent vers la tête le trahissent.
-      float pulse = exp(-pow((fract(h * 3.0 + uTime * 0.5) - 0.5) * 9.0, 2.0));
+      float pulse = exp(-sq((fract(h * 3.0 + uTime * 0.5) - 0.5) * 9.0));
       float a = (1.0 - smoothstep(0.0, 0.8, h)) * (0.03 + 0.35 * pulse);
       gl_FragColor = vec4(vec3(0.1, 0.5, 1.0) * (1.1 + 1.6 * pulse), a * uOpacity);
     }`);
