@@ -12508,7 +12508,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { works, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { works, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -12677,12 +12677,12 @@ const antenna = (() => {
 // - une seule image de reflet par image affichée (le composer dessine la
 //   scène plusieurs fois : AO, SSR… sans cette garde, autant de reflets) ;
 // - seulement dans l'entrée, face au miroir et à moins de 14 m ;
-// - texture à 75 % de l'écran (50 % sur téléphone, sans anticrénelage) ;
+// - texture à 75 % de l'écran (38 % sur téléphone, sans anticrénelage ; une image sur deux, sans les îles) ;
 // - la caméra du miroir voit le calque 1 : celui de l'antenne en première
 //   personne (notre propre caméra, elle, ne le voit pas).
 const entryMirror = (() => {
   const W = 1.15, H = 2.3, X = (ENTRY.x0 + ENTRY.chX0) / 2, Z = ENTRY.z0 + 0.035, Y0 = 0.12;
-  const k = isCoarse ? 0.5 : 0.75;
+  const k = isCoarse ? 0.38 : 0.75;
   const shader = {
     name: 'IngaMirror',
     uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
@@ -12738,8 +12738,15 @@ const entryMirror = (() => {
     // Une fois par image, et jamais pendant une passe à matière imposée
     // (normales de l'AO…) : le reflet serait faux.
     if (!on || s.overrideMaterial || frameCount === lastF) return;
+    // Téléphone (mesuré : le reflet triplait le coût de l'image dans
+    // l'entrée) : reflet recalculé une image sur deux, et sans les îles —
+    // au fond du couloir, derrière la baie, elles n'y font que quelques pixels.
+    if (isCoarse && frameCount - lastF < 2) return;
     lastF = frameCount;
+    const iv = isles.root.visible;
+    if (isCoarse) isles.root.visible = false;
     base.call(this, r, s, c);
+    isles.root.visible = iv;
   };
   addEventListener('resize', () => mirror.getRenderTarget().setSize(Math.round(innerWidth * k), Math.round(innerHeight * k)));
   return {
@@ -12750,7 +12757,7 @@ const entryMirror = (() => {
       mirror.visible = frame.visible = sock.visible = show;
       const dz = eye.z - Z, dx = eye.x - X;
       // (hors du cadre de la caméra, Three.js ne le dessine pas : pas de reflet calculé)
-      on = show && dz > 0 && dz < 14 && Math.abs(dx) < 4 && eye.z < HALL.doorZ + 0.5;
+      on = !this.off && show && dz > 0 && dz < 14 && Math.abs(dx) < 4 && eye.z < HALL.doorZ + 0.5;
       // L'antenne apparaît dans la glace dès qu'on en est assez près pour s'y voir.
       antenna.mirror = on ? sstepM(9, 6, dz) : 0;
     },
