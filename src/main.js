@@ -7092,7 +7092,7 @@ let joyRun = false; // téléphone : joystick poussé au bout un moment → on p
 // qui naissent et s'effacent en douceur ; un petit tassement à l'atterrissage.
 const camBob = { phase: 0, amp: 0, land: 0, landV: 0, y: 0, roll: 0 };
 function applyCamBob(dt) {
-  if (tpActive || godMode || seated || !started || (viewSt.on && !viewSt.fp && viewSt.f < 0.98)) { camBob.amp = 0; return false; }
+  if (tpActive || godMode || seated || !started || (viewSt.on && (viewSt.fp ? viewSt.sE > 0.05 : viewSt.f < 0.98))) { camBob.amp = 0; return false; }
   const sp = grounded ? Math.min(1.6, playerSpeed / 3.7) : 0;
   camBob.amp += (sp - camBob.amp) * Math.min(1, dt * 5);
   camBob.phase += dt * (5.6 + 2.2 * Math.min(1, playerSpeed / 5)) * Math.min(1, camBob.amp * 3);
@@ -9081,17 +9081,13 @@ function viewBegin(dt) {
   viewSt.fS = (viewSt.fS ?? f) + (f - (viewSt.fS ?? f)) * kz;
   const fz = viewSt.fS, sE = viewSt.sS * (1 - fz);
   viewSt.s = sMax; viewSt.f = fz; viewSt.sE = sE; viewSt.best = best;
-  // Première personne (par défaut) : la caméra reste aux yeux, toujours. Les
-  // zones ne servent plus qu'au cartel et au détail des œuvres. De l'antenne,
-  // il reste le halo bleu sous les pieds (on le voit en baissant les yeux).
+  // Première personne (par défaut) : hors des zones, la caméra est aux yeux ;
+  // dans la première zone, elle glisse quand même vers le point de vue idéal
+  // (l'œuvre entière dans le cadre), puis revient aux yeux de près. De
+  // l'antenne, il reste le halo bleu sous les pieds.
   viewSt.fp = fp;
-  if (fp) {
-    viewSt.sE = viewSt.sS; viewSt.f = 1;
-    viewSt.freeW = null; viewSt.pos.copy(eye); viewSt.quat.copy(eyeQ); viewSt.init = true;
-    if (seated) _vFeet.set(seated.px, seated.seat.top, seated.pz); else _vFeet.set(eye.x, eye.y - 1.58, eye.z);
-    antenna.update(dt, _vFeet, 0, false, 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y, 0.75);
-    return false;
-  }
+  if (fp) _vC.copy(eye);
+  else {
   // Derrière l'avatar : recule à l'horizontale, s'arrête avant les murs.
   const bx = Math.sin(yaw), bz = Math.cos(yaw);
   // Téléphone (écran étroit) : caméra plus proche, l'avatar reste lisible.
@@ -9107,6 +9103,7 @@ function viewBegin(dt) {
   for (let d = 0.15; d <= 0.5; d += 0.15) if (!canOccupy(eye.x + bx * dist + rx * d, eye.z + bz * dist + rz * d, true)) { side = Math.max(0, d - 0.2); break; }
   // (téléphone : caméra plus basse, à hauteur d'épaule — on voit le lieu, pas le plafond)
   _vC.set(eye.x + bx * dist + rx * side, Math.min(eye.y + (TOUCH_UI ? 0.25 : 0.55), ceilAt(eye.x, eye.z) - 0.4), eye.z + bz * dist + rz * side);
+  }
   // Mélange des positions, puis de l'orientation (spectateur : regard posé
   // sur l'œuvre, avec un peu du regard du visiteur pour qu'il se sente libre).
   if (sw > 0) {
@@ -9139,9 +9136,10 @@ function viewBegin(dt) {
   // L'avatar : visible derrière lui, il s'efface vers le spectateur et la
   // première personne (et si la caméra le frôle).
   const camD = Math.hypot(viewSt.pos.x - eye.x, viewSt.pos.z - eye.z);
-  const opacity = (1 - sE) * (1 - fz) * (1 - fz) * sstep(0.5, 1.1, camD);
+  const opacity = fp ? 0 : (1 - sE) * (1 - fz) * (1 - fz) * sstep(0.5, 1.1, camD);
   if (seated) _vFeet.set(seated.px, seated.seat.top, seated.pz); else _vFeet.set(eye.x, eye.y - 1.58, eye.z);
-  antenna.update(dt, _vFeet, opacity, playerSpeed > 0.4 && grounded && !seated, seated ? 0.6 : 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y);
+  if (fp) antenna.update(dt, _vFeet, 0, false, 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y, 0.75);
+  else antenna.update(dt, _vFeet, opacity, playerSpeed > 0.4 && grounded && !seated, seated ? 0.6 : 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y);
   camera.position.copy(viewSt.pos);
   camera.quaternion.copy(viewSt.quat);
   camera.updateMatrixWorld();
