@@ -17,15 +17,41 @@ mousse en relief, la jungle tropicale de l'île de la galerie, les lianes
 entre les îles. Les planètes du ciel doivent être plus réalistes et mieux
 placées.
 
+## Référence : les montagnes flottantes de Pandora (Avatar)
+
+Léandre l'a précisé après une première proposition (« prends des exemples de
+Avatar et Pandora ») : les monts Alléluia. On en reprend l'esprit, pas des
+formes copiées :
+
+- **la silhouette** (choix de Léandre) : des colonnes de roche plus hautes
+  que larges, aux parois verticales striées, au **sommet en dôme de jungle**
+  et jamais en pointe, dont le dessous s'effile en blocs irréguliers ;
+- **la jungle sur le dessus seulement** : dense, les arbres jusqu'au bord ;
+- **des parois presque nues** : traînées de mousse, quelques plantes sur les
+  vires, rien d'autre ;
+- **des lianes et racines** qui pendent du bord et du dessous, et des lianes
+  entre les îles ;
+- **des cascades** qui tombent du dessus et se perdent en brume ;
+- **de la brume** au pied, de petits rochers satellites.
+
+Retours de Léandre sur l'état actuel : « des montagnes beaucoup trop
+pointues » sur le dessus, et « autour des îles il y a des feuilles partout,
+cela ne fait aucun sens ».
+
 ## Objectifs
 
 ### Îles (src/skyIsles.js)
 
-1. **Falaises nues**, sauf là où la roche le permet : la végétation des
-   parois ne pousse que sur les replis tournés vers le haut (vires,
-   renfoncements). Il y en a environ 10 fois moins qu'aujourd'hui et
-   jamais sur une paroi verticale. Barbes de mousse et racines : seulement
-   au bord du dessus et sous les surplombs, plus courtes et moins nombreuses.
+0. **La silhouette de Pandora** : des colonnes hautes (la profondeur sous
+   le dessus vaut au moins 1,4 fois le rayon pour la plupart des îles), des
+   parois verticales, le sommet en dôme doux. **Plus aucun pic ni aiguille**
+   sur le dessus.
+1. **Plus de feuilles sur les parois ni autour des îles** : les touffes
+   collées aux falaises et les buissons poussés dans le vide au bord sont
+   retirés. La végétation ne pousse que sur le dessus (les arbres vont
+   jusqu'au bord, sans dépasser dans le vide). Barbes de mousse : au bord
+   du dessus, plus courtes. Racines : sous le dessous, qui pendent. Les
+   parois ne portent que des traînées de mousse, dans la texture.
 2. **Le dessus, une forêt tropicale** comme celle de l'île de la galerie :
    - les mêmes buissons à larges feuilles et les mêmes arbres en version
      proche ;
