@@ -1923,6 +1923,12 @@ await bootYield();
 // the canal through a curtain of vines.
 await bootYield();
 const ENTRY = { x0: -2.7, x1: 2.7, z0: -17.6, z1: HALL.doorZ - HALL.wallT, ceil: 4.2, chX0: 1.8, chX1: 2.55 };
+// Le mur gauche de l'entrée (à gauche en arrivant, au-dessus du ruisseau) :
+// le miroir galet à la place de la première niche, puis la porte de béton
+// entrouverte — le passage secret — rejointe par une dalle-pont sur l'eau.
+const ENTRY_MIRROR_Z = -14.2;
+const ENTRY_DOOR = { z: -11.0, w: 1.05, h: 2.3 };
+const ENTRY_BRIDGE = [ENTRY.chX0 - 0.08, ENTRY.x1, ENTRY_DOOR.z - 0.62, ENTRY_DOOR.z + 0.62, 0.06]; // [x0, x1, z0, z1, dessus]
 // Bridge decks: walking out of the water you can't pass through them.
 await bootYield();
 const BRIDGE_DECKS = [];
@@ -1984,27 +1990,48 @@ await bootYield();
   box(wT, ceil + 0.8, L + wT, x0 - wT / 2, (ceil - 0.8) / 2, zm - wT / 2, hallConcrete);
   await bootYield();
   box(x1 - x0 + wT * 2, ceil + 0.8, wT, 0, (ceil - 0.8) / 2, z0 - wT / 2, hallConcrete);
-  // Right wall above the stream, with three niches (vase + dry branch).
+  // Right wall above the stream (à gauche en arrivant) : le miroir galet sur
+  // le mur plein (posé plus loin), la porte de béton entrouverte du passage
+  // secret, une niche à vase.
   await bootYield();
-  const niches = [-14.2, -11.0, -7.9];
-  await bootYield();
-  const nW = 0.95, nB = 0.95, nT = 1.95, nD = 0.24;
-  await bootYield();
+  const niches = [-7.9];
+  const nW = 0.95, nB = 0.95, nT = 1.95, nD = 0.24, dW = ENTRY_DOOR.w, dH = ENTRY_DOOR.h, dz = ENTRY_DOOR.z;
+  const holes = [...niches.map((nz) => ({ z: nz, w: nW, kind: 'niche' })), { z: dz, w: dW, kind: 'door' }].sort((a, b) => a.z - b.z);
   let zc = z0;
-  await bootYield();
-  for (const nz of niches) {
-    box(wT, ceil + 0.8, nz - nW / 2 - zc, x1 + wT / 2, (ceil - 0.8) / 2, (zc + nz - nW / 2) / 2, hallConcrete);
-    box(wT, nB + 0.8, nW, x1 + wT / 2, (nB - 0.8) / 2, nz, hallConcrete);
-    box(wT, ceil - nT, nW, x1 + wT / 2, (ceil + nT) / 2, nz, hallConcrete);
-    box(0.08, nT - nB, nW, x1 + nD + 0.04, (nB + nT) / 2, nz, hallConcrete);
-    zc = nz + nW / 2;
+  for (const o of holes) {
+    box(wT, ceil + 0.8, o.z - o.w / 2 - zc, x1 + wT / 2, (ceil - 0.8) / 2, (zc + o.z - o.w / 2) / 2, hallConcrete);
+    if (o.kind === 'niche') {
+      box(wT, nB + 0.8, o.w, x1 + wT / 2, (nB - 0.8) / 2, o.z, hallConcrete);
+      box(wT, ceil - nT, o.w, x1 + wT / 2, (ceil + nT) / 2, o.z, hallConcrete);
+      box(0.08, nT - nB, o.w, x1 + nD + 0.04, (nB + nT) / 2, o.z, hallConcrete);
+    } else {
+      // La porte : ouverte du sol (la dalle-pont) au linteau ; derrière, un
+      // petit couloir sombre qui tourne, une lueur au fond.
+      box(wT, 0.8, o.w, x1 + wT / 2, -0.4, o.z, hallConcrete);
+      box(wT, ceil - dH, o.w, x1 + wT / 2, (ceil + dH) / 2, o.z, hallConcrete);
+      const PD = 1.7, px0 = x1 + wT, dark = new THREE.MeshStandardMaterial({ color: '#1d1c1a', roughness: 0.95 });
+      box(PD, 0.1, o.w + 0.6, px0 + PD / 2, -0.05, o.z, dark);
+      box(PD, 0.1, o.w + 0.6, px0 + PD / 2, dH + 0.05, o.z, dark);
+      for (const sg of [-1, 1]) box(PD, dH, 0.12, px0 + PD / 2, dH / 2, o.z + sg * (o.w / 2 + 0.36), dark);
+      box(0.12, dH, o.w + 0.6, px0 + PD + 0.06, dH / 2, o.z, dark);
+      // La lueur du fond : on ne voit pas où l'on va.
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(o.w + 0.5, dH * 0.96), new THREE.MeshBasicMaterial({ color: '#ffe2b4', transparent: true, opacity: 0.85, depthWrite: false }));
+      glow.rotation.y = -Math.PI / 2; glow.position.set(px0 + PD - 0.01, dH * 0.48, o.z); scene.add(glow);
+      // Le battant : une dalle de béton qui pivote vers l'intérieur, entrouverte.
+      const leaf = new THREE.Mesh(worldUVs(new THREE.BoxGeometry(0.09, dH - 0.02, o.w - 0.04), 0.09, dH - 0.02, o.w - 0.04).translate(0.045, 0, -(o.w - 0.04) / 2), hallConcrete);
+      leaf.position.set(px0 - wT + 0.005, (dH - 0.02) / 2, o.z + o.w / 2 - 0.02); leaf.rotation.y = -0.78; // ~45° : on voit qu'elle s'ouvre
+      leaf.castShadow = leaf.receiveShadow = true; scene.add(leaf);
+    }
+    zc = o.z + o.w / 2;
   }
   await bootYield();
   box(wT, ceil + 0.8, z1 - zc, x1 + wT / 2, (ceil - 0.8) / 2, (zc + z1) / 2, hallConcrete);
+  // La dalle-pont qui enjambe le ruisseau jusqu'au seuil de la porte.
+  { const [a0, a1, b0, b1, top] = ENTRY_BRIDGE; box(a1 - a0, 0.16, b1 - b0, (a0 + a1) / 2, top - 0.08, (b0 + b1) / 2, hallConcrete); }
   // Dans les niches : trois vases de grès mat (scans Poly Haven, CC0), sans
   // rien dedans — le béton, la céramique et la lumière suffisent.
   await bootYield();
-  niches.forEach((nz, i) => placeProp(['ceramic_vase_02', 'ceramic_vase_04', 'ceramic_vase_03'][i], 0, x1 + 0.1, nB, nz, { rot: 0.4 + i * 1.3, scale: 1.1 }));
+  niches.forEach((nz, i) => placeProp(['ceramic_vase_03', 'ceramic_vase_04', 'ceramic_vase_02'][i], 0, x1 + 0.1, nB, nz, { rot: 0.4 + i * 1.3, scale: 1.1 }));
   // Ceiling with fine transverse light slots (bands of dawn light).
   await bootYield();
   const slab = 0.28;
@@ -6971,7 +6998,10 @@ function hallGround(x, z) {
   }
   const ax = Math.abs(x);
   if (z > CORR.z0 && z < CORR.z1 && ax > CHANNEL.ix1 - 0.1) return { y: ax <= HALL.x ? 0.07 : 0, surface: 'stone' };
-  if (z <= HALL.doorZ - 0.6) return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
+  if (z <= HALL.doorZ - 0.6) {
+    { const [a0, a1, b0, b1, top] = ENTRY_BRIDGE; if (x >= a0 && x <= a1 && z >= b0 && z <= b1) return { y: top, surface: 'stone' }; }
+    return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
+  }
   // Bridge decks first: exactly where the concrete is, you stand on it.
   // (5 cm de tolérance : la fente entre les deux tabliers d'un pont se franchit)
   for (const [a0, a1, b0, b1, top] of BRIDGE_DECKS) if (x >= a0 - 0.05 && x <= a1 + 0.05 && z >= b0 - 0.05 && z <= b1 + 0.05) return { y: top, surface: 'stone' };
@@ -8890,21 +8920,29 @@ const antenna = (() => {
 })();
 
 // ---- Le miroir de l'entrée ----------------------------------------------------
-// Un grand miroir debout contre le mur du fond de l'entrée, là où l'on arrive :
-// on se retourne et l'on se voit — en antenne, même en première personne. De
-// loin, il prolonge toute la perspective du couloir jusqu'à la galerie.
-// Technique : le Reflector de Three.js (une seconde caméra, symétrique de la
-// nôtre par rapport au plan du miroir, dessine la scène dans une texture ; un
-// plan de coupe oblique écarte ce qui est derrière la glace). Économies :
-// - une seule image de reflet par image affichée (le composer dessine la
-//   scène plusieurs fois : AO, SSR… sans cette garde, autant de reflets) ;
-// - seulement dans l'entrée, face au miroir et à moins de 14 m ;
-// - texture à 75 % de l'écran (38 % sur téléphone, sans anticrénelage ; une image sur deux, sans les îles) ;
-// - la caméra du miroir voit le calque 1 : celui de l'antenne en première
-//   personne (notre propre caméra, elle, ne le voit pas).
+// Un galet d'argent sans cadre, accroché au mur gauche de l'entrée au-dessus
+// du ruisseau, un peu surélevé (le bas à ~0,9 m), juste avant la porte du
+// passage secret : on s'y voit en passant — en antenne, même en première
+// personne (la caméra du miroir voit le calque 1).
+// Technique : le Reflector de Three.js. Trois modes, selon où l'on est :
+// - 'live' (à moins de 7 m, devant lui) : un reflet par image affichée
+//   (une sur deux au téléphone) ;
+// - 'slow' (ailleurs dans l'entrée) : un reflet toutes les 4 images — il ne
+//   s'éteint plus quand on s'éloigne (le bug du miroir vide) ;
+// - 'still' (hors de l'entrée) : une glace d'argent teintée, sans calcul.
+// Le reflet n'est jamais calculé pendant une passe à matière imposée (AO).
 const entryMirror = (() => {
-  const W = 1.15, H = 2.3, X = (ENTRY.x0 + ENTRY.chX0) / 2, Z = ENTRY.z0 + 0.035, Y0 = 0.12;
-  const k = isCoarse ? 0.38 : 0.75;
+  const RX = 0.7, RY = 0.48, X = ENTRY.x1 - 0.012, Z = ENTRY_MIRROR_Z, YC = 0.92 + RY;
+  // Le contour du galet : une ellipse aux bords doucement irréguliers.
+  const shape = new THREE.Shape();
+  for (let i = 0, N = 64; i <= N; i++) {
+    const t = i / N * Math.PI * 2, r = 1 + 0.055 * Math.sin(3 * t + 0.7) + 0.035 * Math.sin(5 * t + 2.1) + 0.02 * Math.sin(8 * t);
+    const px = RX * r * Math.cos(t), py = RY * r * Math.sin(t) * (1 - 0.08 * Math.sin(t)); // un peu plus plein en bas
+    if (i === 0) shape.moveTo(px, py); else shape.lineTo(px, py);
+  }
+  const geo = new THREE.ShapeGeometry(shape, 8);
+  { const P = geo.attributes.position, U = geo.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, P.getX(i) / (2 * RX * 1.12) + 0.5, P.getY(i) / (2 * RY * 1.12) + 0.5); }
+  const k = isCoarse ? 0.38 : 0.6;
   const shader = {
     name: 'IngaMirror',
     uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
@@ -8924,47 +8962,40 @@ const entryMirror = (() => {
       void main() {
         #include <logdepthbuf_fragment>
         vec3 base = texture2DProj(tDiffuse, vUvP).rgb;
-        // Une glace ancienne, à peine : le tain s'assombrit sur les bords et
-        // au pied, un très léger voile piqueté.
-        vec2 e = min(vUv2, 1.0 - vUv2);
-        float edge = smoothstep(0.0, 0.05, min(e.x * 2.0, e.y));
-        float foot = smoothstep(0.0, 0.18, vUv2.y);
-        float speck = step(0.996, h21(floor(vUv2 * vec2(230.0, 460.0))));
-        vec3 c = base * color * mix(0.62, 1.0, edge) * mix(0.8, 1.0, foot);
-        c = mix(c, vec3(0.05, 0.055, 0.05), speck * 0.5 + (1.0 - edge) * 0.08);
+        // Le bord du galet s'assombrit doucement (le tain y est plus mince),
+        // un très léger voile piqueté.
+        float rr = length((vUv2 - 0.5) * 2.0 * 1.12);
+        float edge = smoothstep(1.02, 0.86, rr);
+        float speck = step(0.996, h21(floor(vUv2 * vec2(300.0, 220.0))));
+        vec3 c = base * color * mix(0.55, 1.0, edge);
+        c = mix(c, vec3(0.05, 0.055, 0.05), speck * 0.4);
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   };
-  const mirror = new Reflector(new THREE.PlaneGeometry(W, H), {
+  const mirror = new Reflector(geo, {
     shader, color: 0xd2d6d2, clipBias: 0.003, multisample: isCoarse ? 0 : 2,
     textureWidth: Math.round(innerWidth * k), textureHeight: Math.round(innerHeight * k),
   });
-  mirror.position.set(X, Y0 + H / 2, Z);
+  mirror.rotation.y = -Math.PI / 2; // face au passage (vers −x)
+  mirror.position.set(X, YC, Z);
   mirror.camera.layers.enable(1);
-  // Le cadre : un fin profil de bronze sombre, et un socle de pierre.
-  const fm = new THREE.MeshStandardMaterial({ color: 0x2a2620, metalness: 0.85, roughness: 0.38 });
-  const frame = new THREE.Group(), T = 0.035, D = 0.05;
-  for (const [w, h, x, y] of [[W + 2 * T, T, 0, H / 2 + T / 2], [W + 2 * T, T, 0, -H / 2 - T / 2], [T, H, -W / 2 - T / 2, 0], [T, H, W / 2 + T / 2, 0]]) {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, D), fm);
-    b.position.set(x, y, -D / 2 + 0.008); b.castShadow = true; b.receiveShadow = true; frame.add(b);
-  }
-  frame.position.copy(mirror.position);
-  const sock = new THREE.Mesh(new THREE.BoxGeometry(W + 0.2, Y0 - 0.002, 0.16), new THREE.MeshStandardMaterial({ color: 0x8a8a84, roughness: 0.85 }));
-  sock.position.set(X, (Y0 - 0.002) / 2, ENTRY.z0 + 0.08); sock.receiveShadow = true;
-  scene.add(mirror, frame, sock);
+  // Loin (hors de l'entrée) : la même glace, d'argent teinté, sans reflet calculé.
+  const still = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x8d9393, metalness: 1, roughness: 0.18 }));
+  still.rotation.copy(mirror.rotation); still.position.copy(mirror.position);
+  // Un dos de métal sombre, à peine plus grand : l'épaisseur de la glace.
+  const back = new THREE.Mesh(new THREE.ShapeGeometry(shape, 8), new THREE.MeshStandardMaterial({ color: 0x24221e, metalness: 0.7, roughness: 0.45 }));
+  back.scale.set(1.025, 1.03, 1); back.rotation.copy(mirror.rotation); back.position.set(X + 0.006, YC, Z);
+  scene.add(mirror, still, back);
   const base = mirror.onBeforeRender;
-  let lastF = -1, on = false;
+  let lastF = -1, mode = 'still';
   mirror.onBeforeRender = function (r, s, c) {
-    // Une fois par image, et jamais pendant une passe à matière imposée
-    // (normales de l'AO…) : le reflet serait faux.
-    if (!on || s.overrideMaterial || frameCount === lastF) return;
-    // Téléphone (mesuré : le reflet triplait le coût de l'image dans
-    // l'entrée) : reflet recalculé une image sur deux, et sans les îles —
-    // au fond du couloir, derrière la baie, elles n'y font que quelques pixels.
-    if (isCoarse && frameCount - lastF < 2) return;
+    if (mode === 'still' || mode === 'off' || s.overrideMaterial || frameCount === lastF) return;
+    const every = mode === 'slow' ? 4 : isCoarse ? 2 : 1;
+    if (frameCount - lastF < every) return;
     lastF = frameCount;
+    // (téléphone : sans les îles, qui n'y font que quelques pixels)
     const iv = isles.root.visible;
     if (isCoarse) isles.root.visible = false;
     base.call(this, r, s, c);
@@ -8973,15 +9004,57 @@ const entryMirror = (() => {
   addEventListener('resize', () => mirror.getRenderTarget().setSize(Math.round(innerWidth * k), Math.round(innerHeight * k)));
   return {
     mirror,
-    // Avant chaque image : le miroir travaille-t-il ? (dans l'entrée, devant lui)
+    get mode() { return mode; },
+    // Avant chaque image : où en est le miroir ?
     step(eye) {
-      const show = level === 'hall';
-      mirror.visible = frame.visible = sock.visible = show;
-      const dz = eye.z - Z, dx = eye.x - X;
-      // (hors du cadre de la caméra, Three.js ne le dessine pas : pas de reflet calculé)
-      on = !this.off && show && dz > 0 && dz < 14 && Math.abs(dx) < 4 && eye.z < HALL.doorZ + 0.5;
+      const show = level === 'hall', dx = X - eye.x, dist = Math.hypot(dx, eye.z - Z);
+      mode = !show ? 'off' : this.off ? 'still' : eye.z < HALL.doorZ + 0.5 && dx > 0.05 ? (dist < 7 ? 'live' : 'slow') : 'still';
+      mirror.visible = mode === 'live' || mode === 'slow';
+      still.visible = mode === 'still';
+      back.visible = show;
       // L'antenne apparaît dans la glace dès qu'on en est assez près pour s'y voir.
-      antenna.mirror = on ? sstepM(9, 6, dz) : 0;
+      antenna.mirror = mirror.visible ? sstepM(9, 5, dist) : 0;
+    },
+  };
+})();
+// ---- Le passage secret (la porte de béton entrouverte de l'entrée) ------------
+// On s'y glisse : l'image s'éteint, et l'on se retrouve comme par magie devant
+// une œuvre tirée au hasard, à la distance de la première zone — la caméra
+// cadre l'œuvre entière (voir viewBegin).
+const secretPassage = (() => {
+  const veil = document.createElement('div');
+  veil.style.cssText = 'position:fixed;inset:0;background:#0c0b0a;opacity:0;pointer-events:none;transition:opacity .45s ease;z-index:30';
+  document.body.append(veil);
+  let busy = false, last = null;
+  // Où se tenir devant l'œuvre : bien en face, dans la première zone, sur un sol praticable.
+  function spotFor(w) {
+    const F = workFit(w);
+    for (let along = Math.max(2.6, F * 1.08); along >= 1.2; along -= 0.15) {
+      const x = w.center.x + w.normal.x * along, z = w.center.z + w.normal.z * along;
+      if (canOccupy(x, z) && walkGround(x, z).surface !== 'water') return { x, z };
+    }
+    return { x: w.pos.x, z: w.pos.z };
+  }
+  function go() {
+    const pool = works.filter((w) => w.normal && w !== last);
+    const w = pool[Math.floor(Math.random() * pool.length)];
+    if (!w) return;
+    last = w;
+    const p = spotFor(w);
+    camera.position.set(p.x, walkGround(p.x, p.z).y + 1.58, p.z);
+    yaw = Math.atan2(w.normal.x, w.normal.z); pitch = 0; // face à l'œuvre
+    camera.rotation.set(pitch, yaw, 0); camera.updateMatrixWorld();
+    verticalVelocity = 0; grounded = true; _prevCam.copy(camera.position);
+    viewSt.init = false; viewSt.freeW = null; // la vue se pose d'emblée, sans glisser depuis l'entrée
+    for (const k in keys) keys[k] = false; // on arrive à l'arrêt, posé dans la première zone
+  }
+  return {
+    step(eye) {
+      if (busy || level !== 'hall' || !started || godMode || walkMode || editor.isOpen) return;
+      if (eye.x < ENTRY.x1 - 0.45 || Math.abs(eye.z - ENTRY_DOOR.z) > ENTRY_DOOR.w / 2 - 0.1 || eye.z > HALL.doorZ) return;
+      busy = true;
+      veil.style.opacity = '1';
+      setTimeout(() => { go(); setTimeout(() => { veil.style.opacity = '0'; busy = false; }, 250); }, 470);
     },
   };
 })();
@@ -9563,6 +9636,7 @@ function animate() {
   if (shTurn === 0) { sun.shadow.needsUpdate = true; renderer.shadowMap.needsUpdate = true; }
   else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
   entryMirror.step(camera.position);
+  secretPassage.step(camera.position);
   tpBegin(dt);
   const viewed = viewBegin(dt);
   artFocusStep(dt); // après la vue : le cartel se place sur l'image réellement montrée
