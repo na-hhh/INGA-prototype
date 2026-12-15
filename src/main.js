@@ -5378,34 +5378,37 @@ await bootYield();
     HALL_OBSTACLES.push([x - sc * 0.6, x + sc * 0.6, z - sc * 0.6, z + sc * 0.6, ROCK_BASE_Y + h + sc * 0.45]);
   });
 }
-// ---- Un livre posé sur un banc : « La promesse de l'aube », Romain Gary (Folio) ----
-// Un livre de poche (10,8 × 17,8 cm, ~2,4 cm) : couverture blanche façon
-// Folio (auteur, titre, une aube peinte, le petit « folio »), dos titré,
-// tranches de pages crème, un signet qui dépasse. Couverture dessinée ici
-// (aucune image de l'édition reprise).
+// ---- Un livre posé sur un banc : « La vie devant soi », Romain Gary (Émile Ajar), Folio ----
+// Un livre de poche agrandi (×1,9 : ~20 × 34 cm) pour que le titre se lise
+// depuis le banc : couverture blanche façon Folio (auteur, titre, une scène
+// peinte — l'escalier des six étages de Madame Rosa, une fenêtre chaude —,
+// le petit « folio »), dos titré, tranches de pages crème, un signet.
+// Couverture dessinée ici (aucune image de l'édition reprise).
 {
-  const W = 0.108, Hb = 0.178, Tk = 0.024;
+  const BIG = 1.9, W = 0.108 * BIG, Hb = 0.178 * BIG, Tk = 0.024 * BIG;
   const cnv = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
   const serif = (px, w = 400, it = false) => `${it ? 'italic ' : ''}${w} ${px}px Georgia, 'Times New Roman', serif`;
   const front = cnv(540, 890, (g, w, h) => {
     g.fillStyle = '#f7f5ef'; g.fillRect(0, 0, w, h);
-    // Une aube : ciel qui pâlit, mer, soleil bas (peint, abstrait).
-    const ix = 34, iy = 300, iw = w - 68, ih = 470;
-    const sky = g.createLinearGradient(0, iy, 0, iy + ih * 0.62);
-    sky.addColorStop(0, '#5f7591'); sky.addColorStop(0.55, '#d9a77c'); sky.addColorStop(1, '#f3d2a2');
-    g.fillStyle = sky; g.fillRect(ix, iy, iw, ih * 0.62);
-    const sea = g.createLinearGradient(0, iy + ih * 0.62, 0, iy + ih);
-    sea.addColorStop(0, '#8d8a86'); sea.addColorStop(1, '#3f4a55');
-    g.fillStyle = sea; g.fillRect(ix, iy + ih * 0.62, iw, ih * 0.38);
-    const sun = g.createRadialGradient(w * 0.58, iy + ih * 0.6, 4, w * 0.58, iy + ih * 0.6, 90);
-    sun.addColorStop(0, 'rgba(255,240,205,1)'); sun.addColorStop(0.25, 'rgba(255,214,150,0.8)'); sun.addColorStop(1, 'rgba(255,200,140,0)');
-    g.fillStyle = sun; g.fillRect(ix, iy, iw, ih * 0.62);
-    g.fillStyle = 'rgba(255,228,180,0.55)';
-    for (let k = 0; k < 18; k++) g.fillRect(w * 0.58 - 40 + Math.sin(k * 7) * 30, iy + ih * 0.64 + k * 9, 30 + (k % 5) * 12, 2);
-    // Texte : auteur, titre.
+    // L'escalier de Belleville : six étages à monter, une fenêtre chaude (peint, abstrait).
+    const ix = 34, iy = 330, iw = w - 68, ih = 440;
+    const wall = g.createLinearGradient(0, iy, 0, iy + ih);
+    wall.addColorStop(0, '#3b3a45'); wall.addColorStop(1, '#6b5443');
+    g.fillStyle = wall; g.fillRect(ix, iy, iw, ih);
+    const win = g.createRadialGradient(w * 0.7, iy + 110, 6, w * 0.7, iy + 110, 120);
+    win.addColorStop(0, 'rgba(255,214,140,0.95)'); win.addColorStop(1, 'rgba(255,180,110,0)');
+    g.fillStyle = win; g.fillRect(ix, iy, iw, ih);
+    g.fillStyle = '#f2c987'; g.fillRect(w * 0.7 - 34, iy + 70, 68, 84); // la fenêtre
+    g.fillStyle = 'rgba(40,30,28,0.55)'; g.fillRect(w * 0.7 - 2, iy + 70, 4, 84); g.fillRect(w * 0.7 - 34, iy + 110, 68, 4);
+    g.fillStyle = 'rgba(28,24,26,0.85)';
+    for (let k = 0; k < 9; k++) g.fillRect(ix + 20 + k * 34, iy + ih - 40 - k * 30, 40, ih); // les marches qui montent
+    g.fillStyle = 'rgba(230,200,160,0.35)';
+    for (let k = 0; k < 9; k++) g.fillRect(ix + 20 + k * 34, iy + ih - 40 - k * 30, 40, 3);
+    // Texte : auteur, titre (gros : on le lit depuis le banc).
     g.fillStyle = '#1d1d1b'; g.textAlign = 'left';
-    g.font = serif(34); g.fillText('Romain Gary', 40, 92);
-    g.font = serif(50, 400); g.fillText('La promesse', 40, 172); g.fillText("de l'aube", 40, 228);
+    g.font = serif(40); g.fillText('Romain Gary', 40, 86);
+    g.font = serif(26, 400, true); g.fillText('(Émile Ajar)', 40, 124);
+    g.font = serif(66, 400); g.fillText('La vie', 40, 212); g.fillText('devant soi', 40, 284);
     // « folio » en bas, à gauche, discret.
     g.font = serif(30, 400, true); g.fillText('folio', 40, h - 44);
     g.strokeStyle = '#1d1d1b'; g.lineWidth = 2; g.beginPath(); g.moveTo(40, h - 34); g.lineTo(108, h - 34); g.stroke();
@@ -5413,14 +5416,14 @@ await bootYield();
   const back = cnv(540, 890, (g, w, h) => {
     g.fillStyle = '#f7f5ef'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#3a3936'; g.font = serif(21);
-    const lines = ['« Avec l\'amour maternel, la vie vous fait,', 'à l\'aube, une promesse qu\'elle ne', 'tient jamais. »', '', 'Romain Gary'];
+    const lines = ['« Il faut aimer. »', '', 'Romain Gary (Émile Ajar)', 'Prix Goncourt 1975'];
     lines.forEach((l, i) => g.fillText(l, 42, 140 + i * 34));
     g.fillStyle = '#d8d5cc'; g.fillRect(42, h - 150, 160, 80); // code-barres (bloc)
   });
   const spine = cnv(64, 890, (g, w, h) => {
     g.fillStyle = '#f7f5ef'; g.fillRect(0, 0, w, h);
     g.save(); g.translate(w / 2 + 9, 40); g.rotate(Math.PI / 2);
-    g.fillStyle = '#1d1d1b'; g.font = serif(26); g.fillText("Romain Gary   La promesse de l'aube", 0, 0);
+    g.fillStyle = '#1d1d1b'; g.font = serif(26); g.fillText('Romain Gary (Émile Ajar)   La vie devant soi', 0, 0);
     g.restore();
     g.font = serif(18, 400, true); g.fillStyle = '#1d1d1b'; g.save(); g.translate(w / 2 + 6, h - 90); g.rotate(Math.PI / 2); g.fillText('folio', 0, 0); g.restore();
   });
@@ -5431,10 +5434,11 @@ await bootYield();
   const pagesH = pages.clone(); pagesH.rotation = Math.PI / 2; pagesH.center.set(0.5, 0.5); pagesH.needsUpdate = true;
   const M = (map, r = 0.85) => new THREE.MeshStandardMaterial({ map, roughness: r });
   // Faces de la boîte : +x (tranche), −x (dos), +y (tête), −y (pied), +z (couverture), −z (4e).
-  const book = new THREE.Mesh(new RoundedBoxGeometry(W, Hb, Tk, 2, 0.0018), [M(pages, 0.95), M(spine), M(pagesH, 0.95), M(pagesH, 0.95), M(front, 0.6), M(back, 0.6)]);
-  book.rotation.set(-Math.PI / 2, 0, 0.35); // posé à plat, couverture vers le haut, un peu de biais
-  const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.05, 0.0008), new THREE.MeshStandardMaterial({ color: '#8c2f2a', roughness: 0.7 }));
-  ribbon.position.set(0.02, -Hb / 2 - 0.022, 0); book.add(ribbon);
+  const book = new THREE.Mesh(new RoundedBoxGeometry(W, Hb, Tk, 2, 0.0018 * BIG), [M(pages, 0.95), M(spine), M(pagesH, 0.95), M(pagesH, 0.95), M(front, 0.6), M(back, 0.6)]);
+  book.rotation.set(-Math.PI / 2, 0, Math.PI / 2 - 0.22); // à plat, le titre à l'endroit pour qui s'assoit face à Dondotto, un peu de biais
+  const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.006 * BIG, 0.05 * BIG, 0.0008 * BIG), new THREE.MeshStandardMaterial({ color: '#8c2f2a', roughness: 0.7 }));
+  ribbon.position.set(0.02 * BIG, -Hb / 2 - 0.022 * BIG, 0); book.add(ribbon);
+  book.userData.livre = 'La vie devant soi';
   book.castShadow = true; book.receiveShadow = true;
   GALLERY_BOOK.mesh = book; GALLERY_BOOK.Tk = Tk;
 }
