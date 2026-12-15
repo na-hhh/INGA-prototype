@@ -2240,12 +2240,40 @@ await bootYield();
 const sideCenter = (sideZ0 + sideZ1) / 2;
 await bootYield();
 const outerX = HALL.x + HALL.wallT / 2;
+// Les toiles des murs est et ouest sont enfoncées dans le mur : chacune dans
+// sa niche, creusée dans l'épaisseur du béton (comme les niches à vases de
+// l'entrée). Place et taille de chaque toile (partagées par le mur et
+// l'accrochage, voir hangPainting).
+const ART_NICHE = { depth: 0.28, margin: 0.16 };
+function artRect(o) {
+  const k = o.hauteur_m ? o.hauteur_m / (o.hauteur_cm / 100) : o.echelle ?? oeuvresData.echelle ?? 1;
+  const w = o.largeur_cm / 100 * k, h = o.hauteur_cm / 100 * k, d = (o.epaisseur_cm || 3.5) / 100 * Math.sqrt(k);
+  // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
+  // le bas de la toile reste à 45 cm du sol au moins.
+  const cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
+  return { w, h, d, cy, z: o.z, side: o.mur === 'ouest' ? -1 : 1 };
+}
 // Side walls, opened near the south corners for the two corridors.
 await bootYield();
 for (const sx of [-1, 1]) {
   const za = sideZ0, zb = CORR.z0, zc2 = CORR.z1, zd = sideZ1;
   box(HALL.wallT, wallH, zb - za, sx * outerX, wallY, (za + zb) / 2, hallConcrete);
-  box(HALL.wallT, wallH, zd - zc2, sx * outerX, wallY, (zc2 + zd) / 2, hallConcrete);
+  // Le pan nord du mur, découpé autour des niches des toiles.
+  {
+    const yb = wallY - wallH / 2, yt = wallY + wallH / 2, m = ART_NICHE.margin, ND = ART_NICHE.depth;
+    const holes = (oeuvresData.oeuvres || []).filter((o) => o.mur === (sx > 0 ? 'est' : 'ouest')).map(artRect)
+      .map((r) => ({ z0: r.z - r.w / 2 - m, z1: r.z + r.w / 2 + m, y0: r.cy - r.h / 2 - m, y1: r.cy + r.h / 2 + m })).sort((a, b) => a.z0 - b.z0);
+    let z = zc2;
+    for (const hl of holes) {
+      if (hl.z0 > z) box(HALL.wallT, wallH, hl.z0 - z, sx * outerX, wallY, (z + hl.z0) / 2, hallConcrete);
+      const zw = hl.z1 - hl.z0, zm = (hl.z0 + hl.z1) / 2;
+      box(HALL.wallT, hl.y0 - yb, zw, sx * outerX, (yb + hl.y0) / 2, zm, hallConcrete); // sous la niche
+      box(HALL.wallT, yt - hl.y1, zw, sx * outerX, (hl.y1 + yt) / 2, zm, hallConcrete); // au-dessus
+      box(HALL.wallT - ND, hl.y1 - hl.y0, zw, sx * (HALL.x + ND + (HALL.wallT - ND) / 2), (hl.y0 + hl.y1) / 2, zm, hallConcrete); // le fond
+      z = hl.z1;
+    }
+    if (zd > z) box(HALL.wallT, wallH, zd - z, sx * outerX, wallY, (z + zd) / 2, hallConcrete);
+  }
   // Sous l'ouverture du couloir, le mur reste plein jusqu'au sol : c'est la
   // paroi du canal (sans elle, on voyait le vide à travers l'eau, comme par
   // une plaque de verre).
@@ -4971,9 +4999,7 @@ const artLoads = []; // l'écran de chargement attend les œuvres
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
   // murs font 7,4 m de haut ; à taille réelle les toiles s'y perdaient).
-  const k = o.hauteur_m ? o.hauteur_m / (o.hauteur_cm / 100) : o.echelle ?? oeuvresData.echelle ?? 1;
-  const w = o.largeur_cm / 100 * k, h = o.hauteur_cm / 100 * k, d = (o.epaisseur_cm || 3.5) / 100 * Math.sqrt(k);
-  const side = o.mur === 'ouest' ? -1 : 1; // +1 : mur est (x > 0)
+  const { w, h, d, cy, side } = artRect(o); // (side +1 : mur est, x > 0)
   const geo = new THREE.BoxGeometry(w, h, d);
   // Tranches : une fine bande du bord de l'image étirée sur l'épaisseur.
   const uv = geo.attributes.uv, eu = Math.min(0.03, d / w), ev = Math.min(0.03, d / h);
@@ -5010,11 +5036,8 @@ function hangPainting(o) {
   if (!lite) artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1; mat.needsUpdate = true; }, undefined, () => {});
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, mat, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
-  // Accrochée à 1,5 cm du mur (l'ombre portée la décolle).
-  const x = side * (HALL.x - d / 2 - 0.015);
-  // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
-  // le bas de la toile reste à 45 cm du sol au moins.
-  const cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
+  // Accrochée au fond de sa niche, à 1,5 cm du béton (l'ombre portée la décolle).
+  const x = side * (HALL.x + ART_NICHE.depth - d / 2 - 0.015);
   mesh.position.set(x, cy, o.z);
   mesh.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
   scene.add(mesh);
@@ -8764,7 +8787,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, V3: THREE.Vector3, rayHits: (o, d) => Object.assign(new THREE.Raycaster(o, d.normalize(), 0, 12), { camera }).intersectObjects(scene.children, true).filter((h) => h.object.isMesh && h.object.visible && !(h.object.material && h.object.material.transparent)).map((h) => ({ name: h.object.name || h.object.geometry.type, isArt: artPieces.some((p) => p.mesh === h.object), x: h.point.x })), setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
