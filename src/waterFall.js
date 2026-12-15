@@ -48,7 +48,7 @@ function sheetMaterial(time) {
 }
 function foamMaterial(time) {
   if (_foamMat) return _foamMat;
-  const m = new THREE.MeshStandardMaterial({ color: '#e2e8e4', roughness: 0.9, transparent: true, depthWrite: false });
+  const m = new THREE.MeshStandardMaterial({ color: '#cdd6d2', roughness: 0.9, transparent: true, depthWrite: false });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uFallT = time;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vFoamUv;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvFoamUv = uv;');
@@ -63,7 +63,7 @@ function foamMaterial(time) {
         '  vec2 p = vFoamUv * 2.0 - 1.0; float r = length( p );',
         '  float n = fN( p * 4.0 + vec2( 0.0, -uFallT * 1.4 ) ) * 0.65 + fN( p * 9.0 + vec2( uFallT * 0.7, uFallT * 0.9 ) ) * 0.35;',
         '  float froth = smoothstep( 0.42, 0.78, n + 0.25 * ( 1.0 - r ) );',
-        '  diffuseColor.a *= froth * smoothstep( 1.0, 0.35, r ) * 0.6;',
+        '  diffuseColor.a *= froth * smoothstep( 1.0, 0.35, r ) * 0.22;',
         '}',
       ].join('\n'));
   };
@@ -81,12 +81,12 @@ export function createFall({ x, z, dir, width, top, bottom, time }) {
   // Au pied : où la nappe touche l'eau.
   const land = dir * V0 * Math.sqrt(2 * drop / G);
   const foam = new THREE.Mesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2), foamMaterial(time));
-  foam.scale.set(width * 0.7, 1, 0.26);
+  foam.scale.set(width * 0.6, 1, 0.2);
   foam.position.set(0, -drop + 0.004, land + dir * 0.12);
   foam.renderOrder = 2;
   grp.add(foam);
   // Les bulles : nées sous la chute, elles s'écartent en ralentissant et s'éteignent.
-  _bubbleMat ??= new THREE.MeshStandardMaterial({ color: '#f4f7f4', roughness: 0.3, transparent: true, opacity: 0.8 });
+  _bubbleMat ??= new THREE.MeshStandardMaterial({ color: '#e6ece9', roughness: 0.3, transparent: true, opacity: 0.55 });
   const N = 12, bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), _bubbleMat, N);
   bubbles.frustumCulled = false;
   const st = Array.from({ length: N }, (_, i) => ({ age: i / N * 1.6, life: 1.6, x: 0, z: 0, vx: 0, vz: 0, r: 0 }));

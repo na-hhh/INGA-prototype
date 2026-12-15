@@ -2244,7 +2244,7 @@ for (const sx of [-1, 1]) {
   // galets, ~35 cm d'eau). Il traverse le mur de la galerie pour rejoindre le
   // canal, et passe le seuil pour aller jusqu'au bassin de la salle.
   box(L + wt, 0.45, 0.12, xm + sx * wt / 2, -0.225, CORR.z0 + walkW + 0.06, hallConcrete); // margelle, jusqu'au lit
-  const sxa = HALL.x - 0.05, sxb = xb + wt, sL = sxb - sxa, sxm = sx * (sxa + sxb) / 2;
+  const sxa = HALL.x, sxb = xb + wt, sL = sxb - sxa, sxm = sx * (sxa + sxb) / 2; // (du bord du canal au mur de la salle : jamais d'eau en double)
   box(sL, 0.05, ST, sxm, -0.47, CORR.z1 - ST / 2, riverBedMat.box, false);
   CORR_STREAMS.push([sL, ST, sxm, CORR.z1 - ST / 2]); // l'eau, posée plus loin (matériau de l'eau)
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z0 - wt / 2, hallConcrete);
@@ -5143,8 +5143,9 @@ function buildRoom(R, opt) {
   // ouverte là où deux canaux se rejoignent : aucune boîte ne se chevauche.
   {
     const CB = -0.47, wallY0 = CB - 0.05, wallY1 = -0.02, wallH = wallY1 - wallY0, ym = (wallY0 + wallY1) / 2;
+    // (la rigole du couloir va jusqu'au mur d'entrée, seuil compris : le tracé
+    // de la salle commence exactement là, sans doubler l'eau)
     const chans = R.stream.channels.map((c) => c.slice());
-    if (sx > 0) chans[0][0] = near - T - 0.01; else chans[0][1] = near + T + 0.01; // sous le seuil de la porte
     chans.forEach((c, i) => {
       const [a0, a1, b0, b1] = c, w = a1 - a0, d = b1 - b0, xc = (a0 + a1) / 2, zc = (b0 + b1) / 2;
       box(w, 0.05, d, xc, CB - 0.025, zc, riverBedMat.box, false);
@@ -5894,7 +5895,7 @@ await bootYield();
     for (const sx of [-1, 1]) {
       const xa = outerX + HALL.wallT / 2 + 0.25, xb = outerX + HALL.wallT / 2 + CORR.len - 0.25;
       const zEdge = CORR.z1 - CORR.stream - 0.02; // bord de la margelle côté eau
-      band(sx * xa, zEdge, sx * xb, zEdge, 0, -1, { blocked: () => false, minW: 0.16, gain: 1.6, off: -0.02 });
+      band(sx * xa, zEdge, sx * xb, zEdge, 0, -1, { blocked: () => false, minW: 0.16, gain: 1.6, off: 0.02 }); // (2 cm en retrait de l'eau : jamais au-dessus)
     }
     if (gs.length) { const m = new THREE.Mesh(mergeGeometries(gs), hallMossMat); m.receiveShadow = true; scene.add(m); }
   }
@@ -5929,92 +5930,6 @@ await bootYield();
     // Collée au pilier : l'ombre du pilier la noircissait (biais d'ombre).
     skin.receiveShadow = false;
     scene.add(skin);
-  }
-  // La mousse gagne la galerie : des coussins plats, en relief, qui
-  // longent le bord intérieur des canaux (côté est et pied de la baie), par
-  // endroits, en laissant libres les plateformes des œuvres et les passages.
-  if (hallMossMat) {
-    const gs = [], c = new THREE.Color(), deep = new THREE.Color(1.35, 0.82, 0.48), bright = new THREE.Color(2.2, 1.3, 0.75);
-    const blocked = (x, z) => BRIDGE_DECKS.some(([a0, a1, b0, b1]) => x > a0 - 0.5 && x < a1 + 0.5 && z > b0 - 0.5 && z < b1 + 0.5)
-      || (z > CORR.z0 - 0.6 && z < CORR.z1 + 0.6 && Math.abs(x) > CHANNEL.ix1 - 1.2) // bouches des couloirs
-      || (Math.abs(x) < DOOR_HALF + 0.8 && z > CHANNEL.iz1 - 1.6) // la porte de la baie
-      || loungeHeight(x, z) > 0.01;
-    // Une bande continue le long d'un bord : sa largeur ondule (de rien à
-    // ~1,3 m là où la mousse prospère), son profil est un coussin bombé au
-    // bord fondu, granuleux. Les trous laissent le béton reparaître.
-    // opt : { blocked, minW, gain, off } — par défaut, la mousse « prend » par
-    // endroits (bords des canaux) ; minW > 0 donne une bande continue.
-    const band = (ax, az, bx, bz, nx, nz, opt = {}) => {
-      const blk = opt.blocked || blocked, minW = opt.minW ?? 0, gain = opt.gain ?? 3.4, off0 = opt.off ?? 0.1;
-      const L = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / L, tz = (bz - az) / L;
-      const NU = Math.ceil(L / 0.09), NV = 7, pos = [], col = [], uv = [], idx = [];
-      const width = (u) => { const x = ax + tx * u, z = az + tz * u; const g = rockFbm(x * 0.33 + 11, z * 0.33 + 3) * 0.75 + rockFbm(x * 1.1, z * 1.1 + 7) * 0.25; return blk(x + nx * 0.3, z + nz * 0.3) ? 0 : minW + Math.max(0, (g - 0.4) * gain); };
-      const W = []; for (let i = 0; i <= NU; i++) W.push(width(i * L / NU));
-      // (un léger lissage : pas de marches entre deux pas voisins)
-      const Ws = W.map((w, i) => (W[Math.max(0, i - 1)] + 2 * w + W[Math.min(NU, i + 1)]) / 4);
-      for (let i = 0; i <= NU; i++) {
-        const u = i * L / NU, w = Ws[i];
-        for (let j = 0; j <= NV; j++) {
-          const v = j / NV, off = off0 + v * w, x = ax + tx * u + nx * off, z = az + tz * u + nz * off;
-          const prof = Math.pow(Math.sin(Math.PI * Math.min(1, v * 1.15)), 0.7) * Math.min(1, w / 0.35);
-          const y = -0.01 + prof * (0.028 + 0.03 * rockFbm(x * 2.6, z * 2.6 + 9)) + 0.006 * (rockFbm(x * 9, z * 9) - 0.5) * prof;
-          pos.push(x, y, z); uv.push(x * 0.85, z * 0.85);
-          c.copy(deep).lerp(bright, rockFbm(x * 0.9, z * 0.9 + 17)).multiplyScalar(3.6 * (0.85 + 0.1 * prof));
-          col.push(c.r, c.g, c.b);
-        }
-        if (w > 0.08) MOSS_PADS.push([Math.min(ax + tx * u + nx * 0.1, ax + tx * u + nx * (0.1 + w)) - 0.05, Math.max(ax + tx * u + nx * 0.1, ax + tx * u + nx * (0.1 + w)) + 0.05, Math.min(az + tz * u + nz * 0.1, az + tz * u + nz * (0.1 + w)) - 0.05, Math.max(az + tz * u + nz * 0.1, az + tz * u + nz * (0.1 + w)) + 0.05]);
-      }
-      for (let i = 0; i < NU; i++) {
-        if (Ws[i] < 0.06 && Ws[i + 1] < 0.06) continue;
-        for (let j = 0; j < NV; j++) { const a = i * (NV + 1) + j, b = a + NV + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
-      }
-      if (!idx.length) return;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      g.setAttribute('moss', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(1), 1));
-      g.setIndex(idx); g.computeVertexNormals();
-      // (normales tournées vers le haut : l'ordre des sommets dépend du sens du bord)
-      { const n = g.attributes.normal; let up = 0; for (let i = 0; i < n.count; i++) up += n.getY(i); if (up < 0) { const ix = g.index.array; for (let k = 0; k < ix.length; k += 3) { const t = ix[k + 1]; ix[k + 1] = ix[k + 2]; ix[k + 2] = t; } g.computeVertexNormals(); } }
-      gs.push(g);
-    };
-    band(CHANNEL.ix1, CHANNEL.iz0 + 0.3, CHANNEL.ix1, CHANNEL.iz1 - 0.3, -1, 0); // bord est
-    band(0.6, CHANNEL.iz1, CHANNEL.ix1 - 0.3, CHANNEL.iz1, 0, -1); // pied de la baie (est)
-    band(LOUNGE.x0, CHANNEL.iz1, -0.6, CHANNEL.iz1, 0, -1); // pied de la baie (ouest)
-    band(3.2, CHANNEL.iz0, CHANNEL.ix1 - 0.3, CHANNEL.iz0, 0, 1); // bord sud, à l'est de l'entrée
-    if (gs.length) { const m = new THREE.Mesh(mergeGeometries(gs), hallMossMat); m.receiveShadow = true; scene.add(m); }
-  }
-  // La mousse gagne aussi la margelle des ruisseaux des couloirs : des
-  // coussins plats, par endroits, qui débordent un peu vers l'eau.
-  if (hallMossMat) {
-    const gs = [], c = new THREE.Color(), deep = new THREE.Color(1.35, 0.82, 0.48), bright = new THREE.Color(2.2, 1.3, 0.75);
-    const zc = CORR.z0 + (CORR.w - CORR.stream - 0.12) + 0.06;
-    for (const sx of [-1, 1]) {
-      const xa = outerX + HALL.wallT / 2 + 0.3, xb = xa + CORR.len - 0.6;
-      for (let x = xa; x < xb;) {
-        const len = 0.25 + Math.random() * 0.7;
-        if (Math.random() < 0.72) {
-          const g = new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2);
-          const w = 0.08 + Math.random() * 0.07, h = 0.018 + Math.random() * 0.03;
-          g.scale(len / 2, h, w).translate(sx * (x + len / 2), -0.004, zc + (Math.random() - 0.3) * 0.05);
-          const p = g.attributes.position, col = new Float32Array(p.count * 3), uv = new Float32Array(p.count * 2);
-          for (let i = 0; i < p.count; i++) {
-            p.setY(i, p.getY(i) + 0.006 * Math.sin(p.getX(i) * 41 + p.getZ(i) * 37));
-            c.copy(deep).lerp(bright, rockFbm(p.getX(i) * 2, p.getZ(i) * 2 + 9)).multiplyScalar(3.6 * 0.95);
-            col.set([c.r, c.g, c.b], i * 3); uv[i * 2] = p.getX(i) * 0.85; uv[i * 2 + 1] = p.getZ(i) * 0.85;
-          }
-          g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-          g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-          g.setAttribute('moss', new THREE.BufferAttribute(new Float32Array(p.count).fill(1), 1));
-          g.computeVertexNormals();
-          gs.push(g);
-        }
-        x += len + Math.random() * 0.5;
-      }
-    }
-    const m = new THREE.Mesh(mergeGeometries(gs), hallMossMat);
-    m.receiveShadow = true; scene.add(m);
   }
   await bootYield();
   const mossMesh = mossGeosAll.length ? new THREE.Mesh(mergeGeometries(mossGeosAll), mossMatF) : new THREE.Object3D();
@@ -8815,7 +8730,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { works, rooms: ROOMS, fish, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
