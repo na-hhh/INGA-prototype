@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SCAN_ROCKS, LIGHT_ROCKS, placeScanRocks } from './scanRocks.js';
-import { clump3D, canopyGeometry } from './leaves3d.js';
+import { clump3D } from './leaves3d.js';
 import { surfaceMapUrl } from '../plants/src/vines/scans.js';
 
 // ---- Bruit -------------------------------------------------------------------
@@ -501,23 +501,6 @@ function getKit(lite) {
       ].join('\n'));
   };
   cardMat.customProgramCacheKey = () => 'inga-isle-card-v1';
-  // La canopée des îles lointaines (leaves3d.js) : opaque, un grain de
-  // feuillage tiré de la position (deux octaves de bruit), les creux plus
-  // sombres (couleurs de sommets), l'air et la lumière des îles.
-  const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
-  canopyMat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, ambU);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCanW;').replace('#include <project_vertex>', 'vCanW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\n#include <project_vertex>');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', ['#include <common>', 'varying vec3 vCanW;', 'uniform vec3 uAmbSky, uAmbGround;', ATMO_GLSL,
-        'float cH( vec3 p ) { return fract( sin( dot( p, vec3( 127.1, 311.7, 74.7 ) ) ) * 43758.5453 ); }',
-        'float cN( vec3 p ) { vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );',
-        '  return mix( mix( mix( cH( i ), cH( i + vec3( 1, 0, 0 ) ), f.x ), mix( cH( i + vec3( 0, 1, 0 ) ), cH( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),',
-        '             mix( mix( cH( i + vec3( 0, 0, 1 ) ), cH( i + vec3( 1, 0, 1 ) ), f.x ), mix( cH( i + vec3( 0, 1, 1 ) ), cH( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z ); }'].join('\n'))
-      .replace('#include <color_fragment>', '#include <color_fragment>\n{ float n = cN( vCanW * 0.9 ) * 0.6 + cN( vCanW * 2.7 ) * 0.4; diffuseColor.rgb *= 0.55 + 0.65 * n; }')
-      .replace('#include <opaque_fragment>', ambientChunk(1.0));
-  };
-  canopyMat.customProgramCacheKey = () => 'inga-isle-canopy';
   // Hanging roots and moss beards: thin tapered strands that sway.
   const strandGeo = new THREE.CylinderGeometry(0.06, 0.018, 1, 4, 8, true).translate(0, -0.5, 0);
   strandGeo.deleteAttribute('uv');
@@ -623,7 +606,7 @@ function getKit(lite) {
   const bush = lite ? bushFar : clump3D('bush', 5, 0), bush2 = lite ? bushFar2 : clump3D('fern', 11, 0), nearBush = clump3D('bush', 3, 0), nearBush2 = clump3D('fern', 7, 0);
   const tree = lite ? treeFar : clump3D('tree', 8, 0), tree2 = lite ? treeFar2 : clump3D('palm', 13, 0);
   nightTint(fallMat, 'gl_FragColor = vec4( col, a * 0.9 );', 'gl_FragColor = vec4( col * uDayTint, a * 0.9 );');
-  KIT = { time, detailTex, ambU, makeRockMat, cardMat, canopyMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, bush2, nearBush, nearBush2, tree, tree2, bushFar, bushFar2, treeFar, treeFar2 };
+  KIT = { time, detailTex, ambU, makeRockMat, cardMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, bush2, nearBush, nearBush2, tree, tree2, bushFar, bushFar2, treeFar, treeFar2 };
   return KIT;
 }
 
@@ -1061,6 +1044,7 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       }
     }
     const mossC = new THREE.Color('#5d7a33'), rootC = new THREE.Color('#5a4c38');
+    const hangQ = group.quaternion.clone().invert(); // la pesanteur : vers le bas du monde
     const tries = Math.round(sideCount * (isGallery ? 0.03 : 0.025 / farK) * (lite ? 0.75 : 1) * Math.max(P.beards, P.roots));
     for (let n = 0; n < tries; n++) {
       const v = n0 + Math.floor(rnd() * sideCount);
@@ -1071,31 +1055,18 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       const isBeard = rim || t < 0.35;
       if (rnd() * Math.max(P.beards, P.roots) > (isBeard ? P.beards : P.roots)) continue;
       if (isGallery && pos.getZ(v) > G.northEdge - 3 && Math.abs(pos.getX(v)) < G.terraceHalfW + 2 && pos.getY(v) > GI.y - 6) continue; // terrace view stays clear
-      const L = (rim ? 2 + rnd() * 9 : 2 + Math.pow(rnd(), 1.5) * 18) * Math.max(0.6, scale) * (isBeard ? P.beardLength : P.rootLength);
-      const w = (0.8 + rnd() * 1.4) * (isGallery ? 1 : 1.5);
-      M.compose(Pv.set(pos.getX(v), pos.getY(v) + 0.3, pos.getZ(v)), Qn.identity(), S.set(w, L, w));
+      // (des racines fines qui pendent, pas des perches : au plus ~14 m, minces)
+      const L = Math.min(14, (rim ? 2 + rnd() * 9 : 2 + Math.pow(rnd(), 1.5) * 18) * Math.max(0.6, scale) * (isBeard ? P.beardLength : P.rootLength));
+      const w = (0.5 + rnd() * 0.7) * (isBeard ? 1 : 0.55);
+      M.compose(Pv.set(pos.getX(v), pos.getY(v) + 0.3, pos.getZ(v)), hangQ, S.set(w, L, w)); // (à la verticale, même si l'île penche)
       strands.push([M.clone(), (isBeard ? mossC : rootC).clone().multiplyScalar(0.8 + rnd() * 0.5)]);
     }
-    // Proche : la jungle en volume (deux variantes alternées). Lointain (au-delà
-    // de FAR_VEG) : une canopée bosselée — plus aucune feuille vue du balcon.
+    // La jungle en volume (deux variantes alternées) ; au loin (au-delà de
+    // FAR_VEG), la version allégée des mêmes plantes. (La canopée lisse a été
+    // essayée : de près elle faisait une « grosse boule » sur les îles.)
     plants(group, kit.nearBush, kit.nearBush2, near, true);
-    if (far && !isGallery && P.jungle > 0.01) {
-      const topAt = (x, z) => {
-        const a = Math.atan2(z, x), sR = Math.hypot(x, z) / Rof(a);
-        if (sR > 0.97) return null;
-        const ring = Math.max(1, Math.min(ud.rings, Math.round(sR * ud.rings)));
-        return pos.getY(1 + (ring - 1) * ud.seg + ((Math.round((a / (Math.PI * 2)) * ud.seg) % ud.seg) + ud.seg) % ud.seg);
-      };
-      const cg = canopyGeometry({ samples: topAt, radius: Rm, seed: P.seed, bump: Math.min(1.3, Math.max(0.6, Rm / 20)) * P.bushSize });
-      cg.translate(ud.cx, 0, ud.cz);
-      const tint = leafTint().multiplyScalar(0.6), C = cg.attributes.color; // la teinte de l'île (une forêt profonde, pas un glaçage)
-      for (let i = 0; i < C.count; i++) C.setXYZ(i, C.getX(i) * tint.r, C.getY(i) * tint.g, C.getZ(i) * tint.b);
-      const cm = new THREE.Mesh(cg, kit.canopyMat); cm.name = 'canopée';
-      group.add(cm);
-    } else {
-      plants(group, kit.bush, kit.bush2, bushes, false);
-      plants(group, kit.tree, kit.tree2, trees, false);
-    }
+    if (far) plants(group, kit.bushFar, kit.bushFar2, bushes, false); else plants(group, kit.bush, kit.bush2, bushes, false);
+    if (far) plants(group, kit.treeFar, kit.treeFar2, trees, false); else plants(group, kit.tree, kit.tree2, trees, false);
     instGroup(group, kit.strandGeo, kit.strandMat, strands, false);
   }
   // ---- Roches scannées sur le dessus ----
@@ -1219,6 +1190,36 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
     for (let k = 0; k < n && cand.length; k++) out.push(cand[Math.floor(rnd() * cand.length)]);
     return out;
   }
+  // Un point (monde) est-il dans la roche d'une île ? On lit la VRAIE paroi :
+  // dans le repère de l'île, la rangée de sommets de flanc à cette hauteur et
+  // la colonne dans cette direction donnent le rayon réel de la roche
+  // (contreforts, ventre, inclinaison compris).
+  const _inv = new THREE.Matrix4(), _lp = new THREE.Vector3();
+  function inRock(it, p, margin = 0.6) {
+    const g = it.rock.geometry, ud = g.userData, pos = g.attributes.position;
+    if (!ud || !ud.rows || !ud.seg) return false;
+    _lp.copy(p).applyMatrix4(_inv.copy(it.rock.matrixWorld).invert());
+    const n0 = 1 + ud.rings * ud.seg, top = pos.getY(n0), bottom = pos.getY(n0 + (ud.rows - 1) * ud.seg);
+    if (_lp.y > top || _lp.y < bottom) return false;
+    const ang = Math.atan2(_lp.z - ud.cz, _lp.x - ud.cx), i = ((Math.round(ang / (Math.PI * 2) * ud.seg) % ud.seg) + ud.seg) % ud.seg;
+    let j = 0; while (j < ud.rows - 1 && pos.getY(n0 + (j + 1) * ud.seg + i) > _lp.y) j++;
+    const v = n0 + j * ud.seg + i, r = Math.hypot(pos.getX(v) - ud.cx, pos.getZ(v) - ud.cz);
+    return Math.hypot(_lp.x - ud.cx, _lp.z - ud.cz) < r - margin;
+  }
+  // Une liane ne traverse aucune île — pas même les siennes, au-delà de 1,5 m
+  // de son ancrage (les blocs empilés et les îlots suspendus sont si proches
+  // que la liane pouvait traverser la sienne).
+  const _cw = new THREE.Vector3();
+  function crossesOther(p, A, B, a, b, clear = 0) {
+    for (const it of items.values()) {
+      if (!it.rock || !it.Rm) continue;
+      if ((it === A && p.distanceTo(a) < 1.5) || (it === B && p.distanceTo(b) < 1.5)) continue;
+      _cw.setFromMatrixPosition(it.group.matrixWorld);
+      if (Math.hypot(p.x - _cw.x, p.z - _cw.z) > it.Rm * 1.8) continue; // (loin : inutile de regarder)
+      if (inRock(it, p, -clear)) return true;
+    }
+    return false;
+  }
   function buildLink(def) {
     const L = { ...LINK_DEFAULTS, ...def };
     const A = items.get(L.a), B = items.get(L.b);
@@ -1243,10 +1244,15 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       for (let s = 0; s <= 20; s++) {
         const u = s / 20;
         const p = a.clone().lerp(b, u);
-        p.y -= sag * 4 * u * (1 - u) * (1 + 0.15 * Math.sin(u * 9 + k));
+        // (la liane quitte la paroi presque à plat, puis s'affaisse : avec une
+        // parabole, elle plongeait d'emblée et rentrait dans la roche des colonnes)
+        p.y -= sag * 16 * u * u * (1 - u) * (1 - u) * (1 + 0.15 * Math.sin(u * 9 + k));
         pts.push(p);
       }
+      // Une liane ne traverse jamais une autre île (cylindre approché : rayon,
+      // du dessus au fond) : elle serait dans la roche.
       const curve = new THREE.CatmullRomCurve3(pts);
+      if (curve.getPoints(40).some((p) => crossesOther(p, A, B, a, b, L.thickness * 2.2))) continue; // (marge : les deux brins torsadés s'écartent de l'axe)
       const r = L.thickness * (0.7 + rnd() * 0.6);
       // Une vraie liane : deux brins torsadés l'un autour de l'autre.
       const turns = 2 + span / 14, ph0 = rnd() * 6.28, side = new THREE.Vector3(), up = new THREE.Vector3(), tg = new THREE.Vector3();

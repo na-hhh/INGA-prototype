@@ -47,22 +47,3 @@ for (const kind of Object.keys(BUDGET)) {
   });
 }
 
-// La canopée des îles lointaines : un volume bosselé posé sur le dessus.
-import { canopyGeometry } from '../src/leaves3d.js';
-const top = (x, z) => (Math.hypot(x, z) < 20 ? 2 + 0.05 * x : null); // un dessus en pente douce, rayon 20
-test('canopyGeometry suit le dessus (de 0,5 à 8 m au-dessus, à l\'intérieur)', () => {
-  const P = canopyGeometry({ samples: top, radius: 20, seed: 3 }).attributes.position;
-  assert.ok(P.count > 100);
-  for (let i = 0; i < P.count; i++) {
-    const x = P.getX(i), z = P.getZ(i);
-    if (Math.hypot(x, z) > 18) continue; // (le bord retombe sur la falaise)
-    const d = P.getY(i) - top(x, z);
-    assert.ok(d >= 0.5 && d <= 8, `sommet ${i} : ${d.toFixed(2)} m`);
-  }
-});
-test('canopyGeometry est bosselée (écart-type des hauteurs > 1 m)', () => {
-  const P = canopyGeometry({ samples: top, radius: 20, seed: 3 }).attributes.position, h = [];
-  for (let i = 0; i < P.count; i++) { const s = top(P.getX(i), P.getZ(i)); if (s !== null) h.push(P.getY(i) - s); }
-  const m = h.reduce((a, b) => a + b, 0) / h.length, sd = Math.sqrt(h.reduce((a, b) => a + (b - m) ** 2, 0) / h.length);
-  assert.ok(sd > 1, `écart-type ${sd.toFixed(2)}`);
-});
