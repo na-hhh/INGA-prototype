@@ -246,14 +246,17 @@ void main() {
       float tP = b - sqrt( disc );
       vec3 n = normalize( v * tP - C );
       vec3 sc = giantSurface( uGiantRot * n );
-      vec3 Lp = normalize( normalize( -C ) + vec3( 0.55, 0.4, 0.0 ) );
-      float lit = smoothstep( -0.4, 0.55, dot( n, Lp ) );
+      // Le VRAI soleil l'éclaire : un côté nuit, un terminateur doux ; le bord
+      // s'assombrit (limb darkening) ; un fin liseré d'atmosphère côté éclairé.
+      vec3 Lp = normalize( uSun );
+      float lit = smoothstep( -0.1, 0.3, dot( n, Lp ) );
+      float limb = pow( max( dot( n, -v ), 0.0 ), 0.35 );
       float rim = pow( 1.0 - max( dot( n, -v ), 0.0 ), 3.0 );
-      vec3 pc = sc * ( lit * 1.2 + 0.1 ) + vec3( 1.0, 0.86, 0.6 ) * rim * 0.45 * ( 0.4 + 0.6 * lit ); // liseré chaud
+      vec3 pc = sc * ( lit * 1.2 * limb + 0.035 ) + vec3( 1.0, 0.86, 0.6 ) * rim * 0.4 * lit; // liseré chaud
       // La nuit aussi elle éclaire le ciel (comme sur les références) : un
       // peu moins tamisée que les autres.
       pc *= mix( 0.2, 0.85, uDay );
-      pc = mix( pc, col, 0.16 * uDay ); // un peu d'air devant elle, le jour
+      pc = mix( pc, col, ( 0.18 + 0.35 * ( 1.0 - smoothstep( 0.0, 0.45, v.y ) ) ) * uDay ); // de jour, l'air devant elle (plus épais vers l'horizon)
       float pa = smoothstep( 0.0, max( fwidth( disc ) * 1.5, 1e-6 ), disc );
       float haze = mix( 0.95, 0.8, uDay ) * smoothstep( -0.22, 0.06, v.y );
       col = mix( col, pc, pa * haze );
@@ -284,18 +287,20 @@ void main() {
       // trois quarts éclairée (jamais sa face nocturne noire sur le ciel noir).
       // Presque de face : un croissant d'ombre fin sur le bord seulement (sinon
       // la planète paraissait coupée en deux).
-      vec3 Lp = normalize( normalize( -C ) + vec3( -0.22, 0.2, 0.0 ) );
+      // (le vrai soleil, comme pour la géante)
+      vec3 Lp = normalize( uSun );
       float ndl = dot( n, Lp );
-      float lit = smoothstep( -0.35, 0.4, ndl );
+      float lit = smoothstep( -0.1, 0.3, ndl );
+      float limb = pow( max( dot( n, -v ), 0.0 ), 0.35 );
       float rim = pow( 1.0 - max( dot( n, -v ), 0.0 ), 2.5 );
-      pc = band * ( lit * 1.35 + 0.06 ) + vec3( 0.95, 0.78, 0.55 ) * rim * 0.35 * ( 0.25 + 0.75 * lit );
+      pc = band * ( lit * 1.3 * limb + 0.035 ) + vec3( 0.95, 0.78, 0.55 ) * rim * 0.32 * lit;
       // La nuit, l'œil s'adapte (exposition plus forte) : on la tamise pour
       // garder ses bandes ocre et brunes au lieu d'un disque blanc.
       pc *= mix( 0.22, 1.0, uDay );
       // Palette commune des trois planètes : voilées par le ciel qui est
       // devant elles (un peu de sa couleur), tons ocre adoucis.
       pc = mix( pc, mix( vec3( dot( pc, vec3( 0.3, 0.55, 0.15 ) ) ), pc, 0.8 ), 0.6 );
-      pc = mix( pc, col, 0.22 );
+      pc = mix( pc, col, 0.22 + 0.3 * ( 1.0 - smoothstep( 0.0, 0.45, v.y ) ) * uDay );
       pa = smoothstep( 0.0, max( fwidth( disc ) * 1.5, 1e-6 ), disc );
     }
     // Anneau dans le plan équatorial ; devant ou derrière la planète.
@@ -326,7 +331,7 @@ void main() {
     vec3 C = uNep * uNepD; float R = uNepR;
     vec3 Cn = normalize( C );
     float b = dot( v, C ), disc = b * b - ( dot( C, C ) - R * R );
-    vec3 Lp = normalize( -Cn + vec3( -0.55, 0.32, 0.0 ) );
+    vec3 Lp = normalize( uSun ); // le vrai soleil
     float haze = mix( 1.0, 0.72, uDay ) * smoothstep( -0.3, 0.12, v.y );
     // Halo d'atmosphère autour du disque (lumière diffusée sur le bord).
     float ang = acos( clamp( dot( v, Cn ), -1.0, 1.0 ) ), rad = asin( R / uNepD );
@@ -344,9 +349,10 @@ void main() {
       vec3 n = normalize( v * t - C );
       vec3 sc = neptuneSurface( uNepRot * n );
       float ndl = dot( n, Lp );
-      float lit = smoothstep( -0.2, 0.45, ndl );
+      float lit = smoothstep( -0.1, 0.3, ndl );
+      float limb = pow( max( dot( n, -v ), 0.0 ), 0.35 );
       float rim = pow( 1.0 - max( dot( n, -v ), 0.0 ), 2.2 );
-      vec3 pc = sc * ( lit * 1.45 + 0.05 ) + vec3( 0.55, 0.72, 0.85 ) * rim * 0.45 * ( 0.3 + 0.7 * lit );
+      vec3 pc = sc * ( lit * 1.4 * limb + 0.035 ) + vec3( 0.55, 0.72, 0.85 ) * rim * 0.4 * lit;
       pc *= mix( 0.25, 1.0, uDay );
       pc = mix( pc, col, 0.22 );
       float pa = smoothstep( 0.0, max( fwidth( disc ) * 1.5, 1e-6 ), disc );
@@ -392,13 +398,13 @@ export function createCelestialSky({ dome, lite }) {
     uStarRot: { value: new THREE.Matrix3() },
     uMilky: { value: tex(lite ? '2k_stars_milky_way.jpg' : '4k_stars_milky_way.jpg') },
     uPlanet: { value: new THREE.Vector3(0, 0.4, 0.9) }, uRingN: { value: new THREE.Vector3(0, 1, 0) },
-    uPlanetR: { value: Math.sin(THREE.MathUtils.degToRad(12)) }, uPlanetOn: { value: 1 }, uDay: { value: 1 },
+    uPlanetR: { value: Math.sin(THREE.MathUtils.degToRad(8)) }, uPlanetOn: { value: 1 }, uDay: { value: 1 },
     uPlanetRot: { value: new THREE.Matrix3() },
     uNepMap: { value: tex('2k_neptune.jpg') },
     uBelt1: { value: new THREE.Vector3(0.18, 0.95, 0.25).normalize() }, uBelt2: { value: new THREE.Vector3(-0.3, 0.9, -0.12).normalize() },
-    uNep: { value: new THREE.Vector3() }, uNepD: { value: 0.85 }, uNepR: { value: 0.85 * Math.sin(THREE.MathUtils.degToRad(6)) }, uNepOn: { value: 1 },
+    uNep: { value: new THREE.Vector3() }, uNepD: { value: 0.85 }, uNepR: { value: 0.85 * Math.sin(THREE.MathUtils.degToRad(3.2)) }, uNepOn: { value: 1 },
     uNepRot: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-0.25, 0.4, 0.18))) },
-    uGiant: { value: new THREE.Vector3() }, uGiantR: { value: Math.sin(THREE.MathUtils.degToRad(50)) }, uGiantOn: { value: 1 },
+    uGiant: { value: new THREE.Vector3() }, uGiantR: { value: Math.sin(THREE.MathUtils.degToRad(34)) }, uGiantOn: { value: 1 },
     uGiantRot: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.22, 0.0, -0.18))) },
     uNightTint: { value: new THREE.Vector3(1, 1, 1) },
     uMetH0: { value: new THREE.Vector3(0, 1, 0) }, uMetT0: { value: new THREE.Vector3(0, 1, 0) }, uMetH1: { value: new THREE.Vector3(0, 1, 0) }, uMetT1: { value: new THREE.Vector3(0, 1, 0) }, uMetI: { value: new THREE.Vector2() },
@@ -491,14 +497,16 @@ export function createCelestialSky({ dome, lite }) {
       moon.position.copy(st.moonDir).multiplyScalar(R);
       moonU.uDay.value = st.day;
       U.uPlanetOn.value = flags.planet ? 1 : 0;
-      // Trois planètes bien espacées, vues du balcon (vers +z ; +x à gauche) :
-      // la bleue à gauche, Jupiter haut au milieu, la géante pâle à droite,
-      // posée sur l'horizon. Elles dérivent à peine au fil du jour.
+      // Trois planètes, jamais pile dans l'axe du balcon (vers +z ; +x à
+      // gauche) : la géante sort de l'horizon de biais, à gauche, en partie
+      // sous l'horizon (derrière les îles lointaines) ; Jupiter, plus petite,
+      // haut à droite ; la bleue, petite et discrète, loin sur le côté.
+      // Elles dérivent à peine au fil du jour.
       const drift = Math.sin(st.starAngle) * 0.06;
       // (chaque nuit, les planètes ne sont pas tout à fait au même endroit)
-      dirAt(U.uPlanet.value, 16 + drift * 20 + night.az[0], 31 + night.el[0]);
-      dirAt(U.uNep.value, 55 + drift * 30 + night.az[1], 20 + night.el[1]);
-      dirAt(U.uGiant.value, -48 + drift * 10 + night.az[2] * 0.5, -2 + Math.max(-2, night.el[2] * 0.4));
+      dirAt(U.uPlanet.value, -38 + drift * 20 + night.az[0], 38 + night.el[0]);
+      dirAt(U.uNep.value, 115 + drift * 30 + night.az[1], 14 + night.el[1]);
+      dirAt(U.uGiant.value, 62 + drift * 10 + night.az[2] * 0.5, -7 + Math.max(-2, night.el[2] * 0.4));
       U.uNepOn.value = U.uGiantOn.value = flags.planet ? 1 : 0;
       U.uDay.value = st.day;
     },
