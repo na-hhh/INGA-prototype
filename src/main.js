@@ -6706,7 +6706,7 @@ function hallSurfaces() {
 }
 await bootYield();
 const hallWorld = makeWorld({
-  title: 'GALERIE', fileName: 'world-hall', storageKey: 'ingaWorld:hall:piliers', camSpeed: 18,
+  title: 'GALERIE', fileName: 'world-hall', storageKey: 'ingaWorld:hall:pandora', camSpeed: 18,
   isles, props: hallProps, propsRoot: hallPropsRoot, presets: islePresets, surfaces: hallSurfaces,
   defaultDoc: () => ({ version: 1, isles: defaultHallDoc(), props: [], atmos: { ...ATMOS_DEFAULTS } }),
   atmos: {

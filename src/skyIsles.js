@@ -259,12 +259,12 @@ export const ISLE_SCHEMA = [
   ] },
 ];
 export const ISLE_DEFAULTS = {
-  name: 'Île', x: 0, y: 0, z: 0, rotY: 0,
+  name: 'Île', x: 0, y: 0, z: 0, rotY: 0, lean: 0, leanDir: 0,
   radius: 20, depth: 60, ellipse: 1, outline: 0.5, taper: 2.1, belly: 0.78, tipShift: 0.3, pendants: 1, dome: 0.14, hills: 0.12, peaks: 0, steps: 0, seed: 1,
   buttress: 1, flutes: 1, ledges: 1, ledgeSpacing: 6, columns: 1, detail: 1,
   strataScale: 26, strataTilt: 0.05, rockTint: '#ffffff', rockBright: 1, relief: 1, greyFrom: 0.3, greyAmount: 0.85, moss: 1, mossRuns: 1,
-  jungle: 1, bushSize: 1, bushTall: 1, overhang: 1, trees: 0.06, treeSize: 1, leafHue: 0.25, leafSat: 0.32, leafLight: 0.43, leafVar: 1,
-  cliffClumps: 1, beards: 1, beardLength: 1, roots: 1, rootLength: 1,
+  jungle: 1, bushSize: 1, bushTall: 1, overhang: 0, trees: 0.06, treeSize: 1, leafHue: 0.25, leafSat: 0.32, leafLight: 0.43, leafVar: 1,
+  cliffClumps: 0, beards: 1, // (Pandora : rien sur les parois ni dans le vide) beardLength: 1, roots: 1, rootLength: 1,
   scans: 5, scanSize: 1, scanBig: 0.4, scanRim: 0.35, scanSink: 0.22, scanSeed: 1,
   fall: false, fallAngle: 0, fallWidth: 4, fallLength: 110, mist: 0, bob: 0, bobSpeed: 0.15,
 };
@@ -1057,7 +1057,8 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
         seg, rings: Math.max(4, Math.round(seg / (P.peaks > 0.01 ? 4 : 9))), rows: Math.round(Math.max(12, Math.min(140, P.depth * 0.8 * fine))),
       }, P);
       group.position.set(P.x, P.y, P.z);
-      group.rotation.y = P.rotY;
+      // (l'île penche un peu : son axe s'incline de lean radians vers leanDir)
+      group.rotation.set((P.lean || 0) * Math.cos(P.leanDir || 0), P.rotY, (P.lean || 0) * Math.sin(P.leanDir || 0));
     }
     const rock = new THREE.Mesh(geo, mat);
     rock.receiveShadow = isGallery;
@@ -1348,11 +1349,9 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       const tufts = Math.round(span / (lite ? 4 : 2.2));
       for (let q = 0; q < tufts; q++) {
         const u = 0.04 + rnd() * 0.92, p = curve.getPoint(u);
-        if (rnd() < 0.55 * L.moss) {
-          E.set(rnd(), rnd() * 6.28, rnd());
-          M.compose(Pv.set(p.x, p.y - r, p.z), Qn.setFromEuler(E), S.setScalar(0.5 + rnd() * 0.8 * Math.max(0.5, L.moss)));
-          bush.push([M.clone(), hue.setHSL(0.25 + (rnd() - 0.5) * 0.08, 0.32, 0.4).multiplyScalar(1.15).clone()]);
-        }
+        // (plus de touffes de feuilles sur les lianes : en plein ciel, elles
+        // faisaient des feuilles flottant autour des îles — Léandre. On garde
+        // les brins de mousse qui pendent.)
         if (rnd() < L.strands) {
           const len = 0.5 + Math.pow(rnd(), 1.6) * 5;
           M.compose(Pv.set(p.x, p.y, p.z), Qn.identity(), S.set(0.7, len, 0.7));
@@ -1748,23 +1747,25 @@ export function archipelagoDoc(seed = 7) {
 export function pillarsDoc(seed = 7) {
   const rnd = mulberry32(seed * 7919 + 3);
   const R = (a, b) => +(a + (b - a) * rnd()).toFixed(3);
-  // Végétation des références : pas de grands parasols, mais une jungle de
-  // petits arbres et d'arbustes partout, sur le dessus, les corniches et les
-  // flancs ; mousse dans les fissures ; lianes et racines qui pendent.
+  // Végétation façon Pandora (monts Alléluia) : la jungle SUR LE DESSUS, dense
+  // et variée d'une île à l'autre, les arbres jusqu'au bord ; parois nues
+  // (rien sur les falaises, rien qui déborde dans le vide) ; des barbes de
+  // mousse au bord et des racines qui pendent du dessous.
   const crown = () => ({
-    jungle: R(1.3, 1.9), bushSize: R(0.55, 0.85), bushTall: R(1.5, 2.1), trees: R(0.04, 0.1), treeSize: R(0.6, 0.95),
-    leafHue: R(0.23, 0.3), leafSat: R(0.3, 0.42), leafLight: R(0.32, 0.42), leafVar: R(1.0, 1.8),
-    overhang: R(1.5, 2.0), beards: R(3, 4.5), beardLength: R(2.4, 3.4), roots: R(2.4, 3.4), rootLength: R(2, 3),
-    cliffClumps: R(4, 6), moss: R(2.2, 2.8), mossRuns: R(2.2, 3), hills: R(0.03, 0.08), dome: R(0.03, 0.08),
+    jungle: R(0.7, 1.8), bushSize: R(0.8, 1.3), bushTall: R(1.1, 1.6), trees: R(0.1, 0.3), treeSize: R(0.8, 1.4),
+    leafHue: R(0.22, 0.31), leafSat: R(0.3, 0.45), leafLight: R(0.3, 0.42), leafVar: R(0.8, 1.6),
+    overhang: 0, beards: R(0.8, 1.6), beardLength: R(0.6, 1.2), roots: R(1.5, 2.5), rootLength: R(1.5, 2.5),
+    cliffClumps: 0, moss: R(1.6, 2.6), mossRuns: R(1.8, 3), hills: R(0.02, 0.06), dome: R(0.12, 0.35),
   });
   // Roche : calcaire pâle gris-rosé, fendu à la verticale (colonnes,
   // cannelures), à peine strié à l'horizontale.
   const pillar = (r, k = 1) => ({
-    radius: +r.toFixed(1), depth: +Math.min(170, r * R(4.5, 7.5) * k).toFixed(1),
-    taper: R(3.6, 5), belly: R(0.4, 0.6), tipShift: R(0.1, 0.5), outline: R(0.6, 0.9), ellipse: R(0.75, 1.25),
+    radius: +r.toFixed(1), depth: +Math.min(190, r * R(2.4, 4.4) * k).toFixed(1), // des colonnes : bien plus hautes que larges
+    taper: R(2.0, 3.2), belly: R(0.4, 0.7), tipShift: R(0.1, 0.5), outline: R(0.6, 0.9), ellipse: R(0.75, 1.25),
     ledges: R(0.5, 1.0), ledgeSpacing: R(6, 10), columns: R(2, 3), flutes: R(2, 2.8), buttress: R(0.8, 1.4),
     strataScale: R(7, 11), strataTilt: 0.02, greyFrom: 0, greyAmount: R(0.7, 0.9), rockTint: '#f1ece6', rockBright: R(1.05, 1.2), ...crown(),
-    peaks: R(1.0, 2.1), hills: R(0.15, 0.35), steps: R(0.6, 1.1), pendants: R(1.5, 2.5), // une montagne, pas un plateau ; pointe déchiquetée
+    peaks: 0, steps: R(0.6, 1.1), pendants: R(1.5, 2.5), // pas de pics : le sommet est un dôme de jungle
+    lean: R(0, 0.12), leanDir: R(0, Math.PI * 2), // chaque colonne penche un peu, à sa façon
     bob: R(0.5, 1.3), bobSpeed: R(0.07, 0.14), // flotte : monte, descend, se balance un peu
   });
   const islands = [{ id: 'galerie', kind: 'gallery', name: 'Île de la galerie', depth: 118, fall: true, fallAngle: 18, fallWidth: 2.6, fallLength: 95 }];
@@ -1788,7 +1789,7 @@ export function pillarsDoc(seed = 7) {
     return Object.assign(it, { fall: true, fallAngle: Math.round(deg), fallWidth: R(2.5, 5), fallLength: Math.round(R(90, 150)) });
   };
   // Deux grands piliers qui cadrent la vue du balcon (gauche et droite).
-  const L = fall(add(R(-75, -55), R(10, 30), R(85, 110), pillar(R(20, 26), 1.1)));
+  const L = fall(add(R(-75, -55), R(10, 30), R(85, 110), pillar(R(24, 30), 1.1)));
   const Rt = fall(add(R(55, 80), R(15, 40), R(110, 140), pillar(R(22, 28), 1.1)));
   // Le champ : surtout devant (vers +z), de plus en plus loin et petit.
   for (let tries = 0; n < 30 && tries < 900; tries++) {
@@ -1796,10 +1797,9 @@ export function pillarsDoc(seed = 7) {
     const a = front ? Math.PI / 2 + R(-1.15, 1.15) : rnd() * Math.PI * 2;
     const dist = R(110, 520);
     const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
-    const r = R(7, 20) * (1.15 - 0.45 * (dist - 110) / 410);
+    const r = R(5, 30) * (1.1 - 0.4 * (dist - 110) / 410); // des rochers aux géantes
     if (!free(x, z, r, 10)) continue;
-    const it = add(x, R(-35, 45), z, pillar(r));
-    if (front && dist < 300 && rnd() < 0.45) fall(it);
+    add(x, R(-35, 45), z, pillar(r));
   }
   // Lianes entre piliers voisins (pendantes, chargées de mousse et de
   // filaments), comme des ponts de racines.
@@ -1820,7 +1820,7 @@ export function pillarsDoc(seed = 7) {
       const x = B.x + Math.cos(a) * d, z = B.z + Math.sin(a) * d;
       if (!free(x, z, rs, 3)) continue;
       sm++;
-      const it = add(x, B.y - R(8, 45), z, { ...pillar(rs, 0.5), peaks: R(0.6, 1.4), trees: R(0.12, 0.3), treeSize: R(0.45, 0.75) }, 's');
+      const it = add(x, B.y - R(8, 45), z, { ...pillar(rs, 0.8), trees: R(0.12, 0.3), treeSize: R(0.45, 0.75) }, 's');
       links.push({ id: 'h' + n, a: B.id, b: it.id, count: 3 + Math.floor(rnd() * 3), sag: R(0.12, 0.32), thickness: R(0.18, 0.42), spread: R(0.4, 0.9), anchorDepth: R(0.0, 0.25), moss: R(1.4, 2.8), strands: R(2, 3), seed: 900 + n });
       // Une seconde grande voisine, si elle est assez proche.
       const other = P.find((q) => q !== B && Math.hypot(q.x - x, q.z - z) < q.r + 45);
@@ -1835,7 +1835,7 @@ export function pillarsDoc(seed = 7) {
     let x = B.x + Math.cos(a) * (B.radius + 6), z = B.z + Math.sin(a) * (B.radius + 6), y = B.y - R(10, 25);
     for (let k = 0; k < 6; k++) {
       const r = R(2.2, 4.2) * (1 - k * 0.08);
-      const it = add(x, y, z, { ...pillar(r, 0.3), depth: +(r * R(1.4, 2.0)).toFixed(1), taper: R(1.6, 2.2), belly: R(0.8, 1.1), trees: R(0.15, 0.35), treeSize: R(0.45, 0.7), jungle: R(1.2, 1.8), peaks: R(0.3, 0.7) }, 'b');
+      const it = add(x, y, z, { ...pillar(r, 0.3), depth: +(r * R(1.4, 2.0)).toFixed(1), taper: R(1.6, 2.2), belly: R(0.8, 1.1), trees: R(0.15, 0.35), treeSize: R(0.45, 0.7), jungle: R(1.0, 1.5) }, 'b');
       links.push({ id: 'r' + n, a: prev.id, b: it.id, count: 3 + Math.floor(rnd() * 3), sag: R(0.05, 0.18), thickness: R(0.25, 0.55), spread: R(0.3, 0.8), anchorDepth: R(0.2, 0.6), moss: R(1.5, 2.8), strands: R(2, 3), seed: 500 + n });
       prev = it;
       a += side * R(0.35, 0.6);
@@ -1848,7 +1848,14 @@ export function pillarsDoc(seed = 7) {
     const x = Math.cos(a) * dist, z = Math.sin(a) * dist, r = R(4, 9);
     if (!free(x, z, r, 6)) continue;
     k++;
-    add(x, R(55, 120), z, { ...pillar(r, 0.55), trees: R(0.15, 0.3), peaks: R(0.6, 1.3) });
+    add(x, R(55, 120), z, { ...pillar(r, 0.7), trees: R(0.15, 0.3) });
+  }
+  // Les cascades : une île sur trois environ (les deux grandes qui cadrent le
+  // balcon en ont toujours une).
+  {
+    const cand = placed.filter((p) => p.def && p.def !== L && p.def !== Rt && p.def.radius >= 5).map((p) => [rnd(), p.def]).sort((u, v) => u[0] - v[0]);
+    const want = Math.max(0, Math.round(0.38 * (cand.length + 2)) - 2);
+    for (const [, d] of cand.slice(0, want)) fall(d);
   }
   return { islands, links, env: { cloudSeaY: -90, cloudCover: 0.62 } };
 }
