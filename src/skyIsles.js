@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SCAN_ROCKS, LIGHT_ROCKS, placeScanRocks } from './scanRocks.js';
+import { clump3D } from './leaves3d.js';
 import { surfaceMapUrl } from '../plants/src/vines/scans.js';
 
 // ---- Bruit -------------------------------------------------------------------
@@ -471,8 +472,9 @@ function getKit(lite) {
         '  diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).g * ( 1.0 + mip * 0.28 );',
         '}',
       ].join('\n'))
-      // pas d'inversion de la normale au dos : la plante s'éclaire comme un volume
-      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize( vNormal ); nonPerturbedNormal = normal;')
+      // de vraies feuilles en volume : la normale se retourne au revers (Three.js),
+      // et le revers est plus sombre que le dessus satiné
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\ndiffuseColor.rgb *= gl_FrontFacing ? 1.0 : 0.72;')
       .replace('#include <opaque_fragment>', [
         '{',
         '  vec3 vdS = inverseTransformDirection( normalize( -vViewPosition ), viewMatrix );',
@@ -581,156 +583,19 @@ function getKit(lite) {
   // de FAR_VEG mètres) : les anciennes mottes de 20 triangles — une plante y
   // fait une dizaine de pixels, mais il y en a des dizaines de milliers.
   // (téléphones : les versions allégées dès la distance moyenne)
-  const bushFar = tropBushGeometry(5, 0, true), bushFar2 = tropBushGeometry(11, 1, true), treeFar = tropTreeGeometry(8, 0, true), treeFar2 = tropTreeGeometry(13, 1, true);
-  const bush = lite ? bushFar : tropBushGeometry(5, 0), bush2 = lite ? bushFar2 : tropBushGeometry(11, 1), nearBush = tropBushGeometry(3, 0), nearBush2 = tropBushGeometry(7, 1);
-  const tree = lite ? treeFar : tropTreeGeometry(8, 0), tree2 = lite ? treeFar2 : tropTreeGeometry(13, 1);
+  // La végétation en VOLUME (leaves3d.js) : touffes de larges feuilles et
+  // fougères, arbres à branches et palmiers ; lod 1 (moins de feuilles) au
+  // loin et sur les petites machines.
+  const bushFar = clump3D('bush', 5, 1), bushFar2 = clump3D('fern', 11, 1), treeFar = clump3D('tree', 8, 1), treeFar2 = clump3D('palm', 13, 1);
+  const bush = lite ? bushFar : clump3D('bush', 5, 0), bush2 = lite ? bushFar2 : clump3D('fern', 11, 0), nearBush = clump3D('bush', 3, 0), nearBush2 = clump3D('fern', 7, 0);
+  const tree = lite ? treeFar : clump3D('tree', 8, 0), tree2 = lite ? treeFar2 : clump3D('palm', 13, 0);
   nightTint(fallMat, 'gl_FragColor = vec4( col, a * 0.9 );', 'gl_FragColor = vec4( col * uDayTint, a * 0.9 );');
   KIT = { time, detailTex, ambU, makeRockMat, cardMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, bush2, nearBush, nearBush2, tree, tree2, bushFar, bushFar2, treeFar, treeFar2 };
   return KIT;
 }
 
-// ---- Végétation tropicale : cartes de feuilles ----
-// Plus de boules : de VRAIES feuilles (Poly Haven island_tree_02, CC0),
-// recomposées hors ligne en un atlas de quatre cartes (feuillage_*.jpg) :
-//   FROND  (haut gauche)  fronde pennée — bananier sauvage, fougère arborescente
-//   ROSETTE (haut droite) couronne de feuilles larges vue de dessus
-//   CURTAIN (bas gauche)  rideau de feuilles qui pendent d'un rameau
-//   TUFT   (bas droite)   touffe de sous-bois en éventail
-// Chaque plante est un petit bouquet de cartes courbées (découpe alpha) :
-// une silhouette déchiquetée, des feuilles qui retombent, ~20 à 40
-// triangles — moins que les anciennes boules.
-const CELL = { FROND: [0, 0.5], ROSETTE: [0.5, 0.5], CURTAIN: [0, 0], TUFT: [0.5, 0] };
-const _cv = new THREE.Vector3(), _cs = new THREE.Vector3();
-// Une carte : base (b), axe de la longueur (ax, normalisé), côté (sd,
-// normalisé), longueur L, largeur W, retombée (droop, vers le bas, au carré
-// de la longueur). Normales « bombées » depuis le centre de la plante (cen) :
-// l'ensemble s'éclaire comme un volume et non comme des plans.
-function leafCard(cell, b, ax, sd, L, W, droop, cen, segs = 3, hang = false) {
-  const [u0, v0] = CELL[cell];
-  const n = (segs + 1) * 2, pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), idx = [];
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    // la fronde s'élargit au milieu (les folioles y sont plus longues)
-    const w = W * (cell === 'FROND' ? 0.55 + 0.45 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.95) : 1);
-    for (let s = 0; s < 2; s++) {
-      const k = i * 2 + s, sg = s ? 0.5 : -0.5;
-      _cv.set(b[0] + ax[0] * L * t + sd[0] * w * sg, b[1] + ax[1] * L * t + sd[1] * w * sg - droop * t * t, b[2] + ax[2] * L * t + sd[2] * w * sg);
-      pos.set([_cv.x, _cv.y, _cv.z], k * 3);
-      uv.set([u0 + (s ? 0.5 : 0), hang ? v0 + 0.5 - t * 0.5 : v0 + t * 0.5], k * 2);
-      _cs.set(_cv.x - cen[0], (_cv.y - cen[1]) * 0.7, _cv.z - cen[2]).normalize();
-      _cs.y += 0.75; _cs.normalize();
-      nor.set([_cs.x, _cs.y, _cs.z], k * 3);
-      const c = 0.5 + 0.55 * Math.min(1, Math.max(0, (_cv.y - cen[1] + 0.35) / 0.8));
-      col.set([c, c, c], k * 3);
-    }
-    if (i < segs) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.setIndex(idx);
-  return g;
-}
-const dirA = (a, up) => { const c = Math.cos(up); return [Math.cos(a) * c, Math.sin(up), Math.sin(a) * c]; };
-const sideA = (a) => [-Math.sin(a), 0, Math.cos(a)];
-// Buisson tropical (unité : ~0,6 de haut, ~0,7 de rayon). kind 0 : touffe
-// de larges feuilles ; kind 1 : fougère (frondes en couronne qui retombent).
-function tropBushGeometry(seed, kind = 0, lod = false) {
-  const rnd = mulberry32(seed), parts = [], cen = [0, 0.12, 0];
-  // Au cœur : deux touffes de larges feuilles (kind 0) ou une seule (fougère).
-  const nT = kind ? 1 : 2;
-  for (let i = 0; i < nT; i++) {
-    const a = (i / nT) * Math.PI + rnd() * 0.5 + Math.PI / 2;
-    parts.push(leafCard('TUFT', [0, -0.05, 0], dirA(a, 1.3 + (rnd() - 0.5) * 0.25), sideA(a + Math.PI / 2), 0.5 + rnd() * 0.15, 0.8, 0, cen, 1));
-  }
-  // En éventail : des frondes de longueurs inégales, dressées ou couchées,
-  // qui retombent — une silhouette déchiquetée, jamais ronde.
-  const nF = lod ? 5 : kind ? 9 : 7;
-  for (let i = 0; i < nF; i++) {
-    const a = (i / nF) * Math.PI * 2 + (rnd() - 0.5) * 0.7, up = 0.25 + rnd() * (kind ? 0.75 : 0.9);
-    const L = ((kind ? 0.6 : 0.5) + rnd() * 0.45) * 1.2;
-    parts.push(leafCard('FROND', [Math.cos(a) * 0.05, 0.0, Math.sin(a) * 0.05], dirA(a, up), sideA(a), L, (kind ? 0.42 : 0.55) * (lod ? 1.6 : 1), L * (0.25 + rnd() * 0.3), cen, lod ? 1 : 3));
-  }
-  // Le chapeau : deux couronnes de feuilles (case ROSETTE, presque pleine)
-  // croisées et franchement dressées (40–52°) — de loin, le buisson se
-  // remplit au lieu de montrer des frondes isolées ; jamais à plat, sinon de
-  // profil elles se lisent comme des assiettes (4 triangles).
-  for (let i = 0; i < 2; i++) {
-    const a = rnd() * 6.28 + i * Math.PI / 2, ax = dirA(a, 0.7 + rnd() * 0.2), S = (kind ? 0.8 : 0.95) * (lod ? 1.15 : 1);
-    const b = [-ax[0] * S * 0.5, 0.12 + i * 0.1 - ax[1] * S * 0.5, -ax[2] * S * 0.5];
-    parts.push(leafCard('ROSETTE', b, ax, sideA(a), S, S, 0.08, cen, 1));
-  }
-  // quelques feuilles qui pendent (au bord d'une falaise, elles débordent)
-  for (let i = 0; i < (lod ? 1 : 2); i++) {
-    const a = rnd() * 6.28;
-    parts.push(leafCard('CURTAIN', [Math.cos(a) * 0.3, 0.12, Math.sin(a) * 0.3], [0, -1, 0], sideA(a), 0.35 + rnd() * 0.15, 0.45, 0, cen, 1, true));
-  }
-  const g = mergeGeometries(parts);
-  g.computeBoundingSphere();
-  return g;
-}
-// Arbre tropical (unité : 1 de haut). kind 0 : grand arbre de canopée —
-// branches qui s'écartent en haut du tronc, au bout de chacune un bouquet de
-// frondes qui s'étalent et retombent, des rideaux de feuilles qui pendent ;
-// kind 1 : palmier-fougère (stipe fin et courbe, couronne de frondes).
-function tropTreeGeometry(seed, kind = 0, lod = false) {
-  const rnd = mulberry32(seed), parts = [];
-  const col = (g, v) => g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(v), 3));
-  const limb = (a, b, r0, r1, c = 0.3) => {
-    const cy = new THREE.CylinderGeometry(r0, r1, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), 5, 1);
-    cy.deleteAttribute('uv');
-    cy.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize()));
-    cy.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
-    cy.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cy.attributes.position.count * 2).fill(0.008), 2)); // (coin bas-gauche de l'atlas : la pastille d'écorce, opaque)
-    col(cy, c); parts.push(cy);
-  };
-  // Tronc : 4 segments qui se courbent (le stipe du palmier plus fin, plus haut).
-  let px = 0, py = 0, pz = 0, lean = kind ? 0.35 : 0.16, dA = rnd() * 6.28;
-  const pts = [[0, 0, 0]], top = kind ? 0.82 : 0.62;
-  for (let k = 0; k < 4; k++) {
-    const l = top / 4;
-    px += Math.cos(dA) * lean * l; pz += Math.sin(dA) * lean * l; py += l;
-    dA += (rnd() - 0.5) * 0.9; lean *= kind ? 1.15 : 0.85;
-    pts.push([px, py, pz]);
-  }
-  for (let k = 0; k < 4; k++) limb(pts[k], pts[k + 1], (kind ? 0.022 : 0.038) * (1 - k * 0.18), (kind ? 0.026 : 0.05) * (1 - k * 0.18) * (k ? 1 : 1.6));
-  const [cx, cy, cz] = pts[4];
-  if (kind) {
-    const cen = [cx, cy - 0.05, cz];
-    // couronne de frondes : quelques-unes dressées, la plupart arquées vers le bas
-    for (let i = 0; i < (lod ? 6 : 10); i++) {
-      const a = (i / 10) * Math.PI * 2 + rnd() * 0.4, up = 0.1 + rnd() * 0.7;
-      parts.push(leafCard('FROND', [cx, cy, cz], dirA(a, up), sideA(a), 0.38 + rnd() * 0.12, lod ? 0.32 : 0.24, 0.14 + rnd() * 0.1, cen, lod ? 1 : 3));
-    }
-  } else {
-    const cen = [cx, cy + 0.06, cz];
-    // 4 à 5 branches qui s'écartent ; au bout, un bouquet qui s'étale
-    const nb = lod ? 4 : 5 + (rnd() < 0.5 ? 1 : 0);
-    for (let b = 0; b < nb; b++) {
-      const a = (b / nb) * Math.PI * 2 + rnd() * 0.5, r = 0.16 + rnd() * 0.1, h = 0.08 + rnd() * 0.12;
-      const tip = [cx + Math.cos(a) * r, cy + h, cz + Math.sin(a) * r];
-      limb([cx, cy - 0.04, cz], tip, 0.012, 0.02, 0.28);
-      for (let i = 0; i < (lod ? 3 : 5); i++) {
-        const aa = a + (rnd() - 0.5) * 2.2, up = -0.05 + rnd() * 0.55, L = 0.2 + rnd() * 0.14;
-        parts.push(leafCard(rnd() < 0.7 ? 'FROND' : 'TUFT', tip, dirA(aa, up), sideA(aa), L * (lod ? 1.35 : 1.1), (0.26 + rnd() * 0.08) * (lod ? 1.45 : 1), L * 0.35, cen, lod ? 1 : 2));
-      }
-      // au bout de la branche, une couronne pleine qui ferme la canopée
-      { const ra = a + (rnd() - 0.5) * 0.8, rx = dirA(ra, 0.75), S = 0.34 * (lod ? 1.2 : 1);
-        parts.push(leafCard('ROSETTE', [tip[0] - rx[0] * S * 0.5, tip[1] + 0.03 - rx[1] * S * 0.5, tip[2] - rx[2] * S * 0.5], rx, sideA(ra), S, S, 0.04, cen, 1)); }
-      if (!lod && rnd() < 0.75) parts.push(leafCard('CURTAIN', [tip[0] + Math.cos(a) * 0.06, tip[1], tip[2] + Math.sin(a) * 0.06], [0, -1, 0], sideA(a), 0.2 + rnd() * 0.14, 0.24, 0, cen, 1, true));
-    }
-    // le sommet : un bouquet dressé
-    for (let i = 0; i < (lod ? 0 : 4); i++) {
-      const a = rnd() * 6.28;
-      parts.push(leafCard('FROND', [cx, cy + 0.1, cz], dirA(a, 0.6 + rnd() * 0.5), sideA(a), 0.2 + rnd() * 0.08, 0.18, 0.05, cen, 2));
-    }
-  }
-  const g = mergeGeometries(parts);
-  g.computeBoundingSphere();
-  return g;
-}
+// (Les anciennes cartes de feuilles — tropBushGeometry, tropTreeGeometry —
+// sont remplacées par la végétation en volume de leaves3d.js.)
 
 // ---- Générateur d'une île ----
 // Polar grid: a centre vertex, cap rings out to the rim, side rows down the

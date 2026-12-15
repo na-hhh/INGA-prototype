@@ -102,10 +102,10 @@ export function clump3D(kind, seed = 1, lod = 0) {
       addStem(p, q, 0.028 - k * 0.003, 0.025 - k * 0.003, 0.36);
       p = q; lean *= 1.25;
     }
-    const n = lod ? 5 : 10;
+    const n = lod ? 6 : 14;
     for (let i = 0; i < n; i++) {
-      const az = (i / n) * Math.PI * 2 + rnd() * 0.4, el = -0.1 + rnd() * 0.7;
-      leaf(p, az, el, { length: 0.36 + rnd() * 0.12, width: 0.2, fold: 0.4, arch: 0.12, droop: 0.2 + rnd() * 0.1, cell: 'FROND' });
+      const az = (i / n) * Math.PI * 2 + rnd() * 0.4, el = -0.15 + rnd() * 0.85;
+      leaf(p, az, el, { length: 0.48 + rnd() * 0.16, width: 0.26, fold: 0.45, arch: 0.14, droop: 0.24 + rnd() * 0.12, cell: 'FROND' });
     }
   } else { // tree
     let p = [0, 0, 0], lean = 0.15;
@@ -120,11 +120,16 @@ export function clump3D(kind, seed = 1, lod = 0) {
       const a = (b / nb) * Math.PI * 2 + rnd() * 0.6, r = 0.16 + rnd() * 0.1, h = 0.06 + rnd() * 0.14;
       const tip = [p[0] + Math.cos(a) * r, p[1] + h, p[2] + Math.sin(a) * r];
       addStem([p[0], p[1] - 0.04, p[2]], tip, 0.018, 0.012, 0.28);
-      const nl = lod ? 2 : 6;
+      const nl = lod ? 3 : 10;
       for (let i = 0; i < nl; i++) {
-        const az = a + (rnd() - 0.5) * 2.4, el = -0.05 + rnd() * 0.7;
-        leaf(tip, az, el, { length: 0.2 + rnd() * 0.1, width: 0.17 + rnd() * 0.05, fold: 0.6, arch: 0.05, droop: 0.06, cell: rnd() < 0.6 ? 'TUFT' : 'FROND' });
+        const az = a + (rnd() - 0.5) * 2.8, el = -0.1 + rnd() * 0.9;
+        leaf(tip, az, el, { length: 0.3 + rnd() * 0.14, width: 0.26 + rnd() * 0.06, fold: 0.6, arch: 0.06, droop: 0.08, cell: rnd() < 0.6 ? 'TUFT' : 'FROND' });
       }
+    }
+    // le sommet : un bouquet dressé qui ferme la couronne
+    for (let i = 0, nt = lod ? 2 : 8; i < nt; i++) {
+      const az = rnd() * 6.28, el = 0.5 + rnd() * 0.6;
+      leaf([p[0], p[1] + 0.12, p[2]], az, el, { length: 0.3 + rnd() * 0.12, width: 0.26, fold: 0.6, arch: 0.05, droop: 0.06, cell: 'TUFT' });
     }
   }
   const g = mergeGeometries(parts);
