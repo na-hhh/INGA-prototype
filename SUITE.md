@@ -34,7 +34,26 @@ miroir, antenne ; Claude 2 : le reste), puis Claude 2 seul.
 - Scripts de test (scratchpad de session, à recopier si besoin) : walk2,
   walkpool, bancs, ilot, eau, keys, cmp (captures), prof + phone2 (téléphone).
 
-À FAIRE (demandes de Léandre du 15) :
+Fait le 15 décembre :
+- Entrée : miroir galet (~2,4 × 1,7 m) sur le mur gauche au-dessus du
+  ruisseau, qui ne s'éteint plus de loin ; passage secret (porte de béton
+  entrouverte + dalle-pont) qui téléporte devant une œuvre au hasard, en zone 1.
+- Livre « La vie devant soi » (Romain Gary / Émile Ajar, Folio), agrandi.
+- Toiles des murs est/ouest dans des niches de 28 cm, plus petites.
+- Îles façon Pandora (spec : docs/superpowers/specs/2026-12-15-iles-planetes-design.md,
+  plan : docs/superpowers/plans/2026-12-15-iles.md) :
+  - colonnes hautes au sommet en dôme de jungle, sans pics, variées ;
+  - plus de feuilles sur les parois, dans le vide, ni sur les lianes ;
+  - végétation en volume (src/leaves3d.js : feuilles pliées, vraies tiges) ;
+  - canopée bosselée au loin ;
+  - roche en strates et veines, sol de mousse ;
+  - nouvelle clé d'archipel : `ingaWorld:hall:pandora`.
+- Tests : `node --test tests/*.test.mjs` (69) + scripts de page du scratchpad.
+
+À FAIRE ensuite : les planètes (plus réalistes, mieux placées — même spec,
+points 5 et 6, plan à écrire).
+
+Anciennes demandes (faites) :
 - Miroir de l'entrée : pas en forme de porte, un peu surélevé, sur le côté
   gauche de l'entrée ; il n'affiche plus rien quand on s'éloigne (bug : reflet
   calculé seulement à < 14 m). Derrière lui, un passage secret mais visible
