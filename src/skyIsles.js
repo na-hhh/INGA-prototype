@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SCAN_ROCKS, LIGHT_ROCKS, placeScanRocks } from './scanRocks.js';
-import { clump3D } from './leaves3d.js';
+import { clump3D, canopyGeometry } from './leaves3d.js';
 import { surfaceMapUrl } from '../plants/src/vines/scans.js';
 
 // ---- Bruit -------------------------------------------------------------------
@@ -485,6 +485,23 @@ function getKit(lite) {
       ].join('\n'));
   };
   cardMat.customProgramCacheKey = () => 'inga-isle-card-v1';
+  // La canopée des îles lointaines (leaves3d.js) : opaque, un grain de
+  // feuillage tiré de la position (deux octaves de bruit), les creux plus
+  // sombres (couleurs de sommets), l'air et la lumière des îles.
+  const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  canopyMat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, ambU);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCanW;').replace('#include <project_vertex>', 'vCanW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\n#include <project_vertex>');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', ['#include <common>', 'varying vec3 vCanW;', 'uniform vec3 uAmbSky, uAmbGround;', ATMO_GLSL,
+        'float cH( vec3 p ) { return fract( sin( dot( p, vec3( 127.1, 311.7, 74.7 ) ) ) * 43758.5453 ); }',
+        'float cN( vec3 p ) { vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );',
+        '  return mix( mix( mix( cH( i ), cH( i + vec3( 1, 0, 0 ) ), f.x ), mix( cH( i + vec3( 0, 1, 0 ) ), cH( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),',
+        '             mix( mix( cH( i + vec3( 0, 0, 1 ) ), cH( i + vec3( 1, 0, 1 ) ), f.x ), mix( cH( i + vec3( 0, 1, 1 ) ), cH( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z ); }'].join('\n'))
+      .replace('#include <color_fragment>', '#include <color_fragment>\n{ float n = cN( vCanW * 0.9 ) * 0.6 + cN( vCanW * 2.7 ) * 0.4; diffuseColor.rgb *= 0.55 + 0.65 * n; }')
+      .replace('#include <opaque_fragment>', ambientChunk(1.0));
+  };
+  canopyMat.customProgramCacheKey = () => 'inga-isle-canopy';
   // Hanging roots and moss beards: thin tapered strands that sway.
   const strandGeo = new THREE.CylinderGeometry(0.06, 0.018, 1, 4, 8, true).translate(0, -0.5, 0);
   strandGeo.deleteAttribute('uv');
@@ -590,7 +607,7 @@ function getKit(lite) {
   const bush = lite ? bushFar : clump3D('bush', 5, 0), bush2 = lite ? bushFar2 : clump3D('fern', 11, 0), nearBush = clump3D('bush', 3, 0), nearBush2 = clump3D('fern', 7, 0);
   const tree = lite ? treeFar : clump3D('tree', 8, 0), tree2 = lite ? treeFar2 : clump3D('palm', 13, 0);
   nightTint(fallMat, 'gl_FragColor = vec4( col, a * 0.9 );', 'gl_FragColor = vec4( col * uDayTint, a * 0.9 );');
-  KIT = { time, detailTex, ambU, makeRockMat, cardMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, bush2, nearBush, nearBush2, tree, tree2, bushFar, bushFar2, treeFar, treeFar2 };
+  KIT = { time, detailTex, ambU, makeRockMat, cardMat, canopyMat, strandGeo, strandMat, makeCableMat, fallMat, mistTex, bush, bush2, nearBush, nearBush2, tree, tree2, bushFar, bushFar2, treeFar, treeFar2 };
   return KIT;
 }
 
@@ -1043,10 +1060,26 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       M.compose(Pv.set(pos.getX(v), pos.getY(v) + 0.3, pos.getZ(v)), Qn.identity(), S.set(w, L, w));
       strands.push([M.clone(), (isBeard ? mossC : rootC).clone().multiplyScalar(0.8 + rnd() * 0.5)]);
     }
-    // (proche : vraies feuilles en deux variantes alternées ; lointain : mottes)
+    // Proche : la jungle en volume (deux variantes alternées). Lointain (au-delà
+    // de FAR_VEG) : une canopée bosselée — plus aucune feuille vue du balcon.
     plants(group, kit.nearBush, kit.nearBush2, near, true);
-    if (far) plants(group, kit.bushFar, kit.bushFar2, bushes, false); else plants(group, kit.bush, kit.bush2, bushes, false);
-    if (far) plants(group, kit.treeFar, kit.treeFar2, trees, false); else plants(group, kit.tree, kit.tree2, trees, false);
+    if (far && !isGallery && P.jungle > 0.01) {
+      const topAt = (x, z) => {
+        const a = Math.atan2(z, x), sR = Math.hypot(x, z) / Rof(a);
+        if (sR > 0.97) return null;
+        const ring = Math.max(1, Math.min(ud.rings, Math.round(sR * ud.rings)));
+        return pos.getY(1 + (ring - 1) * ud.seg + ((Math.round((a / (Math.PI * 2)) * ud.seg) % ud.seg) + ud.seg) % ud.seg);
+      };
+      const cg = canopyGeometry({ samples: topAt, radius: Rm, seed: P.seed, bump: Math.min(1.3, Math.max(0.6, Rm / 20)) * P.bushSize });
+      cg.translate(ud.cx, 0, ud.cz);
+      const tint = leafTint().multiplyScalar(0.6), C = cg.attributes.color; // la teinte de l'île (une forêt profonde, pas un glaçage)
+      for (let i = 0; i < C.count; i++) C.setXYZ(i, C.getX(i) * tint.r, C.getY(i) * tint.g, C.getZ(i) * tint.b);
+      const cm = new THREE.Mesh(cg, kit.canopyMat); cm.name = 'canopée';
+      group.add(cm);
+    } else {
+      plants(group, kit.bush, kit.bush2, bushes, false);
+      plants(group, kit.tree, kit.tree2, trees, false);
+    }
     instGroup(group, kit.strandGeo, kit.strandMat, strands, false);
   }
   // ---- Roches scannées sur le dessus ----

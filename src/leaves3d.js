@@ -137,3 +137,55 @@ export function clump3D(kind, seed = 1, lod = 0) {
   g.userData = { stems, stemSides: sides, leafDirs: dirs };
   return g;
 }
+
+// La canopée des îles lointaines : un volume posé sur le dessus, fait de
+// couronnes d'arbres (demi-dômes de 3 à 7 m qui se chevauchent), plus sombre
+// dans les creux, dont le bord retombe un peu sur la falaise. De loin, il se
+// lit comme un moutonnement de forêt — jamais comme des plans de feuilles.
+// samples(x, z) : hauteur du dessus de l'île, ou null hors de l'île.
+export function canopyGeometry({ samples, radius, seed = 1, bump = 1 }) {
+  const rnd = mulberry32(seed * 7919 + 17);
+  const crowns = [], n = Math.max(3, Math.round(radius * radius / 14));
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * radius * 0.96;
+    crowns.push([Math.cos(a) * d, Math.sin(a) * d, (3 + rnd() * 4) * bump, 0.72 + rnd() * 0.45]); // (et sa nuance)
+  }
+  let shade = 1;
+  const lift = (x, z) => {
+    let h = 0; shade = 0.8;
+    for (const [cx, cz, rc, sh] of crowns) { const q = rc * rc - ((x - cx) ** 2 + (z - cz) ** 2); if (q > 0) { const v = Math.sqrt(q) * 0.72; if (v > h) { h = v; shade = sh; } } }
+    return 0.8 + h;
+  };
+  const step = Math.max(0.8, radius / 24), N = Math.ceil(radius * 1.06 / step), R1 = radius * 1.05;
+  const pos = [], col = [], idx = [], ok = [];
+  const maxH = 0.8 + 7 * 0.72 * bump;
+  for (let j = -N; j <= N; j++) for (let i = -N; i <= N; i++) {
+    // (hors du cercle, le point est ramené sur le bord : un contour lisse, sans dents)
+    const d0 = Math.hypot(i * step, j * step), kk = d0 > R1 ? R1 / d0 : 1;
+    const x = i * step * kk, z = j * step * kk, d = Math.min(d0, R1);
+    let y = 0, h = 0;
+    const inside = true;
+    if (inside) {
+      let s = samples(x, z);
+      if (s === null) { const k = (radius * 0.97) / Math.max(d, 1e-6); s = samples(x * k, z * k); if (s === null) s = 0; }
+      h = lift(x, z);
+      const over = Math.max(0, d - radius * 0.97);
+      y = s + h - over * 1.5; // le bord retombe un peu sur la falaise
+    }
+    pos.push(x, y, z); ok.push(inside);
+    const c = (0.28 + 0.72 * Math.min(1, (h - 0.8) / (maxH - 0.8))) * shade; // creux sombres, chaque couronne sa nuance
+    col.push(c, c, c);
+  }
+  const W = 2 * N + 1;
+  for (let j = 0; j < W - 1; j++) for (let i = 0; i < W - 1; i++) {
+    const a = j * W + i, b = a + 1, c = a + W, d = c + 1;
+    if (ok[a] && ok[b] && ok[c] && ok[d]) idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  return g;
+}
