@@ -408,14 +408,30 @@ function getKit(lite) {
           // Sol de forêt tropicale (mousse, litière, brindilles : Poly Haven forest_leaves_02) par grandes plaques sous la mousse.
           '  float fm = smoothstep( 0.4, 0.62, texture2D( uDetail, p.xz * 0.009 + 0.37 ).r ) * 0.85;',
           '  cY = mix( cY, texture2D( uForest, uvY * 0.6 ).rgb * vec3( 0.82, 1.0, 0.68 ) * 1.1, fm );',
+          // La mousse de la galerie sur le dessus : tons profonds → clairs, en plaques
+          // (le sol de forêt reparaît entre elles).
+          '  { float mn = texture2D( uDetail, p.xz * 0.07 + 0.11 ).r, mp = smoothstep( 0.32, 0.6, texture2D( uDetail, p.xz * 0.018 + 0.71 ).r );',
+          '    vec3 mossC = mix( vec3( 0.1, 0.18, 0.05 ), vec3( 0.24, 0.34, 0.09 ), mn ) * ( 0.8 + 0.4 * texture2D( uDetail, p.xz * 0.31 ).r );',
+          '    cY = mix( cY, mossC, mp * 0.75 ); }',
           '  vec3 rock = ( cX * bw.x + cZ * bw.z ) / max( bw.x + bw.z, 1e-3 );',
           // Columnar grey underside (photo 3), from uGrey.x down.
           '  float lum = dot( rock, vec3( 0.3, 0.59, 0.11 ) );',
           '  float grey = smoothstep( uGrey.x, uGrey.x + 0.3, vIsle.x ) * uGrey.y;',
           '  rock = mix( rock, vec3( lum ) * vec3( 0.86, 0.87, 0.9 ) * 0.85, grey );',
           '  rock *= uTint * ( 0.8 + 0.4 * macro );',
+          // Façon Pandora : des strates horizontales, des veines sombres verticales,
+          // plus sombre vers le bas, humide et moussue sous le bord du dessus, et une
+          // variation à très grande échelle (plus de motif répété vu de loin).
+          '  float band = texture2D( uDetail, vec2( p.y * 0.035 + macro * 0.35, 0.37 ) ).r;',
+          '  rock *= 0.78 + 0.42 * band;',
+          '  float vein = smoothstep( 0.035, 0.0, abs( texture2D( uDetail, vec2( ( p.x + p.z ) * 0.021, p.y * 0.0045 ) ).r - 0.5 ) );',
+          '  rock *= 1.0 - 0.38 * vein;',
+          '  rock *= mix( 1.0, 0.6, smoothstep( 0.35, 1.0, vIsle.x ) );',
+          '  rock *= 0.82 + 0.36 * texture2D( uDetail, p.xz * 0.0013 + p.y * 0.0011 + 0.5 ).r;',
+          '  float wet = smoothstep( 0.16, 0.02, vIsle.x );',
+          '  rock = mix( rock, rock * vec3( 0.6, 0.68, 0.52 ), wet * 0.8 );',
           '  float n1 = texture2D( uDetail, vec2( ( p.x + p.z ) * 0.05, p.y * 0.006 ) ).r;',
-          '  float runs = smoothstep( 0.6, 0.78, n1 ) * ( 1.0 - grey ) * smoothstep( 0.9, 0.3, abs( wn.y ) ) * uMossK.y;',
+          '  float runs = smoothstep( 0.6, 0.78, n1 ) * ( 1.0 - grey ) * smoothstep( 0.9, 0.3, abs( wn.y ) ) * uMossK.y * ( 1.0 + wet );',
           '  float ledge = smoothstep( 0.42, 0.78, wn.y + ( texture2D( uDetail, p.xz * 0.11 + p.y * 0.05 ).r - 0.5 ) * 0.8 ) * min( uMossK.x, 1.0 );',
           '  ledge = max( ledge, smoothstep( 0.2, 0.6, wn.y ) * max( uMossK.x - 1.0, 0.0 ) );',
           '  float g = clamp( max( max( ledge, vIsle.y ), runs * 0.9 ), 0.0, 1.0 );',
@@ -428,7 +444,7 @@ function getKit(lite) {
         ].join('\n'))
         .replace('#include <opaque_fragment>', ambientChunk(1));
     };
-    m.customProgramCacheKey = () => 'inga-isle-rock-v4-atmo';
+    m.customProgramCacheKey = () => 'inga-isle-rock-v5-pandora';
     m.userData.U = U;
     return m;
   }
