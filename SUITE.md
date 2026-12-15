@@ -5,6 +5,47 @@ Dernière session : 22 novembre 2026. Prochaine étape : la 3 (textures en relie
 NAS d'une amie : il ne se met à jour que lorsqu'elle le reconstruit depuis
 `main` (l'action GitHub « Deploy » échoue faute de secrets Tailscale).
 
+## Sessions du 14 et 15 décembre 2026 (branche `inga-proto-boost`)
+
+Deux sessions Claude en parallèle le 14 (Claude 1 : végétation des îles,
+miroir, antenne ; Claude 2 : le reste), puis Claude 2 seul.
+- Îles : feuillage en cartes de vraies feuilles, puis plus fourni (couronnes
+  dressées, touffes de falaise ×1,5) — coût téléphone non mesurable.
+- Épuration du prototype : domaines FUMÉE, BÉTON, ATELIER retirés, mode
+  créatif réduit au vol libre (G) et à l'éditeur (F2). main.js 13 654 →
+  ~9 700 lignes ; édition publique 1,94 → 1,36 Mo de JS. Sauvegarde :
+  branche `sauvegarde-avant-epuration`. Restent : galerie, atelier des îles,
+  pages Plantes (smoke3d.js gardé pour la page Liane).
+- Œuvres : en première personne, la zone 1 cadre de nouveau l'œuvre.
+  Poussé sur `main` (accord de Léandre) le 14.
+- Ruisseau et bassins (conception : docs/superpowers/specs/2026-12-14-ruisseau-bassins-design.md,
+  plan : docs/superpowers/plans/2026-12-14-ruisseau-bassins.md) :
+  - tracé des salles calculé dans src/roomStream.js (testé : `node --test tests/*.test.mjs`) :
+    rigole d'axe, T, deux bras, deux becs ; dalles-ponts sur la barre et les bras ;
+  - cascades (src/waterFall.js) : nappe courbe, écume, bulles ;
+  - bassins plus bas (eau −0,34, fond −0,79) : on y marche, l'eau aux genoux,
+    les carpes s'écartent ; le courant des couloirs file vers les salles ;
+  - salles en ÎLOT (choix de Léandre) : mousse dans le T, dalles des œuvres
+    autour tournées vers l'îlot, rochers près des chutes, grand rocher au bout ;
+  - bugs : mousse au-dessus de l'eau (blocs de mousse en double retirés),
+    eau en double à la jonction et aux seuils.
+- Galerie : deux bancs de béton sur la ligne du milieu, bout à bout ; le
+  livre sur celui du nord ; plus de bancs dans les salles.
+- Scripts de test (scratchpad de session, à recopier si besoin) : walk2,
+  walkpool, bancs, ilot, eau, keys, cmp (captures), prof + phone2 (téléphone).
+
+À FAIRE (demandes de Léandre du 15) :
+- Miroir de l'entrée : pas en forme de porte, un peu surélevé, sur le côté
+  gauche de l'entrée ; il n'affiche plus rien quand on s'éloigne (bug : reflet
+  calculé seulement à < 14 m). Derrière lui, un passage secret mais visible
+  (porte de béton entrouverte) qui téléporte devant une œuvre au hasard, la
+  caméra en zone 1, cadrée sur l'œuvre.
+- Le livre : « La vie devant soi », Romain Gary (Émile Ajar), Folio — plus
+  grand, titre lisible.
+- Reflet du soleil en bâtonnets dans les bassins, vu de haut seulement (vol
+  libre) : source = soleil sur les ondes qui tournent ; anti-crénelage essayé,
+  pire — à reprendre.
+
 ## Session du 10 décembre 2026
 
 - Œuvres : catalogue src/oeuvres.json, photos redressées + relief (hauts/bas),
