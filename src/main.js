@@ -8959,7 +8959,7 @@ const antenna = (() => {
 // - 'still' (hors de l'entrée) : une glace d'argent teintée, sans calcul.
 // Le reflet n'est jamais calculé pendant une passe à matière imposée (AO).
 const entryMirror = (() => {
-  const RX = 0.7, RY = 0.48, X = ENTRY.x1 - 0.012, Z = ENTRY_MIRROR_Z, YC = 0.92 + RY;
+  const RX = 1.2, RY = 0.85, X = ENTRY.x1 - 0.012, Z = ENTRY_MIRROR_Z, YC = 0.95 + RY; // (~2,4 × 1,7 m, le bas à ~0,82 m)
   // Le contour du galet : une ellipse aux bords doucement irréguliers.
   const shape = new THREE.Shape();
   for (let i = 0, N = 64; i <= N; i++) {
