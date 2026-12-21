@@ -21,6 +21,7 @@ import { createProps } from './props.js';
 import { createEditor } from './editor.js';
 import { roomStreamLayout, GAP, POOL_WATER_Y, POOL_BED_Y } from './roomStream.js';
 import { createFall } from './waterFall.js';
+import { createSmokeFlow } from './smokeFlow.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, initBetonQuality, betonQuality, setGalleryMoss } from './beton.js';
 import { createClock, skyState, newSkyState, hourLabel, DAWN_HOUR } from './worldTime.js';
 import { createCelestialSky } from './sky.js';
@@ -1620,7 +1621,13 @@ const DOOR_HALF_GUESS = 2.4; // centre bay half-width (the door is built later)
 // Light caustics dancing on anything under the water (bed, pebbles, walls'
 // feet): thin bright filaments from layered, warped sines — cheap, no maps.
 const causticUniforms = { uCausticTime: { value: 0 } };
+// Les ruisseaux, les bassins des salles et leurs chutes sont en FUMÉE
+// (smokeFlow.js) : une fumée lourde qui coule avec le courant.
+const SMOKE_STREAMS = true;
+const SMOKE = createSmokeFlow({ time: causticUniforms.uCausticTime, layers: isCoarse ? 3 : QUALITY === 'high' ? 6 : 4 });
+const SMOKE_V = 0.45; // vitesse du courant (m/s)
 function addCaustics(mat, strength = 0.45) {
+  if (SMOKE_STREAMS) return mat; // plus d'eau : plus de reflets dansants
   const prev = mat.onBeforeCompile;
   const prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => '';
   mat.onBeforeCompile = (sh, r) => {
@@ -3917,15 +3924,15 @@ for (const [L, ST, xm, zm] of CORR_STREAMS) {
   // (UV en mètres × 0,08 comme le canal : mêmes vagues, même texture d'eau)
   const g = new THREE.PlaneGeometry(L, ST, Math.ceil(L), 1).rotateX(-Math.PI / 2);
   { const P = g.attributes.position, U = g.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + xm) * 0.08, (P.getZ(i) + zm) * 0.08); }
-  const wm = new THREE.Mesh(g, canalWaterMat); wm.position.set(xm, CANAL_WATER_Y, zm); wm.renderOrder = 1; scene.add(wm);
+  scene.add(SMOKE.sheet(g, { x: xm, z: zm, y0: CANAL_BED_Y + 0.08, y1: -0.015, flow: () => [Math.sign(xm) * SMOKE_V, 0] })); // vers les salles
 }
-const water = new THREE.Mesh(canalStrips(), canalWaterMat);
-water.position.y = CANAL_WATER_Y;
-water.castShadow = false;
-water.receiveShadow = false;
-water.renderOrder = 1;
+// Le canal du hall : la fumée tourne autour de la salle (sens inverse des
+// aiguilles d'une montre, vu de dessus).
+scene.add(SMOKE.sheet(canalStrips(), {
+  y0: CANAL_BED_Y + 0.08, y1: -0.015,
+  flow: (x, z) => z < CHANNEL.iz0 ? [SMOKE_V, 0] : z > CHANNEL.iz1 ? [-SMOKE_V, 0] : x > CHANNEL.ix1 ? [0, SMOKE_V] : x < CHANNEL.ix0 ? [0, -SMOKE_V] : [-SMOKE_V, 0],
+}));
 await bootYield();
-scene.add(water);
 // Inner side wall of the canal, down to the bed.
 await bootYield();
 {
@@ -3972,7 +3979,7 @@ await bootYield();
     const m = new THREE.Mesh(g, mat); m.position.y = y; return m;
   };
   await bootYield();
-  const ew = mk(canalWaterMat, CANAL_WATER_Y, 1.2); await bootYield(); ew.renderOrder = 1; await bootYield(); scene.add(ew);
+  { const ew = mk(canalWaterMat, 0, 1.2); scene.add(SMOKE.sheet(ew.geometry, { y0: CANAL_BED_Y + 0.08, y1: -0.015, flow: () => [0, SMOKE_V] })); } // vers le hall
   await bootYield();
   const eb = mk(riverBedMat.strip, CANAL_BED_Y, 0.6); await bootYield(); eb.receiveShadow = true; await bootYield(); scene.add(eb);
   // Inner side wall, coping with its overflow slot.
@@ -4463,7 +4470,7 @@ function fishMaterial(cat, freq, amp, phase) {
 await bootYield();
 const fishSpecs = [];
 await bootYield();
-for (const [count, palette, kind, [l0, l1]] of FISH_TYPES) {
+for (const [count, palette, kind, [l0, l1]] of SMOKE_STREAMS ? [] : FISH_TYPES) { // (plus de poissons : les ruisseaux sont en fumée)
   for (let i = 0; i < count; i++) fishSpecs.push({ color: palette[i % palette.length], kind, cat: kind === 'cat', len: l0 + Math.random() * (l1 - l0) });
 }
 // Shuffle so kinds are mixed along the canal.
@@ -5202,7 +5209,10 @@ function buildRoom(R, opt) {
       box(w, 0.05, d, xc, CB - 0.025, zc, riverBedMat.box, false);
       const g = new THREE.PlaneGeometry(w, d, Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(d))).rotateX(-Math.PI / 2);
       { const P = g.attributes.position, U = g.attributes.uv; for (let k = 0; k < P.count; k++) U.setXY(k, (P.getX(k) + xc) * 0.08, (P.getZ(k) + zc) * 0.08); }
-      const wm = new THREE.Mesh(g, canalWaterMat); wm.position.set(xc, CANAL_WATER_Y, zc); wm.renderOrder = 1; scene.add(wm);
+      // courant : de la porte vers le bassin (axe, barre du T, bras, retours)
+      const barZ = (chans[0][2] + chans[0][3]) / 2;
+      const flow = i === 1 ? (_x, zz) => [0, Math.sign(zz - barZ) * SMOKE_V] : i === 4 ? () => [0, SMOKE_V] : i === 5 ? () => [0, -SMOKE_V] : () => [sx * SMOKE_V, 0];
+      scene.add(SMOKE.sheet(g, { x: xc, z: zc, y0: CB + 0.07, y1: -0.015, flow }));
       // Les quatre côtés : [axe, position, début, fin, vers l'extérieur].
       const others = [...chans.filter((_, j) => j !== i), R.pool];
       for (const [axis, at, s0, s1, out] of [['x', a0, b0, b1, -1], ['x', a1, b0, b1, 1], ['z', b0, a0, a1, -1], ['z', b1, a0, a1, 1]]) {
@@ -5241,10 +5251,16 @@ function buildRoom(R, opt) {
       box(p1 - 0.06 - g1, dh, 0.06, (g1 + p1 - 0.06) / 2, PB + dh / 2, zz, hallConcrete, false);
       box(zW, LIP - PB, 0.06, sp.x, (PB + LIP) / 2, zz, hallConcrete, false); // la lèvre du bec
     }
-    const wg = new THREE.PlaneGeometry(pw, pd).rotateX(-Math.PI / 2);
-    { const P = wg.attributes.position, U = wg.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + (p0 + p1) / 2) * 0.08, (P.getZ(i) + (q0 + q1) / 2) * 0.08); }
-    const wm = new THREE.Mesh(wg, canalWaterMat);
-    wm.position.set((p0 + p1) / 2, POOL_WATER_Y, (q0 + q1) / 2); wm.renderOrder = 1; scene.add(wm);
+    // La piscine de fumée : pleine à ras bord, épaisse, qui tourne lentement
+    // sur elle-même et s'écarte du point où la fumée tombe.
+    {
+      const pcx = (p0 + p1) / 2, pcz = (q0 + q1) / 2;
+      const wg = new THREE.PlaneGeometry(pw - 0.12, pd - 0.12, 10, 10).rotateX(-Math.PI / 2);
+      scene.add(SMOKE.sheet(wg, {
+        x: pcx, z: pcz, y0: PB + 0.08, y1: 0.05, dens: 1.35, n: isCoarse ? 4 : QUALITY === 'high' ? 8 : 5,
+        flow: (x, z) => { const dx = x - pcx, dz = z - pcz, r = Math.hypot(dx, dz) || 1; return [(-dz * 0.12 + dx / r * 0.06), (dx * 0.12 + dz / r * 0.06)]; },
+      }));
+    }
     // Quelques galets au fond, amassés contre les bords.
     const n = LITE ? 40 : 110, pm = new THREE.InstancedMesh(stoneGeo, stoneWetMat, n), d = new THREE.Object3D(), c = new THREE.Color();
     const tones = ['#8f8a80', '#a39d92', '#6f6a62', '#7d725f', '#5b5650', '#9b8f7c', '#b3aca0', '#4a4743'];
@@ -5259,7 +5275,18 @@ function buildRoom(R, opt) {
     }
     pm.receiveShadow = true; scene.add(pm);
     // Les deux petites cascades, une par bec (waterFall.js).
-    R.falls = R.stream.spouts.map((sp) => { const f = createFall({ x: sp.x, z: sp.z, dir: sp.dir, width: zW, top: CANAL_WATER_Y, bottom: POOL_WATER_Y, time: causticUniforms.uCausticTime }); scene.add(f); return f; });
+    // Aux becs, la fumée passe la lèvre et tombe dans la piscine.
+    R.falls = R.stream.spouts.map((sp) => { const f = SMOKE.spillFall({ x: sp.x, z: sp.z, dir: sp.dir, width: zW, top: -0.06, bottom: PB + 0.1 }); f.userData.update = () => {}; scene.add(f); return f; });
+    // Salle est : la fumée tombe aussi du plafond, au-dessus de la piscine,
+    // d'une fente dans le béton ; elle accélère en tombant et s'étale en
+    // touchant la nappe.
+    if (R === ROOM_E) {
+      const fx = (p0 + p1) / 2, fz = (q0 + q1) / 2;
+      const col = SMOKE.ceilingFall({ x: fx, z: fz, top: R.H - 0.02, bottom: PB + 0.1, width: 1.1 });
+      col.userData.update = () => col.userData.face(camera.position);
+      scene.add(col); R.falls.push(col);
+      box(1.1, 0.04, 0.5, fx, R.H - 0.02, fz, new THREE.MeshStandardMaterial({ color: '#0d0e0d', roughness: 1 }), false); // la fente
+    }
   }
   // La mousse : un tapis en relief (même matériau que la galerie), au
   // contour organique, qui vient lécher le bord de l'eau.
@@ -9744,7 +9771,7 @@ function animate() {
   rippleData[RIPPLE_N - 1].set(camera.position.x, camera.position.z, playerInWater ? Math.min(0.9, playerSpeed * 0.5) : 0, 0);
   // Now and then one fish leaps.
   fishJumpTimer -= dt;
-  if (fishJumpTimer <= 0) {
+  if (fishJumpTimer <= 0 && fish.length) {
     fishJumpTimer = 4 + Math.random() * 7;
     const f = fish[(Math.random() * fish.length) | 0];
     if (!f.jump && !f.cat && !f.underDeck && f.loop === LOOP_RING) {

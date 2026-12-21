@@ -271,3 +271,17 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Chaussons : pieds ancrés au sol qui se lèvent en arc un après l'autre,
   ombre de contact sous chacun (le halo bleu de l'antenne est éteint quand
   ils sont visibles). Mousse : à ≈ 8,5 m du mur ouest.
+
+### Ruisseaux en fumée (21 décembre 2026, nuit)
+- Toute l'eau des ruisseaux est remplacée par de la FUMÉE (`src/smokeFlow.js`,
+  `SMOKE_STREAMS = true` dans main.js) : canal du hall (elle tourne autour de
+  la salle), ruisseau de l'entrée (vers le hall), ruisseaux des couloirs (vers
+  les salles), rigoles des salles (de la porte vers le bassin).
+- Bassins des deux salles = piscines de fumée (pleines à ras bord, tournent
+  lentement). Aux becs, la fumée passe la lèvre et tombe (parabole).
+- Salle est : une colonne de fumée tombe d'une fente du plafond, accélère
+  (bruit lu en t = √(2y/g)) et s'évase sur la piscine.
+- Poissons retirés, reflets dansants (caustiques) coupés. Pas de simulation :
+  couches de bruit emportées par le courant (attribut aFlow), légères pour
+  le téléphone. L'ancien simulateur GPU (smoke3d.js) reste pour la page Liane.
+- Restent en eau : les deux bassins de la terrasse (au bord de la baie).
