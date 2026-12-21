@@ -303,3 +303,50 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Bassins de la terrasse en fumée ; filets d'eau des rochers retirés.
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
+
+## À FAIRE — bugs connus et améliorations (note du 21 décembre 2026, fin de session)
+
+### Bugs à corriger
+- **Ruisseaux de fumée** (signalés, « on gérera plus tard ») : à revoir en
+  détail. Pistes :
+  - jonctions entre les boîtes de fumée (angles du canal, T des salles) :
+    coutures visibles, courant qui change d'un coup ;
+  - ponts au-dessus du canal : la fumée doit passer dessous proprement ;
+  - chutes aux becs (`spillFall`) encore en nappe plate, pas en volume ;
+  - dans les salles, la fente noire du plafond (salle est) pend sous le
+    plafond, à intégrer au béton ;
+  - sons de l'eau (clapotis, pas dans l'eau, bulles) toujours actifs alors
+    qu'il n'y a plus d'eau → à remplacer par un souffle sourd ou à couper ;
+  - vérifier la fumée sur iPhone (fluidité, rendu à 8 pas).
+- **Miroir / passage secret** : fait sur le PC NixOS, JAMAIS poussé. À pousser
+  dès que possible (`git push origin HEAD:inga-lele-dev`) puis fusionner avec
+  tout ce qui a été fait depuis (salle agrandie, dalles, fumée…).
+- **iPhone, regard bloqué au pouce droit** : corrigé par précaution (un
+  nouveau pouce reprend la main), non vérifié sur un vrai iPhone.
+- **Galerie agrandie** : contrôler les recoins (couloirs, jonction avec les
+  salles, terrasse, îles autour) ; objets du monde JSON (éditeur F2) placés
+  pour l'ancienne taille, peut-être à replacer.
+- **Nuit** : les projecteurs au sol avec ombres (qualité ÉLEVÉ) alourdissent
+  le rendu ; vérifier la fluidité de nuit.
+- **Spots des œuvres** : vérifier qu'aucun spot ne tombe sur une lame de
+  lumière ou une liane (avec les nouvelles fentes près des murs).
+
+### Améliorations prévues
+- **Œuvres** : au moins 5 nouvelles à accrocher (places prévues : ouest
+  z ≈ 15 et 28 ; est z ≈ 4, 24 et 28 — voir plus haut). Le cartel et la
+  loupe sont désactivés (`CARTEL_ON = false`) : à refaire proprement
+  (surtout sur téléphone, sans masquer la toile).
+- **Dalles devant les œuvres** : propositions faites, à choisir — lumière qui
+  respire, dalle qui s'enfonce sous le pas, numéro gravé, lumière à la
+  couleur de l'œuvre, chemin de dalles entre les œuvres, dalle de mousse.
+- **Fumée** : reprendre davantage le domaine FUMÉE (smoke3d.js, simulation
+  GPU) en qualité ÉLEVÉ sur ordinateur — fumée qui réagit au passage du
+  visiteur, qui coule le long des murs ; garder la version légère sur
+  téléphone.
+- **Lumière** : régler finement à l'œil sur le vrai matériel (soleil ×0,48,
+  spots de jour / soir), éventuellement une lumière de jour un peu plus
+  présente sur les toiles du mur à l'ombre.
+- **Chaussons** : pas encore vus sur téléphone ; peut-être un léger bruit de
+  pas feutré synchronisé avec chaque pied posé.
+- **Aide à l'arrivée** : vérifier sur iPhone que le voile s'envole bien en
+  sortant de l'entrée.
