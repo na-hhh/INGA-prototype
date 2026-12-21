@@ -3173,7 +3173,7 @@ await bootYield();
       }
       const riv = new THREE.Mesh(rg, waterMat);
       riv.renderOrder = 1;
-      scene.add(riv);
+      if (!SMOKE_STREAMS) scene.add(riv); // (plus d'eau dans la galerie)
     }
   }
 
@@ -3204,11 +3204,15 @@ await bootYield();
 {
   let zBar = -2.2;
   await bootYield();
-  while (zBar < 16.6) {
+  // (toute la longueur de la salle agrandie : avant, les fentes s'arrêtaient
+  // à z = 16,6 — la moitié nord n'avait plus de lumière du jour)
+  while (zBar < HALL.north - 1.6) {
     const w = 0.5 + Math.random() * 0.5;
-    // Kept 3.4 m+ off the side walls so the walls stay in shadow.
-    const x0 = -(HALL.x - 3.4) + Math.random() * 1.6;
-    const x1 = HALL.x - 3.4 - Math.random() * 1.6;
+    // Les fentes vont presque jusqu'aux murs (à ~0,45 m) : selon l'heure et
+    // l'orientation du soleil, sa lumière vient glisser sur les murs et les
+    // tableaux. (Une sur cinq s'arrête plus tôt, pour le rythme.)
+    const x0 = -(HALL.x - 0.45) + (Math.random() < 0.2 ? 2.5 + Math.random() * 1.2 : Math.random() * 0.25);
+    const x1 = HALL.x - 0.45 - (Math.random() < 0.2 ? 2.5 + Math.random() * 1.2 : Math.random() * 0.25);
     sunBars.push([x0, zBar, x1, zBar + w]);
     zBar += w + 1.1 + Math.random() * 1.4;
   }
@@ -3437,7 +3441,9 @@ await bootYield();
 await bootYield();
 const HANG_ANCHORS = [];
 await bootYield();
-for (const [x0, z0, x1, z1] of sunBars) {
+for (const [bx0, z0, bx1, z1] of sunBars) {
+  // (les lianes restent au milieu : jamais devant les tableaux)
+  const x0 = Math.max(bx0, -(HALL.x - 3.4)), x1 = Math.min(bx1, HALL.x - 3.4);
   // Une touffe par long bord de fente (deux en ÉLEVÉ), placée au hasard.
   for (const z of [z0, z1]) {
     const n = QUALITY === 'high' ? 2 : 1;
@@ -5105,7 +5111,7 @@ await bootYield();
     housing.position.copy(from);
     housing.lookAt(target);
     artLights.add(housing);
-    artSpots.push({ light: sp, base: multi ? 0.75 : 1 });
+    artSpots.push({ light: sp, base: multi ? 0.75 : 1, side });
   };
   await bootYield();
   // Un spot par tableau, faisceau un peu plus large que la toile : la
@@ -5757,11 +5763,9 @@ await bootYield();
     box(w, curbH, 0.16, xm, curbH / 2, basinZ0 + 0.08, hallConcrete);
     for (const x of [xa + sx * 0.08, xb - sx * 0.08]) box(0.16, curbH, bd, x, curbH / 2, bzm, hallConcrete);
     box(w, 0.03, bd, xm, -0.005, bzm, bedMatB, false);
-    const basin = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.32, bd - 0.2), waterMat);
-    basin.rotation.x = -Math.PI / 2;
-    basin.position.set(xm, curbH - 0.03, bzm + 0.02);
-    basin.renderOrder = 1;
-    scene.add(basin);
+    // (en fumée, comme toute l'eau : elle déborde un peu de la margelle)
+    const bw = w - 0.32, bdd = bd - 0.2;
+    scene.add(SMOKE.volume({ x0: xm - bw / 2, x1: xm + bw / 2, z0: bzm + 0.02 - bdd / 2, z1: bzm + 0.02 + bdd / 2, y0: 0.01, y1: curbH + 0.28, swirl: [xm, bzm, 0.05], dens: 1.2 }));
   }
   await bootYield();
   TERRACE.walkZMax = basinZ0 - 0.35;
@@ -6115,11 +6119,31 @@ const sunShadow0 = sun.castShadow;
 
 await bootYield();
 // Ombres du soleil : cadrées sur le hall.
-function setSunRig() {
-  const c = sun.shadow.camera;
-  c.left = -19; c.right = 19; c.top = 27; c.bottom = -27; c.far = 100;
-  sun.target.position.set(0, 2, 9);
+// Le cadre de l'ombre est recalculé pour la direction du soleil : il
+// enveloppe exactement la boîte de la salle (avant : un cadre fixe pensé
+// pour l'ancienne galerie — dans la partie agrandie, plus d'ombres, le
+// soleil traversait le plafond).
+const _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sd = new THREE.Vector3(), _sUp = new THREE.Vector3(0, 1, 0);
+let sunBox = null;
+function fitSunShadow(x0, x1, y0, y1, z0, z1) {
+  const c = sun.shadow.camera, D = 80;
+  sun.target.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, D);
+  _sx.crossVectors(Math.abs(SUN_DIR.y) > 0.98 ? _sd.set(0, 0, 1) : _sUp, SUN_DIR).normalize();
+  _sy.crossVectors(SUN_DIR, _sx);
+  let l = 1e9, r = -1e9, b = 1e9, t = -1e9, n = 1e9, f = -1e9;
+  for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
+    _sd.set(x, y, z).sub(sun.target.position);
+    const lx = _sd.dot(_sx), ly = _sd.dot(_sy), lz = _sd.dot(SUN_DIR);
+    l = Math.min(l, lx); r = Math.max(r, lx); b = Math.min(b, ly); t = Math.max(t, ly); n = Math.min(n, D - lz); f = Math.max(f, D - lz);
+  }
+  c.left = l - 0.5; c.right = r + 0.5; c.bottom = b - 0.5; c.top = t + 0.5; c.near = Math.max(0.5, n - 2); c.far = f + 2;
   c.updateProjectionMatrix();
+}
+function setSunRig() {
+  // la grande salle, son plafond et la terrasse derrière la baie
+  sunBox = [-(HALL.x + 1), HALL.x + 1, -1, HALL.wallTop + 1, HALL.doorZ - 1, HALL.north + 4];
+  fitSunShadow(...sunBox);
 }
 await bootYield();
 // ---- Vue à la troisième personne (touche T) -----------------------------------
@@ -6491,6 +6515,7 @@ await bootYield();
 }
 await bootYield();
 const NEON_OFF = new THREE.Color('#9d9a93'), _neonOn = new THREE.Color();
+const _dayCol = new THREE.Color(), _spotCol = new THREE.Color(), _warmSpot = new THREE.Color('#fff0e0');
 // L'horaire des néons, accordé à la lumière du jour : à l'heure dorée ils
 // s'allument à peine, au coucher un peu plus, à l'heure bleue et la nuit à
 // pleine puissance ; à l'aube ils baissent doucement, le matin encore, et à
@@ -6573,7 +6598,7 @@ function worldStep(dt) {
   const inPaper = inR ? ROOMS.indexOf(inR) + 1 : 0;
   if (inPaper !== sunInPaper) {
     sunInPaper = inPaper;
-    if (inR) { const c = sun.shadow.camera; c.left = -13; c.right = 13; c.top = 13; c.bottom = -13; sun.target.position.set(inR.cx, 2, inR.cz); c.updateProjectionMatrix(); } else setSunRig();
+    if (inR) sunBox = [inR.X0 - 1, inR.X1 + 1, -1, inR.H + 1, inR.Z0 - 1, inR.Z1 + 1]; else setSunRig();
     sun.shadow.needsUpdate = true;
   }
   setIslesDaylight(Math.max(L.day, 0.03)); // les îles s'éteignent avec le jour
@@ -6583,7 +6608,8 @@ function worldStep(dt) {
   SUN_DIR.normalize();
   SUN_SLOPE_X = SUN_DIR.x / Math.max(SUN_DIR.y, 0.2);
   SUN_SLOPE_Z = SUN_DIR.z / Math.max(SUN_DIR.y, 0.2);
-  sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 45);
+  if (!sunBox) setSunRig();
+  fitSunShadow(...sunBox); // (suit la course du soleil)
   sun.intensity = moonLit ? L.moonI * 0.6 : L.sunI * 3.6 * WORLD.sunGain;
   sun.color.copy(moonLit ? MOON_COL : L.sunCol);
   const amb = 0.1 + 0.9 * L.day;
@@ -6628,8 +6654,19 @@ function worldStep(dt) {
   // La nuit, l'exposition monte (×1,8) : les spots baissent d'autant pour que
   // la toile garde ses couleurs (sinon tout tirait vers le blanc), et la
   // lumière propre des toiles s'efface.
-  const spotK = 0.9 - 0.3 * night;
-  for (const a of artSpots) a.light.intensity = 50 * a.base * WORLD.spotGain * spotK; // (visibles toujours : pas de recompilation)
+  // Le jour, ce sont les lumières NATURELLES qui éclairent les toiles : la
+  // lumière du ciel tombée des fentes, plus forte sur le mur tourné vers le
+  // soleil, et teintée comme lui (froide le matin, dorée le soir). Les spots
+  // chauds ne prennent le relais qu'avec le soir, et plus doucement qu'avant.
+  const warmK = 0.12 + 0.5 * night;
+  _dayCol.copy(L.zenith).lerp(_skyWhite, 0.6);
+  for (const a of artSpots) {
+    const face = a.side ? Math.max(0, -a.side * SUN_DIR.x) : 0.4; // mur dont la face regarde le soleil
+    const natK = L.day * (1 - night) * (0.22 + 0.4 * face * Math.min(1, sun.intensity / 3.6));
+    a.light.intensity = 50 * a.base * WORLD.spotGain * (warmK + natK); // (visibles toujours : pas de recompilation)
+    _spotCol.copy(_dayCol).lerp(sun.color, 0.5 * face).lerp(_warmSpot, warmK / (warmK + natK + 1e-4));
+    a.light.color.copy(_spotCol);
+  }
   for (const p of artPieces) (p.mesh.material[0] || p.mesh.material).emissiveIntensity = ART_SELF * (1 - 0.75 * night);
   sunDustStep();
 }

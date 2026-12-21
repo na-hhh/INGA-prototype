@@ -287,3 +287,17 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
   par le courant — 8 pas (téléphone), 12 (MOYEN), 16 (ÉLEVÉ), une seule
   couche à l'écran. `SMOKE.lum` suit le jour et la nuit. L'ancien simulateur GPU (smoke3d.js) reste pour la page Liane.
 - Restent en eau : les deux bassins de la terrasse (au bord de la baie).
+
+### Lumières — bilan après l'agrandissement (21 décembre 2026, nuit)
+- Fentes du plafond (`sunBars`) : elles s'arrêtaient à z = 16,6 (ancienne
+  salle) → toute la moitié nord n'avait plus de jour. Elles couvrent
+  maintenant jusqu'à `HALL.north − 1,6`, et vont presque jusqu'aux murs
+  (~0,45 m) : le soleil vient glisser sur les murs et les tableaux selon
+  l'heure (les lianes restent au milieu, jamais devant les toiles).
+- Ombre du soleil : cadre FIXE pensé pour l'ancienne salle → remplacé par
+  `fitSunShadow()`, recalculé à chaque image pour la direction du soleil
+  (boîte de la salle + terrasse, ou de la salle papier / est quand on y est).
+- Spots des œuvres : le jour, ils portent la lumière NATURELLE (couleur du
+  ciel, plus forte et dorée sur le mur tourné vers le soleil) ; les spots
+  chauds ne montent qu'avec le soir, plus doux qu'avant (`warmK`).
+- Bassins de la terrasse en fumée ; filets d'eau des rochers retirés.
