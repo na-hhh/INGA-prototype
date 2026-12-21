@@ -7336,6 +7336,19 @@ function reveal() {
   setTimeout(() => { intro.style.display = 'none'; }, 950);
   started = true;
   document.body.classList.add('in-gallery');
+  // Les commandes, dites simplement, au milieu de l'écran pendant 10 s.
+  {
+    const n = document.createElement('div');
+    n.id = 'ctrlnote';
+    n.innerHTML = isCoarse
+      ? '<span><b>Pouce gauche</b> pour avancer</span><i></i><span><b>Pouce droit</b> pour regarder autour</span>'
+      : '<span><b>Flèches</b> pour avancer</span><i></i><span><b>Souris</b> pour regarder autour</span>';
+    document.body.append(n);
+    document.querySelector('#looknote')?.classList.add('gone');
+    setTimeout(() => n.classList.add('on'), 1100);
+    setTimeout(() => n.classList.remove('on'), 11100);
+    setTimeout(() => n.remove(), 12500);
+  }
   // Each dev resumes in the level they were working on (menu Échap).
   if (!PUBLIC) try {
     const sl = localStorage.getItem('inga-level');
@@ -7594,13 +7607,14 @@ const lookTouch = { id: null, x: 0, y: 0, dx: 0, dy: 0 };
 const LOOK_K = 0.0032; // (0,18° par point d'écran ; 0,005 était trop vif sur iPhone)
 renderer.domElement.addEventListener("pointerdown", (e) => {
   if (e.pointerType !== "touch") return;
+  // (un nouveau pouce reprend toujours la main : si iOS a « oublié » de
+  // signaler la levée du doigt précédent, la caméra ne reste jamais bloquée)
   if (e.clientX < innerWidth * 0.5) {
-    if (joyId !== null) return;
     renderer.domElement.setPointerCapture(e.pointerId);
     joyStart(e);
   } else {
-    if (lookTouch.id !== null) return;
     renderer.domElement.setPointerCapture(e.pointerId);
+    lookTouch.dx = lookTouch.dy = 0;
     lookTouch.id = e.pointerId; lookTouch.x = e.clientX; lookTouch.y = e.clientY;
   }
   document.querySelector("#looknote")?.classList.add("gone"); // compris : l'aide s'efface
@@ -7619,6 +7633,12 @@ for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) renderer.d
   if (e.pointerId === joyId && t !== "lostpointercapture") resetJoy(e);
   if (e.pointerId === lookTouch.id) lookTouch.id = null;
 });
+// Filet de sécurité iPhone : plus aucun doigt sur l'écran (ou l'app passe en
+// arrière-plan) = joystick et regard relâchés, quoi qu'aient dit les pointeurs.
+const releaseTouches = () => { lookTouch.id = null; lookTouch.dx = lookTouch.dy = 0; if (joyId !== null) resetJoy(); };
+for (const t of ["touchend", "touchcancel"]) addEventListener(t, (e) => { if (!e.touches.length) releaseTouches(); }, { passive: true });
+addEventListener("blur", releaseTouches);
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseTouches(); });
 // Caméra automatique (téléphone) : appelée à chaque image avant la marche.
 function touchCamera(dt) {
   if (!TOUCH_UI || !started || godMode || editor.isOpen) return;
@@ -8909,16 +8929,20 @@ const slippers = (() => {
   const make = (side) => {
     const f = new THREE.Group();
     const so = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), sole);
-    so.scale.set(0.066, 0.017, 0.15); so.position.set(0, 0.014, -0.02);
-    const up = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16), suede);
-    up.scale.set(0.064, 0.066, 0.142); up.position.set(0, 0.026, -0.022);
+    so.scale.set(0.071, 0.018, 0.158); so.position.set(0, 0.014, -0.018);
+    // corps : une gélule couchée (bouts bien ronds), un peu aplatie
+    const up = new THREE.Mesh(new THREE.CapsuleGeometry(1, 1.9, 12, 28), suede);
+    up.rotation.x = Math.PI / 2; up.scale.set(0.064, 0.064, 0.068); up.position.set(0, 0.03, -0.012);
+    // bout rond et dodu, comme une botte fourrée
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16), suede);
+    cap.scale.set(0.068, 0.058, 0.07); cap.position.set(0, 0.034, -0.068);
     const cuff = new THREE.Mesh(fluff(new THREE.TorusGeometry(0.047, 0.024, 12, 28), 0.008, side * 3), wool);
     cuff.rotation.x = Math.PI / 2 - 0.12; cuff.position.set(0, 0.075, 0.045);
     const lining = new THREE.Mesh(fluff(new THREE.SphereGeometry(0.05, 18, 10), 0.006, side * 7), wool);
     lining.scale.set(1, 0.35, 1); lining.position.set(0, 0.074, 0.045);
     const toe = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0025, 6, 20, Math.PI), sole);
-    toe.rotation.set(-Math.PI / 2 + 0.5, 0, 0); toe.position.set(0, 0.066, -0.08);
-    for (const m of [so, up, cuff, lining, toe]) { m.receiveShadow = true; f.add(m); }
+    toe.rotation.set(-Math.PI / 2 + 0.35, 0, 0); toe.position.set(0, 0.07, -0.05);
+    for (const m of [so, up, cap, cuff, lining, toe]) { m.receiveShadow = true; f.add(m); }
     f.rotation.y = -side * 0.09; // pointes légèrement ouvertes
     g.add(f); return f;
   };
