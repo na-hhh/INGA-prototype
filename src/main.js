@@ -7534,7 +7534,7 @@ const joy = document.querySelector('#joystick');
 await bootYield();
 const knob = document.querySelector('#knob');
 await bootYield();
-const JOY_R = 46; // course du plot (px)
+const JOY_R = 36; // course du plot (px)
 const JOY_DEAD = 0.1; // zone morte : le pouce posé ne fait pas dériver
 let joyId = null, joyCx = 0, joyCy = 0, joyT0 = 0, joyMaxD = 0, joyEdge = 0, turnVel = 0;
 await bootYield();
@@ -7569,6 +7569,7 @@ function joyUpdate(e) {
   knob.style.transform = `translate(calc(-50% + ${ux * m * JOY_R}px), calc(-50% + ${uy * m * JOY_R}px))`;
   joy.style.setProperty("--dir", Math.atan2(ux, -uy) + "rad");
   joy.style.setProperty("--mag", r.toFixed(3));
+  joy.style.setProperty("--len", (m * JOY_R).toFixed(1) + "px");
 }
 function resetJoy(e) {
   if (e && e.pointerId !== joyId) return;
@@ -7580,6 +7581,7 @@ function resetJoy(e) {
   if (joyRun) { joyRun = false; joy.classList.remove("run"); }
   knob.style.transform = "";
   joy.style.setProperty("--mag", 0);
+  joy.style.setProperty("--len", "0px");
   joy.classList.remove("active");
 }
 joy.addEventListener("pointerdown", (e) => { e.preventDefault(); joy.setPointerCapture(e.pointerId); joyStart(e); });
@@ -7589,7 +7591,7 @@ joy.addEventListener("pointercancel", resetJoy);
 // Regard au pouce droit : la vue suit le doigt (≈ 0,3° par point d'écran,
 // un peu plus vif quand le geste est rapide), avec un léger lissage.
 const lookTouch = { id: null, x: 0, y: 0, dx: 0, dy: 0 };
-const LOOK_K = 0.005;
+const LOOK_K = 0.0032; // (0,18° par point d'écran ; 0,005 était trop vif sur iPhone)
 renderer.domElement.addEventListener("pointerdown", (e) => {
   if (e.pointerType !== "touch") return;
   if (e.clientX < innerWidth * 0.5) {
@@ -9144,15 +9146,11 @@ const entryMirror = (() => {
 function sstepM(e0, e1, x) { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
 
 // ---- La vue : avatar (3ᵉ personne), spectateur, première personne ----------
-// Trois points de vue, mélangés selon la SEULE position du personnage :
-// - loin des œuvres : derrière l'avatar-antenne ;
-// - dans la première zone devant une œuvre : la caméra glisse vers le point
-//   de vue idéal (l'œuvre entière dans le cadre, bien en face) et l'avatar
-//   s'efface — on ne fait plus que regarder ;
-// - dans la seconde zone, plus près : la caméra rejoint les yeux (première
-//   personne) pour les détails.
-// Les zones se règlent sur la taille de chaque œuvre ; entre deux œuvres
-// voisines, les points de vue se fondent l'un dans l'autre.
+// Première personne partout ; devant chaque œuvre, UNE zone (un rectangle
+// tracé au sol, voir workZone) : dedans, la caméra glisse vers le point de
+// vue idéal (l'œuvre entière dans le cadre, bien en face) ; dehors, elle est
+// aux yeux. (La 3ᵉ personne du prototype garde la caméra derrière l'avatar
+// hors des zones.)
 const _vE = new THREE.Euler();
 const viewSt = { freeW: null, yaw0: 0, pitch0: 0, on: false, s: 0, f: 0, sE: 0, best: null, init: false, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), eye: new THREE.Vector3(), eyeQ: new THREE.Quaternion() };
 const _vP = new THREE.Vector3(), _vC = new THREE.Vector3(), _vS = new THREE.Vector3(), _vT = new THREE.Vector3(), _vQs = new THREE.Quaternion(), _vM = new THREE.Matrix4(), _vUp = new THREE.Vector3(0, 1, 0), _vFeet = new THREE.Vector3();
@@ -9162,6 +9160,29 @@ const ceilAt = (x, z) => (x < PAPER.X1 + 0.3 ? PAPER.H : x > ROOM_E.X0 - 0.3 ? R
 // surtout la hauteur, et le point de vue ne recule jamais au-delà de 8 m.
 // (téléphone en portrait : on recule assez pour voir l'œuvre en entier en largeur)
 const workFit = (w) => Math.min(8, (Math.max(w.h, w.w / Math.max(camera.aspect, 0.5)) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12 + 0.25);
+// ---- La zone devant chaque œuvre ----
+// UNE seule zone : un petit rectangle tracé au sol devant l'œuvre (un trait
+// clair, discret). On y entre : la caméra « sort du cadrage » de la première
+// personne et glisse vers le point de vue idéal (l'œuvre entière, bien en
+// face, à hauteur de son centre). On en sort : retour aux yeux.
+const zoneMat = new THREE.MeshBasicMaterial({ color: '#f4efe2', transparent: true, opacity: 0.22, depthWrite: false, fog: false, toneMapped: false });
+function workZone(w) {
+  if (w.zone) return w.zone;
+  const F = workFit(w);
+  let d = THREE.MathUtils.clamp(F * 0.62, 1.5, 3.4);
+  for (let k = 0; k < 20 && !canOccupy(w.center.x + w.normal.x * d, w.center.z + w.normal.z * d); k++) d += 0.2;
+  const hw = THREE.MathUtils.clamp(w.w * 0.3, 0.45, 0.75), hd = 0.42, t = 0.022;
+  const shape = new THREE.Shape([new THREE.Vector2(-hw, -hd), new THREE.Vector2(hw, -hd), new THREE.Vector2(hw, hd), new THREE.Vector2(-hw, hd)]);
+  shape.holes.push(new THREE.Path([new THREE.Vector2(-hw + t, -hd + t), new THREE.Vector2(-hw + t, hd - t), new THREE.Vector2(hw - t, hd - t), new THREE.Vector2(hw - t, -hd + t)]));
+  const x = w.center.x + w.normal.x * d, z = w.center.z + w.normal.z * d;
+  const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), zoneMat.clone());
+  mesh.position.set(x, walkGround(x, z).y + 0.012, z);
+  mesh.rotation.y = Math.atan2(w.normal.x, w.normal.z);
+  mesh.renderOrder = 2;
+  scene.add(mesh);
+  w.zone = { d, hw, hd, F, mesh, k: 0 };
+  return w.zone;
+}
 function viewBegin(dt) {
   // Assis : la vue reste derrière l'avatar (posé sur le banc), libre à la
   // souris ; les zones des œuvres sont en pause.
@@ -9173,34 +9194,22 @@ function viewBegin(dt) {
   _vS.set(0, 0, 0); _vT.set(0, 0, 0);
   // Première personne : seule l'œuvre qu'on REGARDE compte (le cartel ne
   // s'ouvre pas pour une toile dans le dos).
-  const fp = !thirdPerson, lfx = -Math.sin(yaw), lfz = -Math.cos(yaw);
+  const fp = !thirdPerson;
+  for (const w of works) if (w.zone) w.zone.k = 0;
   for (const w of seated ? [] : works) {
     if (!w.normal) continue;
     const dx = eye.x - w.center.x, dz = eye.z - w.center.z;
     const along = dx * w.normal.x + dz * w.normal.z;
     if (along < 0.15) continue;
     const lat = Math.abs(dx * w.normal.z - dz * w.normal.x);
-    const F = workFit(w);
-    // Zone spectateur resserrée : bien en face, et pas trop loin (on en sort
-    // en quelques pas en arrière ou de côté).
-    let gate = sstep(w.w / 2 + 0.6, w.w / 2 - Math.min(0.6, w.w * 0.15), lat);
-    if (fp) { const dl = Math.hypot(dx, dz) || 1; gate *= sstep(0.45, 0.8, -(dx * lfx + dz * lfz) / dl); }
-    // Entrée en douceur sur une plus longue distance (la caméra quitte
-    // l'arrière de l'avatar sans à-coup) ; pleine vue à la même distance.
-    const s = gate * sstep(F * 1.3 + 3.4, F * 1.0, along);
+    const Z = workZone(w);
+    // Dans le rectangle (bords adoucis de 20 cm) : vue idéale.
+    const s = sstep(Z.hw + 0.2, Z.hw - 0.05, lat) * sstep(Z.hd + 0.2, Z.hd - 0.05, Math.abs(along - Z.d));
+    Z.k = s;
     if (s <= 0.001) continue;
-    // Première personne : un passage long et doux (on approche des détails).
-    const ff = sstep(Math.max(2.4, F * 1.05), Math.max(1.1, F * 0.4), along);
-    f = Math.max(f, gate * ff);
-    // Le point de vue spectateur reste centré sur l'œuvre mais AVANCE avec le
-    // visiteur quand il s'approche (plus de saut entre la vue d'ensemble et
-    // les yeux).
-    _vP.copy(w.center).addScaledVector(w.normal, Math.max(0.6, Math.min(along + 1.2, F * 1.35)));
-    // Hauteur : celle du centre de l'œuvre en vue d'ensemble, qui redescend
-    // vers les yeux à mesure qu'on s'approche (pas de chute au passage en
-    // première personne).
-    const yk = THREE.MathUtils.clamp((along - F * 0.3) / (F * 0.75), 0, 1);
-    _vP.y = THREE.MathUtils.clamp(THREE.MathUtils.lerp(eye.y + 0.1, w.center.y, yk * yk * (3 - 2 * yk)), 1.35, ceilAt(_vP.x, _vP.z) - 0.6);
+    // Le point de vue idéal : l'œuvre entière dans le cadre, bien en face.
+    _vP.copy(w.center).addScaledVector(w.normal, THREE.MathUtils.clamp(Z.F, 0.9, 8));
+    _vP.y = THREE.MathUtils.clamp(w.center.y, 1.35, ceilAt(_vP.x, _vP.z) - 0.6);
     _vS.addScaledVector(_vP, s); _vT.addScaledVector(w.center, s); sw += s;
     if (s > sMax) { sMax = s; best = w; }
   }
@@ -9210,6 +9219,8 @@ function viewBegin(dt) {
   viewSt.sS = (viewSt.sS ?? sMax) + (sMax - (viewSt.sS ?? sMax)) * kz;
   viewSt.fS = (viewSt.fS ?? f) + (f - (viewSt.fS ?? f)) * kz;
   const fz = viewSt.fS, sE = viewSt.sS * (1 - fz);
+  // Le trait du rectangle s'éclaire un peu quand on est dedans.
+  for (const w of works) if (w.zone) { const m = w.zone.mesh.material, o = 0.2 + 0.4 * w.zone.k; m.opacity += (o - m.opacity) * Math.min(1, dt * 6); }
   viewSt.s = sMax; viewSt.f = fz; viewSt.sE = sE; viewSt.best = best;
   // Première personne (par défaut) : hors des zones, la caméra est aux yeux ;
   // dans la première zone, elle glisse quand même vers le point de vue idéal
@@ -9289,7 +9300,9 @@ function viewEnd() {
 function artFocusStep(dt) {
   // La fiche d'une œuvre se referme quand on s'éloigne d'elle (70 cm).
   { const ep = viewSt.on ? viewSt.eye : camera.position; if (panel.style.display === 'block' && Math.hypot(ep.x - panelAt.x, ep.z - panelAt.z) > 0.7) panel.style.display = 'none'; }
-  const best = viewSt.on && viewSt.s > 0.3 && panel.style.display !== 'block' ? viewSt.best : null;
+  // (téléphone et tablette : pas de cartel ni de loupe pour l'instant — ils
+  // recouvraient l'œuvre ; l'œuvre seule, en grand)
+  const best = !isCoarse && viewSt.on && viewSt.s > 0.3 && panel.style.display !== 'block' ? viewSt.best : null;
   lockT = best && viewSt.sE > 0.85 && playerSpeed < 0.3 ? lockT + dt : Math.max(0, lockT - dt * 2);
 
   // Le cartel.
@@ -9693,6 +9706,7 @@ function animate() {
     const d = camera.position.distanceTo(w.pos);
     if (d < dist) { dist = d; nearest = w; }
   }
+  if (isCoarse) nearest = null; // (téléphone : pas de fiche d'œuvre pour l'instant)
   activeWork = nearest;
   const nearWin = level === 'hall' && camera.position.distanceTo(winMesh.position) < 2.4;
   const nearDoor = level === 'hall' && camera.position.distanceTo(door.pos) < 3.4;

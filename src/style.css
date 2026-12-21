@@ -413,46 +413,37 @@ body.phone.portrait.in-gallery #rotate{display:flex;position:fixed;inset:0;z-ind
 @keyframes rotTurn{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 
 /* ---- Deux pouces : joystick FIXE à gauche (marcher), regard à droite -------
-   Le joystick ne bouge jamais : un disque de verre dépoli cerclé de
-   lumière, quatre chevrons, et un galet clair qui glisse dedans ; un arc
-   lumineux montre la direction et s'allonge avec la poussée ; au bout vers
-   l'avant (on presse le pas), un halo chaud. À droite, rien : on glisse. */
+   Esprit des joysticks des bons jeux mobiles (Brawl Stars…) : épuré. Un
+   anneau fin sur un disque fumé, quatre petits chevrons, un galet clair ;
+   en poussant, une traînée de lumière relie le centre au galet (on voit
+   d'un coup d'œil où l'on va et à quelle vitesse), le galet s'éclaire ; au
+   bout vers l'avant (on presse le pas), un halo chaud. Il ne bouge jamais. */
 @media (pointer:coarse){
-  #joystick,#joystick.active{position:fixed;left:calc(34px + env(safe-area-inset-left));top:auto;bottom:calc(26px + env(safe-area-inset-bottom));width:138px;height:138px;transform:none;opacity:.78;border-radius:50%;
-    background:radial-gradient(circle at 50% 50%,#1a1d1b10 0 34%,#f4f1ea1a 35% 36%,#1a1d1b14 37%),radial-gradient(circle at 50% 30%,#f4f1ea2e,#1a1d1b2a 75%);
-    box-shadow:inset 0 0 0 1.5px #f4f1ea70,inset 0 2px 10px #ffffff22,inset 0 -8px 22px #0000002e,0 12px 34px #0000004d;
-    backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25);transition:opacity .2s,box-shadow .3s}
-  #joystick.active{opacity:1;box-shadow:inset 0 0 0 1.5px #f4f1eaa8,inset 0 2px 10px #ffffff2e,inset 0 -8px 22px #0000002e,0 12px 34px #00000059}
+  #joystick,#joystick.active{--len:0px;position:fixed;left:calc(30px + env(safe-area-inset-left));top:auto;bottom:calc(24px + env(safe-area-inset-bottom));width:112px;height:112px;transform:none;opacity:.7;border-radius:50%;
+    background:radial-gradient(circle,#14171540 0 55%,#1417155c 100%);box-shadow:inset 0 0 0 1.5px #f4f1ea80,0 0 0 5px #f4f1ea0f,0 10px 26px #00000040;transition:opacity .2s,box-shadow .25s}
+  #joystick.active{opacity:1;box-shadow:inset 0 0 0 1.5px #f4f1eacc,0 0 0 5px #f4f1ea1c,0 10px 26px #00000052}
   #joystick::after{display:none}
-  #joystick::before{inset:-4px;opacity:calc(var(--mag) * 1.3);background:conic-gradient(from -42deg,transparent,#fbf3dcf5 42deg,transparent 84deg)}
-  #joystick .jc{position:absolute;width:9px;height:9px;border:solid #f4f1eab0;border-width:2px 2px 0 0;transition:opacity .2s}
-  #joystick .jc.n{left:50%;top:13px;transform:translateX(-50%) rotate(-45deg)}
-  #joystick .jc.s{left:50%;bottom:13px;transform:translateX(-50%) rotate(135deg)}
-  #joystick .jc.e{top:50%;right:13px;transform:translateY(-50%) rotate(45deg)}
-  #joystick .jc.w{top:50%;left:13px;transform:translateY(-50%) rotate(-135deg)}
-  #joystick.active .jc{opacity:.45}
-  #knob{width:58px;height:58px;background:radial-gradient(circle at 40% 30%,#fbfaf6,#e4e0d5 48%,#bfbab0 100%);
-    box-shadow:inset 0 0 0 5px #ffffff38,inset 0 -4px 7px #6c675e55,0 8px 16px #0000005c,0 0 0 1px #00000024}
-  #knob::after{content:"";position:absolute;inset:17px;border-radius:50%;box-shadow:inset 0 1px 2px #6c675e66,0 1px 0 #ffffffaa;opacity:.8}
-  #joystick.run{box-shadow:inset 0 0 0 1.5px #f6efdc,0 0 0 7px #f6efdc26,0 0 38px #f6e2b880,0 12px 34px #0000004d}
-  #joystick.run #knob{background:radial-gradient(circle at 40% 30%,#fffdf5,#f1e2bf 50%,#c9b48a)}
+  /* La traînée : une pilule du centre au galet, tournée vers la direction. */
+  #joystick::before{content:"";position:absolute;left:50%;bottom:calc(50% - 22px);width:44px;margin-left:-22px;height:calc(44px + var(--len));inset:auto auto calc(50% - 22px) 50%;border-radius:22px;opacity:calc(var(--mag) * 1.4);
+    transform-origin:50% calc(100% - 22px);transform:rotate(var(--dir));background:linear-gradient(to top,#f4f1ea00 30%,#f4f1ea38);mask:none;-webkit-mask:none;transition:opacity .12s}
+  #joystick .jc{position:absolute;width:7px;height:7px;border:solid #f4f1ea99;border-width:1.6px 1.6px 0 0;transition:opacity .2s}
+  #joystick .jc.n{left:50%;top:11px;transform:translateX(-50%) rotate(-45deg)}
+  #joystick .jc.s{left:50%;bottom:11px;transform:translateX(-50%) rotate(135deg)}
+  #joystick .jc.e{top:50%;right:11px;transform:translateY(-50%) rotate(45deg)}
+  #joystick .jc.w{top:50%;left:11px;transform:translateY(-50%) rotate(-135deg)}
+  #joystick.active .jc{opacity:.3}
+  #knob{width:44px;height:44px;z-index:1;background:radial-gradient(circle at 42% 32%,#ffffff,#ebe7dd 52%,#c9c4b9);
+    box-shadow:inset 0 -3px 5px #6c675e4d,inset 0 1px 1px #fff,0 5px 12px #0000004d,0 0 0 1px #00000014;transition:transform .3s cubic-bezier(.25,1.6,.45,1),box-shadow .2s}
+  #knob::after{content:"";position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:#8f897d;box-shadow:inset 0 1px 1px #0003,0 1px 0 #fff8;opacity:.75}
+  #joystick.active #knob{box-shadow:inset 0 -3px 5px #6c675e4d,inset 0 1px 1px #fff,0 5px 14px #00000059,0 0 0 1px #00000014,0 0 16px #fff6e066}
+  #joystick.run{box-shadow:inset 0 0 0 1.5px #f6efdc,0 0 0 6px #f6efdc2e,0 0 30px #f6e2b88c,0 10px 26px #00000040}
+  #joystick.run #knob{background:radial-gradient(circle at 42% 32%,#fffdf6,#f3e3bd 52%,#cdb487)}
   #looknote{left:0;right:0;transform:none;display:flex;justify-content:space-around;font-size:12px}
 }
-/* iPhone, dans Safari : comment ouvrir INGA en plein écran (comme une app). */
-#appnote{position:absolute;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translateX(-50%);width:max-content;max-width:calc(100vw - 40px);padding:8px 14px;border-radius:20px;
-  background:#1a1d1bd9;color:#f4f1ea;font:500 12px/1.4 Inter,"DM Sans",sans-serif;letter-spacing:.02em;z-index:7;animation:lnIn .6s .8s both}
-#appnote b{font-weight:700}
-#appnote .share{display:inline-block;vertical-align:-3px;width:13px;height:15px;margin:0 2px;border:1.6px solid currentColor;border-top:0;border-radius:0 0 2px 2px;position:relative}
-#appnote .share::before{content:"";position:absolute;left:50%;top:-6px;width:1.6px;height:11px;background:currentColor;transform:translateX(-50%)}
-#appnote .share::after{content:"";position:absolute;left:50%;top:-6px;width:5px;height:5px;border:solid currentColor;border-width:1.6px 0 0 1.6px;transform:translateX(-50%) rotate(45deg)}
-body.phone.portrait #appnote{top:auto;bottom:calc(140px + env(safe-area-inset-bottom))}
 /* FLUIDITÉ : pas de flou d'arrière-plan (backdrop-filter) sur ce qui flotte
    au-dessus de la 3D — le navigateur le recalculait à chaque image (mesuré :
    ~17 ms par image sur un écran de téléphone). Fonds un peu plus denses à la
    place, même allure. */
 #hud *,#menuBtn,#hint{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 #hint{background:#101311d9}
-@media (pointer:coarse){
-  #joystick,#joystick.active{background:radial-gradient(circle at 50% 50%,#1a1d1b26 0 34%,#f4f1ea24 35% 36%,#1a1d1b33 37%),radial-gradient(circle at 50% 30%,#f4f1ea38,#1a1d1b55 75%)}
-}
 #cartel .ct-in{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:#151816e6}

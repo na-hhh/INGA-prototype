@@ -30,6 +30,12 @@ poussé : il est resté sur ce PC (à pousser dès qu'on y a accès :
   Sur l'écran d'accueil »).
 - Plus de flou d'arrière-plan (backdrop-filter) au-dessus de la 3D :
   ~17 ms par image sur écran de téléphone.
+- Œuvres : UNE seule zone, un rectangle tracé au sol devant chaque œuvre
+  (workZone) ; dedans, vue idéale (l'œuvre entière) ; dehors, les yeux.
+  Téléphone : plus de cartel ni de loupe ni de « Touchez pour découvrir »
+  (ils recouvraient l'œuvre) — à refaire proprement plus tard.
+- Joystick plus petit (112 px), épuré (anneau fin, traînée centre → galet) ;
+  regard au pouce droit ralenti (LOOK_K 0,0032), validé fluide sur iPhone.
 - Test téléphone : `npx vite --mode public --host 0.0.0.0 --port 5181`, puis
   http://<IP du Mac>:5181 sur l'iPhone (même Wi-Fi).
 - À vérifier sur un vrai iPhone : fluidité en MOYEN, vitesse du regard
