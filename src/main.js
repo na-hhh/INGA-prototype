@@ -1882,9 +1882,9 @@ function placeProp(id, i, x, y, z, { rot = 0, scale = 1, sink = 0, hi = false, m
 // perimeter. It never crosses the floor.
 await bootYield();
 const HALL = {
-  x: 13.5,
+  x: 16.5,
   doorZ: -4.85,
-  north: 18.4,
+  north: 23.4,
   channel: 0.88,
   wallT: 0.46,
   wallTop: 7.4,
@@ -2663,7 +2663,7 @@ await bootYield();
 await bootYield();
 // x1 : la mousse gagne la galerie — sa lisière avance en langues
 // irrégulières jusqu'à ~1 m de l'axe (voir loungeEdgeX).
-const LOUNGE = { x0: -(13.5 - 0.88 - 1.8), x1: -0.7, z0: (-4.85 + 0.88) + 2.2, z1: 18.4 + 0.46 + 9 - 1.95 };
+const LOUNGE = { x0: -(HALL.x - HALL.channel - 4.6), x1: -0.7, z0: (HALL.doorZ + HALL.channel) + 2.2, z1: HALL.north + HALL.wallT + 9 - 1.95 };
 // La lisière est du tapis de mousse : de grandes langues qui avancent vers
 // le centre (jusqu'à x ≈ −1), et des baies où le béton reprend (x ≈ −3,6).
 function loungeEdgeX(z) {
@@ -2677,10 +2677,10 @@ function loungeFade(x, z) {
   const dS = z - (LOUNGE.z0 + 0.8 * Math.max(0, rockFbm(x * 0.35 + 22, 9) - 0.3));
   const dN = LOUNGE.z1 - 0.6 * Math.max(0, rockFbm(x * 0.35 + 6, 7) - 0.3) - z;
   // (le canal du milieu n'existe plus : la mousse est d'un seul tenant)
-  const dX = NO_CROSS ? 99 : Math.abs(z - ((-4.85 + 18.4) / 2)) - (0.44 + 0.05 + 0.35 * Math.max(0, rockFbm(x * 0.4 + 12, 3) - 0.4));
+  const dX = NO_CROSS ? 99 : Math.abs(z - ((HALL.doorZ + HALL.north) / 2)) - (0.44 + 0.05 + 0.35 * Math.max(0, rockFbm(x * 0.4 + 12, 3) - 0.4));
   // The north canal along the bay stays open water: the moss stops at its
   // lip and starts again on the terrace, beyond the glass.
-  const dC = Math.max((18.4 - 0.88 - 0.05) - z, z - (18.4 + 0.46 + 0.08));
+  const dC = Math.max((HALL.north - HALL.channel - 0.05) - z, z - (HALL.north + HALL.wallT + 0.08));
   const dX2 = Math.min(dX, dC);
   const d = Math.min(dW, dE, dS, dN, dX2);
   if (d <= 0) return 0;
@@ -7328,6 +7328,15 @@ function warmIslesLater() {
   };
   requestAnimationFrame(step);
 }
+// L'aide des commandes s'en va comme un voile : elle se soulève, s'envole un
+// peu en se floutant et s'efface (au bout de 10 s, ou dès qu'on quitte
+// l'entrée pour la galerie).
+function ctrlNoteOff() {
+  const n = document.querySelector('#ctrlnote');
+  if (!n || n.classList.contains('off')) return;
+  n.classList.add('off');
+  setTimeout(() => n.remove(), 1700);
+}
 function reveal() {
   setTimeout(warmIslesLater, 600);
   setLoad(1, 'Bienvenue');
@@ -7346,8 +7355,7 @@ function reveal() {
     document.body.append(n);
     document.querySelector('#looknote')?.classList.add('gone');
     setTimeout(() => n.classList.add('on'), 1100);
-    setTimeout(() => n.classList.remove('on'), 11100);
-    setTimeout(() => n.remove(), 12500);
+    setTimeout(ctrlNoteOff, 11100);
   }
   // Each dev resumes in the level they were working on (menu Échap).
   if (!PUBLIC) try {
@@ -9887,6 +9895,7 @@ function animate() {
   else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
   entryMirror.step(camera.position);
   slippers.step(dt);
+  if (started && camera.position.z > HALL.doorZ + 0.5 && document.querySelector('#ctrlnote')) ctrlNoteOff();
   tpBegin(dt);
   const viewed = viewBegin(dt);
   artFocusStep(dt); // après la vue : le cartel se place sur l'image réellement montrée

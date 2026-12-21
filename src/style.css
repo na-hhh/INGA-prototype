@@ -454,3 +454,9 @@ body.phone.portrait.in-gallery #rotate{display:flex;position:fixed;inset:0;z-ind
 #ctrlnote.on{opacity:1;transform:translate(-50%,-50%)}
 #ctrlnote b{font-weight:600}
 #ctrlnote i{width:1px;height:14px;background:#f4f1ea55}
+#ctrlnote.off{animation:ingaVeil 1.6s cubic-bezier(.3,.1,.3,1) forwards}
+@keyframes ingaVeil{
+  0%{opacity:1;transform:translate(-50%,-50%);filter:blur(0)}
+  25%{opacity:.95;transform:translate(-50%,-50%) translateY(3px) scaleY(.98)}
+  100%{opacity:0;transform:translate(-50%,-50%) translateY(-38px) scale(1.06,1.12) skewX(-3deg);filter:blur(9px);letter-spacing:.12em}
+}
