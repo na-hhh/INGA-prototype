@@ -45,6 +45,23 @@ const TEX_PENDING = new Set();
 
 // (?touch, en développement seulement : simuler un téléphone pour les tests)
 const isCoarse = matchMedia('(pointer:coarse)').matches || (!PUBLIC && new URLSearchParams(location.search).has('touch'));
+// SMARTPHONE (pas les tablettes) : la galerie ne se visite qu'en format
+// paysage. Dès le chargement, une invitation à tourner le téléphone ; dans
+// la galerie, en portrait, un écran « Tournez votre téléphone » la met en
+// pause (verrouillage de l'orientation là où le navigateur le permet).
+const IS_PHONE = isCoarse && (Math.min(screen.width, screen.height) <= 540 || /iPhone|iPod|Android.+Mobile/i.test(navigator.userAgent));
+const phonePortrait = () => IS_PHONE && innerHeight > innerWidth;
+if (IS_PHONE) {
+  document.body.classList.add('phone');
+  const rot = document.createElement('div');
+  rot.id = 'rotate';
+  rot.innerHTML = '<div class="rot-phone" aria-hidden="true"><i></i></div><p class="rot-big">Tournez votre téléphone</p><p class="rot-small">La galerie se visite en format paysage</p>';
+  document.body.appendChild(rot);
+  const flag = () => document.body.classList.toggle('portrait', phonePortrait());
+  flag();
+  addEventListener('resize', flag);
+  screen.orientation?.addEventListener?.('change', flag);
+}
 
 // ---- Qualité graphique ----------------------------------------------------
 // 'low'    : machines modestes (puces Intel intégrées, mobiles). Pas de SSR,
@@ -105,20 +122,23 @@ const QUALITY = (() => {
 })();
 const LITE = QUALITY !== 'high';
 const Q = {
-  low:    { minScale: 0.45, maxScale: 0.8,  shadowMap: 1024, softShadows: false, bloom: false, smaa: false, shadowEvery: 3 },
+  low:    { minScale: 0.5,  maxScale: 1.6,  shadowMap: 1024, softShadows: false, bloom: false, smaa: false, shadowEvery: 3 },
   medium: { minScale: 0.6,  maxScale: 1.0,  shadowMap: 2048, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
   high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
 }[QUALITY];
 // Mode secours : rendu logiciel détecté, ou machine trop lente même en LÉGER
 // (retenu par calibrate) — petite résolution, ombres espacées.
-const SAFE_MODE = SOFTWARE_GL || (() => { try { return localStorage.getItem('inga-safe') === '1'; } catch { return false; } })();
+const SAFE_MODE = SOFTWARE_GL || (() => { try { return localStorage.getItem('inga2-safe') === '1'; } catch { return false; } })();
 if (SAFE_MODE) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
+// (LÉGER, depuis le panorama des îles : le rendu ne coûte presque plus en
+// pixels, la résolution peut monter haut ; l'analyse au chargement et la
+// résolution adaptative la règlent sur chaque appareil.)
 // TÉLÉPHONES : même rendu LÉGER, mais une résolution bien plus haute. À 0,8
 // pixel interne par pixel CSS, un écran ×3 (iPhone) affichait ~4 fois moins
 // de détail qu'il n'en peut : les toiles semblaient sans résolution. Les
 // téléphones récents tiennent 1,2–1,35 ; la résolution adaptative redescend
 // (jusqu'à 0,7) si ça rame.
-else if (isCoarse) { Q.minScale = 0.7; Q.maxScale = 1.35; }
+else if (isCoarse) { Q.minScale = 0.8; Q.maxScale = 2.0; }
 // ---- Ombres du soleil à pénombre variable (PCSS) ------------------------------
 // Une vraie ombre de soleil est nette au pied de l'objet et s'adoucit en
 // s'éloignant : la pénombre grandit avec la distance entre l'objet qui fait
@@ -275,10 +295,18 @@ if (QUALITY !== 'low') {
 // Résolution interne = taille CSS × renderScale (≤ devicePixelRatio).
 let renderScale = Math.min(devicePixelRatio, Q.maxScale);
 // (la résolution trouvée par l'analyse d'une visite précédente)
-try { const v = parseFloat(localStorage.getItem('inga-calib-scale-' + QUALITY)); if (v >= Q.minScale && v <= Q.maxScale) renderScale = Math.min(renderScale, v); } catch { /* stockage indisponible */ }
+try { const v = parseFloat(localStorage.getItem('inga2-calib-scale-' + QUALITY)); if (v >= Q.minScale && v <= Q.maxScale) renderScale = Math.min(renderScale, v); } catch { /* stockage indisponible */ }
 
 const app = document.querySelector('#app');
-app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Glissez le pouce pour marcher · touchez pour sauter</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p id="artMeta" style="font-size:11px;opacity:.6"></p></div>`;
+app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="lookpad" aria-hidden="true"></div><div id="looknote"><span>Pouce gauche · marcher</span><span>Pouce droit · regarder</span></div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p id="artMeta" style="font-size:11px;opacity:.6"></p></div>`;
+// Accueil et chargement, sur smartphone tenu droit : l'invitation à passer
+// en paysage (elle disparaît d'elle-même une fois le téléphone tourné).
+if (IS_PHONE) {
+  const ln = document.createElement('div');
+  ln.id = 'landnote';
+  ln.innerHTML = '<span class="ln-ico" aria-hidden="true"></span><span>Passez votre téléphone en <b>format paysage</b> pour la visite</span>';
+  document.querySelector('#intro').appendChild(ln);
+}
 if (SOFTWARE_GL) {
   const note = document.createElement('div');
   note.textContent = 'Ce navigateur n\u2019utilise pas la carte graphique : INGA tourne au ralenti. Pour la version fluide, ouvrez-le dans Firefox, Chrome ou Safari.';
@@ -500,6 +528,13 @@ function setLoad(p, txt) {
     // Le geste d'entrée sert aussi à prendre la souris : on arrive dans la
     // galerie en contrôlant déjà la caméra (sans clic de plus).
     if (matchMedia('(pointer:fine)').matches) { try { document.querySelector('#app canvas, canvas')?.requestPointerLock?.()?.catch?.(() => {}); } catch { /* geste trop ancien */ } }
+    if (IS_PHONE) {
+      try {
+        const el = document.documentElement;
+        const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : null;
+        Promise.resolve(p).then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+      } catch { /* pas de plein écran (iPhone) : l'écran « tournez » suffit */ }
+    }
     resolveUnlock();
     enter(750);
   };
@@ -686,7 +721,7 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
 {
   const B = import.meta.env.BASE_URL + 'assets/';
   const urls = [];
-  for (const o of oeuvresData.oeuvres || []) for (const f of QUALITY === 'low' ? ['couleur-m', 'relief-m'] : ['couleur', 'relief', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const o of oeuvresData.oeuvres || []) for (const f of QUALITY === 'low' ? [isCoarse ? 'couleur-m' : 'couleur', 'relief-m'] : ['couleur', 'relief', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
   for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
   for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
@@ -4961,8 +4996,10 @@ function hangPainting(o) {
   // LÉGER (téléphones, iPhone) : images allégées (1 536 px), pas de cartes de
   // brillance ni d'ombre — la mémoire d'un téléphone ne tiendrait pas les
   // versions pleine définition de toutes les toiles.
-  const lite = QUALITY === 'low', sfx = lite ? '-m' : '';
-  artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => {
+  // (sur ordinateur, même en LÉGER, la photo en pleine définition : c'est elle
+  // que l'on regarde ; seul le relief reste allégé)
+  const lite = QUALITY === 'low', sfx = lite ? '-m' : '', csfx = lite && isCoarse ? '-m' : '';
+  artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso;
     mat.map = t; mat.color.set('#ffffff');
     // Un peu de lumière propre à la toile : ses couleurs restent celles de
@@ -5268,8 +5305,8 @@ function buildRoom(R, opt) {
     const ph = o.hauteur_m || o.hauteur_cm / 100, pw = ph * o.largeur_cm / o.hauteur_cm;
     const mat = artTrue(new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.85 }));
     const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
-    const sfx = QUALITY === 'low' ? '-m' : '';
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
+    const sfx = QUALITY === 'low' ? '-m' : '', csfx = QUALITY === 'low' && isCoarse ? '-m' : '';
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
     // La feuille, sur la face de la dalle tournée vers l'entrée, 1,5 cm devant.
     const n = new THREE.Vector3(-sx * c, 0, sx * sn);
@@ -6682,6 +6719,73 @@ function rebuildIslandLife() {
 }
 rebuildIslandLife();
 await bootYield();
+// ---- Paysage lointain en panorama (LÉGER : téléphones, petites machines) ----
+// Les îles flottantes, le ciel, les nuages et la brume du dehors coûtaient à
+// eux seuls ~3/4 de chaque image en LÉGER (1,5 million de triangles, ~800
+// appels de dessin, pour un paysage vu par les baies). En LÉGER, ils sont
+// dessinés dans un panorama (cube) autour du visiteur, une face par image, et
+// la galerie le montre en fond. Le panorama suit le visiteur (refait en
+// continu depuis sa position : la parallaxe reste juste à quelques mètres
+// près, imperceptible à 100 m et plus), le soleil, les nuages qui passent et
+// les îles qui se balancent. Double tampon : on montre toujours un panorama
+// complet. MOYEN et ÉLEVÉ dessinent toujours le paysage en vrai.
+const FAR_LAYER = 4;
+const farView = (() => {
+  if (QUALITY !== 'low') return null;
+  // (une face toutes les 3 images : ~2,5 ms la face sur une puce Intel, coût
+  // de dessin et non de pixels ; mesuré : 60 i/s tenues)
+  let S = isCoarse ? 512 : 768;
+  const mk = () => new THREE.WebGLCubeRenderTarget(S, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true });
+  let front = mk(), back = mk();
+  const cube = new THREE.CubeCamera(0.5, 1200, back);
+  cube.coordinateSystem = renderer.coordinateSystem;
+  cube.updateCoordinateSystem();
+  const faces = cube.children;
+  for (const c of faces) { c.layers.set(FAR_LAYER); }
+  let face = 0, ready = false, on = false, tagged = -1, tick = 0;
+  // Tout ce qui est « dehors » passe sur le calque du panorama ; la galerie,
+  // son île et les lianes qui en partent restent dessinées en vrai.
+  function tag() {
+    const keep = new Set();
+    for (const it of isles.items.values()) if (it.P.kind === 'gallery') { keep.add(it.group); for (const lid of isles.linksOf(it.def.id)) { const l = isles.links.get(lid); if (l) keep.add(l.group); } }
+    const far = (o) => o.traverse((x) => x.layers.set(FAR_LAYER));
+    for (const c of isles.root.children) if (!keep.has(c)) far(c);
+    far(sky);
+    if (islandFog.mesh) far(islandFog.mesh);
+    // Les lumières éclairent aussi le panorama (mêmes programmes qu'avant).
+    scene.traverse((x) => { if (x.isLight) x.layers.enable(FAR_LAYER); });
+    tagged = isles.root.children.length + (islandFog.mesh ? 1 : 0);
+  }
+  const render = (rt, i) => { renderer.setRenderTarget(rt, i); renderer.render(scene, faces[i]); };
+  return {
+    // Avant le rendu de la galerie : le panorama en fond (si actif).
+    begin() {
+      on = level === 'hall' && !godMode;
+      camera.layers.enable(FAR_LAYER);
+      if (!on) return null;
+      if (isles.root.children.length + (islandFog.mesh ? 1 : 0) !== tagged) tag();
+      const prevRT = renderer.getRenderTarget();
+      if (!ready) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); for (let i = 0; i < 6; i++) render(front, i); ready = true; face = 0; }
+      renderer.setRenderTarget(prevRT);
+      camera.layers.disable(FAR_LAYER);
+      const bg = scene.background;
+      scene.background = front.texture;
+      return bg;
+    },
+    // Après : une face du panorama suivant, depuis la position du visiteur.
+    end(bg) {
+      if (!on) return;
+      scene.background = bg;
+      if (this.skip || ++tick % (this.every || 3)) return;
+      const prevRT = renderer.getRenderTarget();
+      if (face === 0) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); }
+      render(back, face);
+      renderer.setRenderTarget(prevRT);
+      if (++face === 6) { face = 0; const t = front; front = back; back = t; }
+    },
+    resize(n) { S = n; front.dispose(); back.dispose(); front = mk(); back = mk(); ready = false; face = 0; },
+  };
+})();
 // ---- Plantes suspendues (voir hangingPlants.js) ----
 // Jardinières de béton dans la galerie, plus toutes les touffes des bords du
 // plafond (HANG_ANCHORS). Elles poussent sur leur propre horloge : dès
@@ -7129,7 +7233,7 @@ async function calibrate() {
   if (QUALITY_FROM_URL) return;
   // Déjà mesuré fluide sur cet appareil, à cette qualité : pas de nouvelle
   // mesure (les visites suivantes entrent plus vite).
-  let okBefore = null; try { okBefore = localStorage.getItem('inga-calib-ok'); } catch { /* stockage indisponible */ }
+  let okBefore = null; try { okBefore = localStorage.getItem('inga2-calib-ok'); } catch { /* stockage indisponible */ }
   if (okBefore === QUALITY) return;
   // ANALYSE DE L'APPAREIL : on mesure le temps d'une image à la résolution
   // la plus haute permise, puis on vise ~55 images/s. Le coût d'une image
@@ -7137,17 +7241,22 @@ async function calibrate() {
   // se déduit de la mesure, on l'applique, on vérifie (deux essais au plus).
   // Le téléphone garde ainsi la plus haute netteté qu'il peut tenir fluide.
   const BUDGET = 18.5; // ms (~55 i/s ; un écran 60 Hz plafonne à 16,7)
+  // Par paliers, du plus net au plus léger (×0,82 à chaque fois) : les durées
+  // d'image tombent par crans (16,7 / 33,3 ms sur un écran 60 Hz), une règle
+  // de proportion surcorrigeait (on finissait au plus bas sans raison).
   const cap = Math.min(devicePixelRatio, Q.maxScale);
   setRenderScale(cap);
-  let med = await frameMs(450);
-  for (let k = 0; k < 2 && med > BUDGET * 1.15 && renderScale > Q.minScale + 0.01; k++) {
-    setRenderScale(Math.max(Q.minScale, Math.min(cap, renderScale * Math.sqrt(BUDGET / med) * 0.95)));
-    setLoad(0.93 + k * 0.02);
-    med = await frameMs(450);
+  await frameMs(120); // (la première image à cette taille)
+  let med = await frameMs(350);
+  for (let k = 0; k < 7 && med > BUDGET && renderScale > Q.minScale + 0.01; k++) {
+    setRenderScale(Math.max(Q.minScale, renderScale * 0.82));
+    setLoad(Math.min(0.95, 0.91 + k * 0.006));
+    await frameMs(80);
+    med = await frameMs(350);
   }
   setLoad(0.95);
-  try { localStorage.setItem('inga-calib-scale-' + QUALITY, renderScale.toFixed(3)); } catch { /* quota */ }
-  if (med <= 40) { try { localStorage.setItem('inga-calib-ok', QUALITY); } catch { /* quota */ } return; }
+  try { localStorage.setItem('inga2-calib-scale-' + QUALITY, renderScale.toFixed(3)); } catch { /* quota */ }
+  if (med <= 40) { try { localStorage.setItem('inga2-calib-ok', QUALITY); } catch { /* quota */ } return; }
   const i = QUALITIES.indexOf(QUALITY);
   if (i > 0) {
     try { localStorage.setItem('inga-quality-auto', QUALITIES[i - 1]); sessionStorage.setItem('inga-enter', '1'); } catch { /* stockage indisponible */ }
@@ -7156,7 +7265,7 @@ async function calibrate() {
     await new Promise(() => {}); // la page se recharge
   }
   // Déjà en LÉGER : mode secours, retenu pour la prochaine visite.
-  try { localStorage.setItem('inga-safe', '1'); } catch { /* quota */ }
+  try { localStorage.setItem('inga2-safe', '1'); } catch { /* quota */ }
   applySafeMode();
 }
 function applySafeMode() {
@@ -7201,6 +7310,7 @@ function reveal() {
   setTimeout(() => intro.classList.add('leaving'), 250);
   setTimeout(() => { intro.style.display = 'none'; }, 950);
   started = true;
+  document.body.classList.add('in-gallery');
   // Each dev resumes in the level they were working on (menu Échap).
   if (!PUBLIC) try {
     const sl = localStorage.getItem('inga-level');
@@ -7386,12 +7496,12 @@ let jumpFloat = false;
 function jump() { if (seated) { standUp(); return; } if (godMode || !grounded || !started) return; verticalVelocity = JUMP_V; grounded = false; jumpFloat = true; }
 document.querySelector('#jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
 await bootYield();
-// ---- Téléphone : joystick sous le pouce, caméra qui suit -------------------
-// Une seule commande, d'une main : le joystick apparaît là où le pouce se
-// pose, n'importe où sur l'écran (au repos il attend en bas). Avant /
-// arrière : marcher ; gauche / droite : la vue tourne dans cette direction.
-// La caméra est entièrement automatique : pas de regard libre au doigt, le
-// regard reste à l'horizontale.
+// ---- Téléphone et tablette : deux pouces, comme dans les jeux ---------------
+// MOITIÉ GAUCHE de l'écran : le joystick apparaît sous le pouce (au repos il
+// attend en bas à gauche) — avant / arrière pour marcher, gauche / droite
+// pour un pas de côté. MOITIÉ DROITE : glisser le pouce fait tourner la vue
+// (gauche / droite et haut / bas). Les deux en même temps. Un toucher bref à
+// gauche : on saute.
 await bootYield();
 const TOUCH_UI = isCoarse;
 await bootYield();
@@ -7452,18 +7562,37 @@ joy.addEventListener("pointerdown", (e) => { e.preventDefault(); joy.setPointerC
 joy.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyUpdate(e); });
 joy.addEventListener("pointerup", resetJoy);
 joy.addEventListener("pointercancel", resetJoy);
+// Regard au pouce droit : la vue suit le doigt (≈ 0,3° par point d'écran,
+// un peu plus vif quand le geste est rapide), avec un léger lissage.
+const lookTouch = { id: null, x: 0, y: 0, dx: 0, dy: 0 };
+const LOOK_K = 0.005;
 renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (e.pointerType !== "touch" || joyId !== null) return;
-  renderer.domElement.setPointerCapture(e.pointerId);
-  joyStart(e);
+  if (e.pointerType !== "touch") return;
+  if (e.clientX < innerWidth * 0.5) {
+    if (joyId !== null) return;
+    renderer.domElement.setPointerCapture(e.pointerId);
+    joyStart(e);
+  } else {
+    if (lookTouch.id !== null) return;
+    renderer.domElement.setPointerCapture(e.pointerId);
+    lookTouch.id = e.pointerId; lookTouch.x = e.clientX; lookTouch.y = e.clientY;
+    document.body.classList.add("looking");
+  }
   document.querySelector("#looknote")?.classList.add("gone"); // compris : l'aide s'efface
 });
 renderer.domElement.addEventListener("pointermove", (e) => {
   if (e.pointerId === joyId) joyUpdate(e);
+  else if (e.pointerId === lookTouch.id) {
+    const dx = e.clientX - lookTouch.x, dy = e.clientY - lookTouch.y;
+    lookTouch.x = e.clientX; lookTouch.y = e.clientY;
+    const v = Math.hypot(dx, dy), boost = 1 + Math.min(0.8, v / 60);
+    lookTouch.dx += dx * boost; lookTouch.dy += dy * boost;
+  }
 });
 await bootYield();
-for (const t of ["pointerup", "pointercancel"]) renderer.domElement.addEventListener(t, (e) => {
-  if (e.pointerId === joyId) resetJoy(e);
+for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) renderer.domElement.addEventListener(t, (e) => {
+  if (e.pointerId === joyId && t !== "lostpointercapture") resetJoy(e);
+  if (e.pointerId === lookTouch.id) { lookTouch.id = null; document.body.classList.remove("looking"); }
 });
 // Caméra automatique (téléphone) : appelée à chaque image avant la marche.
 function touchCamera(dt) {
@@ -7478,14 +7607,18 @@ function touchCamera(dt) {
   joyEdge = fwdEdge ? joyEdge + dt : 0;
   if (!joyRun && joyEdge > 0.55) { joyRun = true; joy.classList.add("run"); navigator.vibrate?.(8); }
   else if (joyRun && !fwdEdge) { joyRun = false; joy.classList.remove("run"); }
-  // Gauche / droite tourne la vue, avec de l'inertie (on entre et on sort
-  // du virage en douceur) ; un peu plus vite quand on pousse franchement.
-  const ax = Math.abs(movement.x);
-  const want = ax > 0.12 ? Math.sign(movement.x) * Math.pow((ax - 0.12) / 0.88, 1.2) * 2.3 : 0;
-  turnVel += (want - turnVel) * (1 - Math.exp(-dt / 0.12));
-  yaw -= turnVel * dt;
-  if (Math.abs(turnVel) > 0.05) lastLook = performance.now();
-  pitch += (-0.05 - pitch) * Math.min(1, dt * 1.5); // regard à l'horizontale
+  // Le regard du pouce droit, appliqué en douceur (le reste du geste passe
+  // à l'image suivante : pas d'à-coups quand les images sont irrégulières).
+  if (lookTouch.dx || lookTouch.dy) {
+    const f = Math.min(1, dt * 30);
+    const ux = lookTouch.dx * f, uy = lookTouch.dy * f;
+    lookTouch.dx -= ux; lookTouch.dy -= uy;
+    if (Math.abs(lookTouch.dx) < 0.05) lookTouch.dx = 0;
+    if (Math.abs(lookTouch.dy) < 0.05) lookTouch.dy = 0;
+    yaw -= ux * LOOK_K * mouseSens;
+    pitch = Math.max(-1.2, Math.min(1.2, pitch - uy * LOOK_K * 0.85 * mouseSens));
+    lastLook = performance.now();
+  }
 }
 function interact() {
   if (seated) { standUp(); return; }
@@ -8668,7 +8801,7 @@ function applyPendingScale() {
 let lastScaleUp = 0;
 const _artHi = new Set();
 function upgradeArt(w) {
-  if (QUALITY !== 'low' || !w?.o || _artHi.has(w.o.id)) return;
+  if (QUALITY !== 'low' || !isCoarse || !w?.o || _artHi.has(w.o.id)) return;
   _artHi.add(w.o.id);
   const piece = artPieces.find((p) => p.o === w.o);
   if (!piece) return;
@@ -8730,7 +8863,7 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) window.__inga = { get farView() { return farView; }, entryMirrorObj: () => entryMirror, works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -9155,7 +9288,7 @@ function artFocusStep(dt) {
     // (la loupe prend toute la largeur du cartel sur téléphone : on la mesure)
     const zw = ctZoom.clientWidth || 272, zh = ctZoom.clientHeight || 170;
     const Z = 8, bw = zw * Z, bh = bw * (best.h / best.w);
-    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${QUALITY === 'low' && !_artHi.has(best.o.id) ? '-m' : ''}.jpg)`;
+    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${QUALITY === 'low' && isCoarse && !_artHi.has(best.o.id) ? '-m' : ''}.jpg)`;
     ctZoom.style.backgroundSize = `${bw}px ${bh}px`;
     ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - zw / 2)}px ${-(best.detail[1] * bh - zh / 2)}px`;
   }
@@ -9216,6 +9349,9 @@ function roomsVisibility() {
 }
 function animate() {
   requestAnimationFrame(animate);
+  // Téléphone tenu en portrait, dans la galerie : en pause derrière l'écran
+  // « Tournez votre téléphone » (rien ne bouge, la batterie se repose).
+  if (started && phonePortrait()) { clock.getDelta(); return; }
   roomsVisibility();
 
   const rawDt = clock.getDelta();
@@ -9433,10 +9569,10 @@ function animate() {
   if (started && panel.style.display !== 'block' && !editor.isOpen) {
     gamepadStep(dt);
     const forward = (keys.KeyW || keys.KeyZ || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + movement.y + pad.y;
-    // Téléphone : le joystick latéral tourne la vue (touchCamera) au lieu de pas chassés.
+    // Téléphone : joystick (pouce gauche) et regard (pouce droit), voir touchCamera.
     touchCamera(dt);
     mouseEdgeTurn(dt);
-    const sideways = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.KeyQ || keys.ArrowLeft ? 1 : 0) + (TOUCH_UI && !godMode ? 0 : movement.x) + pad.x;
+    const sideways = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.KeyQ || keys.ArrowLeft ? 1 : 0) + movement.x + pad.x;
     move.set(sideways, forward);
     if (move.length() > 1) move.normalize();
     if (godMode) {
@@ -9569,7 +9705,9 @@ function animate() {
   artDetailStep(dt);
   const bobbed = applyCamBob(dt);
   applyPendingScale(); // (redimensionner juste avant de dessiner : jamais de toile vide affichée)
+  const farBg = farView?.begin();
   composer.render();
+  farView?.end(farBg);
   if (bobbed) unapplyCamBob();
   if (viewed) viewEnd();
   tpEnd();

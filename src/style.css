@@ -392,3 +392,34 @@ body.public .isw, body.public .im, body.public .hotbar { display: none !importan
 #sens:hover label,#sens:focus-within label{max-width:180px}
 #sens label+label{margin-left:4px}
 #sens input{width:88px;height:2px;accent-color:var(--ombre);cursor:pointer}
+
+/* ---- Smartphone : format paysage obligatoire --------------------------------
+   À l'accueil et pendant le chargement, une invitation à tourner le
+   téléphone ; dans la galerie, tenu droit, un écran plein la met en pause. */
+#landnote{display:none}
+body.phone.portrait #landnote{display:flex;position:absolute;left:50%;bottom:calc(64px + env(safe-area-inset-bottom));transform:translateX(-50%);align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 40px);padding:12px 18px;border-radius:30px;
+  background:#f4f1ea;color:#1f2421;font:500 13px/1.35 Inter,"DM Sans",sans-serif;letter-spacing:.02em;box-shadow:0 8px 30px #0006;z-index:7;animation:lnIn .6s .3s both}
+#landnote b{font-weight:700}
+#landnote .ln-ico{flex:none;width:16px;height:26px;border:2px solid currentColor;border-radius:4px;animation:lnTurn 2.4s ease-in-out infinite}
+@keyframes lnIn{from{opacity:0;transform:translate(-50%,10px)}}
+@keyframes lnTurn{0%,25%{transform:rotate(0)}55%,85%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
+#rotate{display:none}
+body.phone.portrait.in-gallery #rotate{display:flex;position:fixed;inset:0;z-index:50;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:30px;
+  background:radial-gradient(ellipse at 50% 40%,#2a302d,#121514);color:#f4f1ea;font-family:Inter,"DM Sans",sans-serif;touch-action:none}
+#rotate .rot-phone{width:64px;height:104px;border:3px solid #f4f1ea;border-radius:12px;position:relative;margin-bottom:26px;animation:rotTurn 2.6s cubic-bezier(.6,0,.3,1) infinite}
+#rotate .rot-phone i{position:absolute;left:50%;bottom:7px;width:16px;height:3px;border-radius:2px;background:#f4f1ea;transform:translateX(-50%)}
+#rotate .rot-big{margin:0;font:500 20px/1.3 Manrope,Inter,sans-serif;letter-spacing:.06em}
+#rotate .rot-small{margin:0;font-size:13px;opacity:.7;letter-spacing:.04em}
+@keyframes rotTurn{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
+
+/* ---- Deux pouces : à gauche le joystick (marcher), à droite le regard ---- */
+@media (pointer:coarse){
+  #joystick{left:max(90px,16vw);transform:translateX(-50%) scale(.82)}
+  #lookpad{position:fixed;right:max(48px,9vw);bottom:calc(30px + env(safe-area-inset-bottom));width:96px;height:96px;border-radius:50%;pointer-events:none;opacity:.55;transition:opacity .25s,transform .25s;
+    box-shadow:inset 0 0 0 1px #f4f1ea66;background:radial-gradient(circle,#f4f1ea30 0 5px,transparent 6px),radial-gradient(circle at 50% 50%,#f4f1ea12,#1a1d1b14 70%)}
+  #lookpad::before,#lookpad::after{content:"";position:absolute;top:50%;width:0;height:0;border:6px solid transparent;margin-top:-6px}
+  #lookpad::before{left:12px;border-right-color:#f4f1eaaa;border-left:0}
+  #lookpad::after{right:12px;border-left-color:#f4f1eaaa;border-right:0}
+  body.looking #lookpad{opacity:1;transform:scale(1.08)}
+  #looknote{left:0;right:0;transform:none;display:flex;justify-content:space-around;font-size:12px}
+}
