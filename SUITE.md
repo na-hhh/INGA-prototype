@@ -262,3 +262,12 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
   creusé lumineux (shader `zoneGlowMat`).
 - Mousse du salon : commence à ≈ 5,5 m du mur ouest (`LOUNGE.x0`), pour
   laisser les dalles sur le béton.
+- Dalles (workZone) : à 3,6–6 m du mur, 1,9–3,4 × 1,7 m. Fente VRAIMENT en
+  3D : un anneau « perce » la profondeur du sol (`zonePunchMat`, gl_FragDepth
+  = 1), puis la boîte ouverte de la fente s'y dessine (`zoneTrenchMat`). Le
+  néon est caché sous la dalle : seule sa lumière sur les tranches se voit
+  (démarcation discrète). Réglages : ZG_G (largeur), ZG_D (profondeur),
+  ZG_S (épaisseur de la dalle).
+- Chaussons : pieds ancrés au sol qui se lèvent en arc un après l'autre,
+  ombre de contact sous chacun (le halo bleu de l'antenne est éteint quand
+  ils sont visibles). Mousse : à ≈ 8,5 m du mur ouest.

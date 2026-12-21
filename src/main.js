@@ -2663,7 +2663,7 @@ await bootYield();
 await bootYield();
 // x1 : la mousse gagne la galerie — sa lisière avance en langues
 // irrégulières jusqu'à ~1 m de l'axe (voir loungeEdgeX).
-const LOUNGE = { x0: -(HALL.x - HALL.channel - 4.6), x1: -0.7, z0: (HALL.doorZ + HALL.channel) + 2.2, z1: HALL.north + HALL.wallT + 9 - 1.95 };
+const LOUNGE = { x0: -(HALL.x - HALL.channel - 7.6), x1: -0.7, z0: (HALL.doorZ + HALL.channel) + 2.2, z1: HALL.north + HALL.wallT + 9 - 1.95 };
 // La lisière est du tapis de mousse : de grandes langues qui avancent vers
 // le centre (jusqu'à x ≈ −1), et des baies où le béton reprend (x ≈ −3,6).
 function loungeEdgeX(z) {
@@ -8934,6 +8934,15 @@ const slippers = (() => {
   const suede = new THREE.MeshPhysicalMaterial({ color: 0xc99668, roughness: 0.95, sheen: 0.8, sheenColor: new THREE.Color(0xe8c9a4), sheenRoughness: 0.7 });
   const wool = new THREE.MeshPhysicalMaterial({ color: 0xfbf5ea, emissive: 0x3a352c, roughness: 1, sheen: 1, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.9 });
   const sole = new THREE.MeshStandardMaterial({ color: 0x3b2f27, roughness: 0.9 });
+  const blobTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+    gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.45, 'rgba(0,0,0,.7)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const blobMat = new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   const make = (side) => {
     const f = new THREE.Group();
     const so = new THREE.Mesh(new THREE.CapsuleGeometry(1, 1.9, 10, 28), sole);
@@ -8952,32 +8961,80 @@ const slippers = (() => {
     toe.rotation.set(-Math.PI / 2 + 0.35, 0, 0); toe.position.set(0, 0.07, -0.05);
     for (const m of [so, up, cap, cuff, lining, toe]) { m.receiveShadow = true; f.add(m); }
     f.rotation.y = -side * 0.09; // pointes légèrement ouvertes
-    g.add(f); return f;
+    const F = new THREE.Group(); F.rotation.order = 'YXZ'; F.add(f); g.add(F);
+    // ombre de contact : une tache douce sous le chausson (plus pâle et plus
+    // petite quand le pied se lève)
+    const sh = new THREE.Mesh(blobGeo, blobMat.clone()); sh.renderOrder = 1; g.add(sh);
+    F.userData = { side, shadow: sh, pos: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: -1, yaw: 0, yaw0: 0, yaw1: 0 };
+    return F;
   };
-  const L = make(-1), R = make(1);
+  const L = make(-1), R = make(1), FEET = [L, R];
   scene.add(g);
-  let bodyYaw = null, phase = 0, amp = 0;
+  let bodyYaw = null, idleT = 0;
+  const _t = new THREE.Vector3(), _v = new THREE.Vector3(), _last = new THREE.Vector3();
+  const ease = (x) => x * x * (3 - 2 * x);
+  // Marche : chaque pied reste POSÉ au sol (il ne glisse pas) pendant que le
+  // corps avance ; quand il est trop loin de sa place, il se lève, passe en
+  // arc (talon qui décolle, pointe qui se relève) et se repose devant —
+  // un pied après l'autre.
+  const target = (F, out, lead) => {
+    const fx = -Math.sin(bodyYaw), fz = -Math.cos(bodyYaw), rx = Math.cos(bodyYaw), rz = -Math.sin(bodyYaw);
+    return out.set(camera.position.x + fx * 0.08 + rx * F.userData.side * 0.1 + lead.x, camera.position.y - 1.58, camera.position.z + fz * 0.08 + rz * F.userData.side * 0.1 + lead.z);
+  };
   return {
     group: g,
     step(dt) {
       const on = started && !godMode && !tpActive && !seated && !thirdPerson && !editor.isOpen;
       g.visible = on;
       if (!on) { bodyYaw = null; return; }
-      if (bodyYaw === null) bodyYaw = yaw;
-      // le corps suit le regard avec un temps de retard (un pas de côté naturel)
+      const fresh = bodyYaw === null;
+      if (fresh) bodyYaw = yaw;
+      // le corps suit le regard avec un temps de retard
       let dy = yaw - bodyYaw; dy -= Math.round(dy / (Math.PI * 2)) * Math.PI * 2;
       if (Math.abs(dy) > 0.9) bodyYaw += dy - Math.sign(dy) * 0.9;
       bodyYaw += dy * (1 - Math.exp(-dt * (playerSpeed > 0.4 ? 8 : 2.5)));
-      const fx = -Math.sin(bodyYaw), fz = -Math.cos(bodyYaw);
-      g.position.set(camera.position.x + fx * 0.1, camera.position.y - 1.58, camera.position.z + fz * 0.1);
-      g.rotation.y = bodyYaw;
-      const want = grounded ? Math.min(1, playerSpeed / 1.4) : 0;
-      amp += (want - amp) * (1 - Math.exp(-dt * 8));
-      phase += dt * (3.2 + playerSpeed * 1.3);
-      const s = Math.sin(phase), c = Math.cos(phase);
-      L.position.set(-0.09, Math.max(0, c) * 0.045 * amp, -s * 0.16 * amp);
-      R.position.set(0.09, Math.max(0, -c) * 0.045 * amp, s * 0.16 * amp);
-      L.rotation.x = -Math.max(0, c) * 0.25 * amp; R.rotation.x = -Math.max(0, -c) * 0.25 * amp;
+      // vitesse du corps (pour poser le pied un peu en avant de sa place)
+      _v.set(camera.position.x - _last.x, 0, camera.position.z - _last.z).multiplyScalar(dt > 0 ? 1 / dt : 0);
+      _last.copy(camera.position);
+      if (_v.lengthSq() > 100) _v.set(0, 0, 0); // téléportation
+      const sp = Math.hypot(_v.x, _v.z), moving = sp > 0.3;
+      idleT = moving ? 0 : idleT + dt;
+      const lead = _v.clone().multiplyScalar(0.2);
+      const dur = THREE.MathUtils.clamp(0.36 - sp * 0.035, 0.2, 0.34);
+      const floorY = camera.position.y - 1.58;
+      for (const F of FEET) {
+        const u = F.userData, other = (F === L ? R : L).userData;
+        target(F, _t, lead);
+        if (fresh || u.pos.distanceTo(_t) > 1.2 || !grounded) { u.pos.copy(_t); u.yaw = bodyYaw; u.t = -1; }
+        if (u.t < 0) {
+          let dyaw = bodyYaw - u.yaw; dyaw -= Math.round(dyaw / (Math.PI * 2)) * Math.PI * 2;
+          const far = Math.hypot(u.pos.x - _t.x, u.pos.z - _t.z) > (moving ? 0.17 : 0.045) || Math.abs(dyaw) > 0.45;
+          // un seul pied en l'air (l'autre doit être posé ou presque arrivé)
+          if (far && (other.t < 0 || other.t > 0.6) && (moving || idleT > 0.15)) {
+            u.from.copy(u.pos); u.to.copy(_t); u.t = 0; u.yaw0 = u.yaw; u.yaw1 = u.yaw0 + dyaw;
+          }
+        }
+        let lift = 0;
+        if (u.t >= 0) {
+          u.t = Math.min(1, u.t + dt / dur);
+          u.to.lerp(_t, 0.25); // la cible suit le corps pendant le pas
+          const e = ease(u.t);
+          u.pos.lerpVectors(u.from, u.to, e);
+          u.yaw = u.yaw0 + (u.yaw1 - u.yaw0) * e;
+          lift = Math.sin(Math.PI * u.t);
+          if (u.t >= 1) u.t = -1;
+        }
+        const step = u.t >= 0 ? u.t : 1;
+        const h = Math.min(0.075, 0.03 + sp * 0.02) * lift;
+        F.position.set(u.pos.x, floorY + h, u.pos.z);
+        // talon qui décolle d'abord, pointe qui se relève à l'arrivée
+        F.rotation.set(lift > 0 ? (step < 0.5 ? -0.45 : 0.3) * lift : 0, u.yaw, 0);
+        const S = u.shadow;
+        S.position.set(u.pos.x, floorY + 0.002, u.pos.z);
+        S.rotation.y = u.yaw;
+        S.scale.set(0.17 * (1 - 0.3 * lift), 1, 0.34 * (1 - 0.25 * lift));
+        S.material.opacity = 0.55 * (1 - 0.6 * lift);
+      }
     },
   };
 })();
@@ -9267,77 +9324,102 @@ const zoneRing = (ow, od, t) => {
 };
 const zoneFlat = (m) => Object.assign(m, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const zoneTintMat = zoneFlat(new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0.17 }));
-// Le joint, creusé : un faux relief calculé à l'écran. Le regard plonge dans
-// la fente (profondeur ZG_D) et touche, selon l'angle, la tranche de la dalle,
-// la paroi du sol en face, ou le fond — éclairé par une lumière qui vient de
-// SOUS la dalle (plus vive côté dalle et vers le bas). Un peu de cette
-// lumière déborde sur le béton autour.
-const ZG_G = 0.034, ZG_D = 0.1, ZG_M = 0.07;
-const zoneGlowMat = (hw, hd) => new THREE.ShaderMaterial({
-  uniforms: { uGlow: { value: 1 }, uW: { value: new THREE.Vector2(hw, hd) } },
-  transparent: true, depthWrite: false, fog: false, toneMapped: false,
-  polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+// Le joint, VRAIMENT creusé : une fente de ZG_G de large et ZG_D de
+// profondeur autour de la dalle. Le sol étant d'un seul tenant, on y « perce »
+// l'image : un anneau invisible remet la profondeur au loin à l'endroit de la
+// fente (là où le sol est visible), puis la fente en 3D — parois, fond — se
+// dessine dans ce trou. La dalle n'a que ZG_S d'épaisseur : sous elle, un vide
+// d'où vient la lumière (on la voit monter dans la fente, plus vive au fond,
+// côté dalle). Un peu de cette lumière déborde sur le béton autour.
+const ZG_G = 0.032, ZG_D = 0.13, ZG_S = 0.05, ZG_M = 0.08;
+const zonePunchMat = new THREE.ShaderMaterial({
+  transparent: true, colorWrite: false, depthWrite: true, depthTest: true,
+  vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'void main(){ gl_FragDepth = 1.0; gl_FragColor = vec4(0.0); }',
+});
+const zoneTrenchMat = (hw, hd) => new THREE.ShaderMaterial({
+  uniforms: { uGlow: { value: 1 }, uIn: { value: new THREE.Vector2(hw - ZG_G, hd - ZG_G) } },
+  transparent: true, depthWrite: true, fog: false, toneMapped: false, side: THREE.DoubleSide,
   vertexShader: `
-    varying vec3 vP; varying vec3 vV;
-    void main() {
-      vP = position;
-      vV = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz - position;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }`,
+    varying vec3 vP;
+    void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform float uGlow; uniform vec2 uW; varying vec3 vP; varying vec3 vV;
-    const float G = ${ZG_G.toFixed(4)}, D = ${ZG_D.toFixed(4)}, M = ${ZG_M.toFixed(4)};
-    const vec3 LIGHT = vec3(1.0, 0.72, 0.4);
+    uniform float uGlow; uniform vec2 uIn; varying vec3 vP;
+    const float G = ${ZG_G.toFixed(4)}, D = ${ZG_D.toFixed(4)}, S = ${ZG_S.toFixed(4)};
+    const vec3 LIGHT = vec3(1.0, 0.7, 0.38);
     void main() {
-      vec2 a = abs(vP.xz) - uW;            // > 0 : dehors du bord extérieur
-      bool ax = a.x > a.y;
-      float u = -max(a.x, a.y);            // 0 au bord extérieur, G au bord de la dalle
-      if (u < 0.0 || u > G) {              // autour : la lumière qui déborde
-        float d = u < 0.0 ? -u : u - G;
-        float k = exp(-d / (M * 0.28)) * (u < 0.0 ? 0.55 : 0.35);
-        gl_FragColor = vec4(LIGHT * 1.4 * uGlow, k * 0.22 * uGlow);
-        return;
-      }
-      vec3 r = normalize(-vV);              // rayon : de l'œil vers la fente
-      float sgn = ax ? sign(vP.x) : sign(vP.z);
-      float across = -(ax ? r.x : r.z) * sgn;  // > 0 : vers la dalle
-      float down = max(-r.y, 1e-3);
-      float k = across / down;
-      float h = D; int hit = 0;             // 0 fond, 1 tranche de la dalle, 2 paroi du sol
-      if (k > 1e-4) { float t = (G - u) / k; if (t < D) { h = t; hit = 1; } }
-      else if (k < -1e-4) { float t = -u / k; if (t < D) { h = t; hit = 2; } }
-      float y = h / D;                      // 0 en haut, 1 au fond
+      float y = clamp(-vP.y / D, 0.0, 1.0);          // 0 au ras du sol, 1 au fond
+      float u = max(abs(vP.x) - uIn.x, abs(vP.z) - uIn.y) / G; // < 0 : sous la dalle
       vec3 col;
-      if (hit == 1) {                        // tranche de la dalle : sombre en haut, éclairée en bas
-        col = vec3(0.05, 0.048, 0.045) + LIGHT * (0.06 + 2.6 * pow(y, 1.4)) * uGlow;
-      } else if (hit == 2) {                 // paroi du sol, face à la lumière
-        col = vec3(0.04, 0.039, 0.037) + LIGHT * (0.04 + 1.9 * pow(y, 1.6)) * uGlow;
-      } else {                               // fond : la source, cachée sous la dalle
-        float ub = clamp(u + k * D, 0.0, G) / G;
-        col = LIGHT * (1.2 + 2.0 * ub * ub) * uGlow;
+      if (y > 0.995) {
+        // le fond : la source, cachée sous la dalle
+        float under = smoothstep(0.9, -0.6, u);
+        col = LIGHT * (0.04 + 0.35 * under) * uGlow;
+      } else if (abs(u) < 0.02 && -vP.y < S + 0.001) {
+        // la tranche de la dalle : béton sombre, éclairé par-dessous
+        float k = -vP.y / S;
+        col = vec3(0.07, 0.067, 0.063) * (1.0 - 0.4 * k) + LIGHT * (0.03 + 0.75 * pow(k, 2.0)) * uGlow;
+      } else if (u < 0.02) {
+        // sous la dalle (on l'aperçoit par la fente) : déjà dans la lumière
+        col = LIGHT * (0.25 + 0.5 * y) * uGlow;
+      } else {
+        // la paroi du sol, face à la lumière : sombre en haut, chaude en bas
+        col = vec3(0.045, 0.043, 0.04) + LIGHT * (0.04 + 0.65 * pow(y, 1.4)) * uGlow;
       }
-      // arêtes : un fil d'ombre au ras du sol
-      col *= mix(0.25, 1.0, smoothstep(0.0, 0.1, y));
+      col *= mix(0.35, 1.0, smoothstep(0.0, 0.06, y)); // arête vive au ras du sol
       gl_FragColor = vec4(col, 1.0);
     }`,
 });
+const zoneSpillMat = (hw, hd) => new THREE.ShaderMaterial({
+  uniforms: { uGlow: { value: 1 }, uW: { value: new THREE.Vector2(hw, hd) } },
+  transparent: true, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending,
+  polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  vertexShader: `
+    varying vec3 vP;
+    void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform float uGlow; uniform vec2 uW; varying vec3 vP;
+    const float G = ${ZG_G.toFixed(4)}, M = ${ZG_M.toFixed(4)};
+    void main() {
+      float u = -max(abs(vP.x) - uW.x, abs(vP.z) - uW.y);
+      if (u >= 0.0 && u <= G) discard;
+      float d = u < 0.0 ? -u : u - G;
+      float k = exp(-d / (M * 0.3)) * (u < 0.0 ? 0.05 : 0.035) * uGlow;
+      gl_FragColor = vec4(vec3(1.0, 0.7, 0.38) * k, 1.0);
+    }`,
+});
+// Une boîte ouverte (sans dessus) : parois et fond de la fente, la tranche
+// de la dalle, et le vide dessous.
+function zoneTrenchGeo(hw, hd) {
+  const outer = new THREE.BoxGeometry(2 * hw, ZG_D, 2 * hd).translate(0, -ZG_D / 2, 0);
+  const inner = new THREE.BoxGeometry(2 * (hw - ZG_G), ZG_S, 2 * (hd - ZG_G)).translate(0, -ZG_S / 2, 0);
+  const strip = (g) => { // retire la face du dessus (groupe 2 : +y)
+    const idx = g.index.array, keep = [];
+    for (const gr of g.groups) if (gr.materialIndex !== 2) for (let i = gr.start; i < gr.start + gr.count; i++) keep.push(idx[i]);
+    g.setIndex(keep); g.clearGroups(); return g;
+  };
+  return mergeGeometries([strip(outer), strip(inner)]);
+}
 function workZone(w) {
   if (w.zone) return w.zone;
   const F = workFit(w);
-  let d = THREE.MathUtils.clamp(F * 0.62, 1.5, 3.4);
+  // (assez loin du mur : on voit l'œuvre en entier depuis la dalle)
+  let d = THREE.MathUtils.clamp(F * 0.85, 3.6, 6);
   for (let k = 0; k < 20 && !canOccupy(w.center.x + w.normal.x * d, w.center.z + w.normal.z * d); k++) d += 0.2;
   const hw = THREE.MathUtils.clamp(w.w * 0.42, 0.95, 1.7), hd = 0.85, gap = ZG_G;
   const x = w.center.x + w.normal.x * d, z = w.center.z + w.normal.z * d;
   const mesh = new THREE.Group();
   const tint = new THREE.Mesh(new THREE.PlaneGeometry(2 * (hw - gap), 2 * (hd - gap)).rotateX(-Math.PI / 2), zoneTintMat);
-  // le joint creusé (et son débord de lumière, de part et d'autre)
-  const glow = new THREE.Mesh(zoneRing(hw + ZG_M, hd + ZG_M, gap + 2 * ZG_M), zoneGlowMat(hw, hd));
-  tint.renderOrder = 2; glow.renderOrder = 4;
-  mesh.add(tint, glow);
+  const punch = new THREE.Mesh(zoneRing(hw, hd, gap).translate(0, 0.003, 0), zonePunchMat);
+  const trench = new THREE.Mesh(zoneTrenchGeo(hw, hd), zoneTrenchMat(hw, hd));
+  const spill = new THREE.Mesh(zoneRing(hw + ZG_M, hd + ZG_M, gap + 2 * ZG_M), zoneSpillMat(hw, hd));
+  trench.material.uniforms.uGlow = spill.material.uniforms.uGlow; // une seule intensité
+  tint.renderOrder = 2; punch.renderOrder = 5; trench.renderOrder = 6; spill.renderOrder = 7;
+  mesh.add(tint, punch, trench, spill);
   mesh.position.set(x, walkGround(x, z).y + 0.002, z);
   mesh.rotation.y = Math.atan2(w.normal.x, w.normal.z);
   scene.add(mesh);
-  w.zone = { d, hw, hd, F, mesh, glow, k: 0 };
+  w.zone = { d, hw, hd, F, mesh, glow: spill, k: 0 };
   return w.zone;
 }
 function viewBegin(dt) {
@@ -9436,7 +9518,7 @@ function viewBegin(dt) {
   const camD = Math.hypot(viewSt.pos.x - eye.x, viewSt.pos.z - eye.z);
   const opacity = fp ? 0 : (1 - sE) * (1 - fz) * (1 - fz) * sstep(0.5, 1.1, camD);
   if (seated) _vFeet.set(seated.px, seated.seat.top, seated.pz); else _vFeet.set(eye.x, eye.y - 1.58, eye.z);
-  if (fp) antenna.update(dt, _vFeet, 0, false, 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y, 0.75);
+  if (fp) antenna.update(dt, _vFeet, 0, false, 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y, slippers.group.visible ? 0 : 0.75);
   else antenna.update(dt, _vFeet, opacity, playerSpeed > 0.4 && grounded && !seated, seated ? 0.6 : 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y);
   camera.position.copy(viewSt.pos);
   camera.quaternion.copy(viewSt.quat);
