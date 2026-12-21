@@ -6610,7 +6610,8 @@ function worldStep(dt) {
   SUN_SLOPE_Z = SUN_DIR.z / Math.max(SUN_DIR.y, 0.2);
   if (!sunBox) setSunRig();
   fitSunShadow(...sunBox); // (suit la course du soleil)
-  sun.intensity = moonLit ? L.moonI * 0.6 : L.sunI * 3.6 * WORLD.sunGain;
+  // (soleil adouci : ses bandes sur le béton ne doivent pas brûler au blanc)
+  sun.intensity = moonLit ? L.moonI * 0.6 : L.sunI * 3.6 * 0.48 * WORLD.sunGain;
   sun.color.copy(moonLit ? MOON_COL : L.sunCol);
   const amb = 0.1 + 0.9 * L.day;
   // Une seule lumière d'hémisphère (moins de code dans chaque shader) : le
@@ -6631,7 +6632,7 @@ function worldStep(dt) {
   if (envT > (dialHolding ? 0.1 : LITE ? 6 : 2.5) && Math.abs(worldClock.state.hour - envHour) > 0.03) { envT = 0; envHour = worldClock.state.hour; refreshSkyEnv(); }
   if (skyEnvRT && scene.environment !== skyEnvRT.texture) scene.environment = skyEnvRT.texture;
   // Brouillard volumétrique et fumée : même soleil.
-  _sunCol.copy(sun.color).multiplyScalar(2.6 * sun.intensity / 3.6);
+  _sunCol.copy(sun.color).multiplyScalar(2.6 * sun.intensity / (3.6 * 0.48));
   if (fogPass) { fogPass.uniforms.uSunDir.value.copy(SUN_DIR); fogPass.uniforms.uSunCol.value.set(_sunCol.r, _sunCol.g, _sunCol.b); }
   // Lames de lumière (qualité légère) : elles s'inclinent avec le soleil.
   for (const sh of shafts) {
@@ -6662,7 +6663,7 @@ function worldStep(dt) {
   _dayCol.copy(L.zenith).lerp(_skyWhite, 0.6);
   for (const a of artSpots) {
     const face = a.side ? Math.max(0, -a.side * SUN_DIR.x) : 0.4; // mur dont la face regarde le soleil
-    const natK = L.day * (1 - night) * (0.22 + 0.4 * face * Math.min(1, sun.intensity / 3.6));
+    const natK = L.day * (1 - night) * (0.22 + 0.4 * face * Math.min(1, sun.intensity / (3.6 * 0.48)));
     a.light.intensity = 50 * a.base * WORLD.spotGain * (warmK + natK); // (visibles toujours : pas de recompilation)
     _spotCol.copy(_dayCol).lerp(sun.color, 0.5 * face).lerp(_warmSpot, warmK / (warmK + natK + 1e-4));
     a.light.color.copy(_spotCol);

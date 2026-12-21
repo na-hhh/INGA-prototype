@@ -212,7 +212,7 @@ float btInDomain() { return step( abs( vBtWP.x - uBtDomain.x ), uBtDomain.z ) * 
 export const floorUniforms = { uFMottle: { value: 0 }, uFPores: { value: 0 }, uCrack: { value: 0 }, uCrackW: { value: 0.02 }, uCrackMoss: { value: 0 }, uCrackCell: { value: 0.5 }, uBtDomain: betonDomain };
 export function applyFloor(mat, p, renderer) {
   setMaps(mat, p, 'floor', renderer);
-  if ('clearcoat' in mat) { mat.clearcoat = quality === 'leger' ? 0 : p.shine; mat.clearcoatRoughness = 0.35; }
+  if ('clearcoat' in mat) { mat.clearcoat = quality === 'leger' ? 0 : p.shine * 0.7; mat.clearcoatRoughness = 0.5; } // (moins de reflet éblouissant au soleil)
   floorUniforms.uFMottle.value = p.mottle;
   floorUniforms.uFPores.value = p.pores;
   floorUniforms.uCrack.value = p.crack; floorUniforms.uCrackW.value = p.crackW;

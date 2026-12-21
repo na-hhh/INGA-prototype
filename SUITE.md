@@ -301,3 +301,5 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
   ciel, plus forte et dorée sur le mur tourné vers le soleil) ; les spots
   chauds ne montent qu'avec le soir, plus doux qu'avant (`warmK`).
 - Bassins de la terrasse en fumée ; filets d'eau des rochers retirés.
+- Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
+  les bandes de soleil sur le béton ne brûlent plus au blanc.
