@@ -247,3 +247,18 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
   (`src/beton.js`), qualité LÉGER / MOYEN / COMPLET.
 - T dans les domaines : marcher avec l'avatar.
 - Téléphone : écran épuré, joystick sous le pouce, caméra automatique.
+
+### Galerie principale agrandie, œuvres réparties (21 décembre 2026, soir)
+- Salle : `HALL.x` 18.5 (≈ 37 m de large), `HALL.north` 30.4 (≈ 35 m de
+  profondeur). Les murs utiles vont de z ≈ 0,5 à z ≈ 29 (avant : couloirs au
+  sud).
+- Accrochage actuel (`src/oeuvres.json`, champ `z`) : ouest n117 à 7,5 et
+  img-0866 à 22,5 ; est dondotto à 14,5.
+- Places prévues pour au moins 5 nouvelles œuvres (≈ 7 m entre centres pour
+  un format de 3,6 m) : OUEST z ≈ 15 et 28 ; EST z ≈ 4, 24 et 28 (dondotto
+  fait 7,6 m de large : 10,7 → 18,3). Il suffit d'ajouter l'entrée avec
+  `mur` et `z` dans `oeuvres.json`.
+- Dalle de chaque œuvre (workZone) : 1,9 à 3,4 m de large × 1,7 m, joint
+  creusé lumineux (shader `zoneGlowMat`).
+- Mousse du salon : commence à ≈ 5,5 m du mur ouest (`LOUNGE.x0`), pour
+  laisser les dalles sur le béton.

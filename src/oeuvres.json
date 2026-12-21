@@ -12,7 +12,7 @@
       "epaisseur_cm": 3.5,
       "texte": "",
       "mur": "est",
-      "z": 6.8,
+      "z": 14.5,
       "centre": 3.1,
       "relief": 1,
       "a_confirmer": [
@@ -32,7 +32,7 @@
       "epaisseur_cm": 3.5,
       "texte": "",
       "mur": "ouest",
-      "z": 2.6,
+      "z": 7.5,
       "centre": 2.6,
       "relief": 1,
       "a_confirmer": [
@@ -52,7 +52,7 @@
       "epaisseur_cm": 3.5,
       "texte": "",
       "mur": "ouest",
-      "z": 11.4,
+      "z": 22.5,
       "centre": 2.6,
       "relief": 1,
       "a_confirmer": [

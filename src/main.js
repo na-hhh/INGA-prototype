@@ -1877,14 +1877,14 @@ function placeProp(id, i, x, y, z, { rot = 0, scale = 1, sink = 0, hi = false, m
   return p;
 }
 
-// Hall: ~27 m wide, ~23 m deep, ceiling at 7.4 m.
+// Hall: ~37 m wide, ~35 m deep, ceiling at 7.4 m (agrandie pour accueillir de nouvelles œuvres).
 // The narrow canal is a recess at the foot of the walls, following the whole
 // perimeter. It never crosses the floor.
 await bootYield();
 const HALL = {
-  x: 16.5,
+  x: 18.5,
   doorZ: -4.85,
-  north: 23.4,
+  north: 30.4,
   channel: 0.88,
   wallT: 0.46,
   wallTop: 7.4,
@@ -9326,7 +9326,7 @@ function workZone(w) {
   const F = workFit(w);
   let d = THREE.MathUtils.clamp(F * 0.62, 1.5, 3.4);
   for (let k = 0; k < 20 && !canOccupy(w.center.x + w.normal.x * d, w.center.z + w.normal.z * d); k++) d += 0.2;
-  const hw = THREE.MathUtils.clamp(w.w * 0.4, 0.6, 1.0), hd = 0.56, gap = ZG_G;
+  const hw = THREE.MathUtils.clamp(w.w * 0.42, 0.95, 1.7), hd = 0.85, gap = ZG_G;
   const x = w.center.x + w.normal.x * d, z = w.center.z + w.normal.z * d;
   const mesh = new THREE.Group();
   const tint = new THREE.Mesh(new THREE.PlaneGeometry(2 * (hw - gap), 2 * (hd - gap)).rotateX(-Math.PI / 2), zoneTintMat);
