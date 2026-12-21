@@ -105,7 +105,10 @@ const QUALITY = (() => {
     const auto = localStorage.getItem("inga-quality-auto");
     if (QUALITIES.includes(auto)) return auto;
   } catch (e) { /* stockage indisponible */ }
-  if (isCoarse) return 'low';
+  // Téléphones et tablettes : MOYEN (halo, anticrénelage, ombres douces) —
+  // possible depuis le panorama du paysage ; l'analyse au chargement
+  // redescend en LÉGER (retenu) si l'appareil ne suit pas.
+  if (isCoarse) return 'medium';
   // Détection du GPU : les puces intégrées (Intel Iris/UHD, rendu logiciel)
   // partent en 'low', le reste en 'medium'.
   try {
@@ -732,7 +735,7 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
 {
   const B = import.meta.env.BASE_URL + 'assets/';
   const urls = [];
-  for (const o of oeuvresData.oeuvres || []) for (const f of QUALITY === 'low' ? [isCoarse ? 'couleur-m' : 'couleur', 'relief-m'] : ['couleur', 'relief', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const o of oeuvresData.oeuvres || []) for (const f of isCoarse ? ['couleur-m', 'relief-m'] : QUALITY === 'low' ? ['couleur', 'relief-m'] : ['couleur', 'relief', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
   for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
   for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
@@ -5009,7 +5012,7 @@ function hangPainting(o) {
   // versions pleine définition de toutes les toiles.
   // (sur ordinateur, même en LÉGER, la photo en pleine définition : c'est elle
   // que l'on regarde ; seul le relief reste allégé)
-  const lite = QUALITY === 'low', sfx = lite ? '-m' : '', csfx = lite && isCoarse ? '-m' : '';
+  const lite = QUALITY === 'low' || isCoarse, sfx = lite ? '-m' : '', csfx = isCoarse ? '-m' : '';
   artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso;
     mat.map = t; mat.color.set('#ffffff');
@@ -5316,7 +5319,7 @@ function buildRoom(R, opt) {
     const ph = o.hauteur_m || o.hauteur_cm / 100, pw = ph * o.largeur_cm / o.hauteur_cm;
     const mat = artTrue(new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.85 }));
     const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
-    const sfx = QUALITY === 'low' ? '-m' : '', csfx = QUALITY === 'low' && isCoarse ? '-m' : '';
+    const sfx = QUALITY === 'low' || isCoarse ? '-m' : '', csfx = isCoarse ? '-m' : '';
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
     // La feuille, sur la face de la dalle tournée vers l'entrée, 1,5 cm devant.
@@ -6730,7 +6733,7 @@ function rebuildIslandLife() {
 }
 rebuildIslandLife();
 await bootYield();
-// ---- Paysage lointain en panorama (LÉGER : téléphones, petites machines) ----
+// ---- Paysage lointain en panorama (LÉGER et MOYEN : téléphones, petites machines) ----
 // Les îles flottantes, le ciel, les nuages et la brume du dehors coûtaient à
 // eux seuls ~3/4 de chaque image en LÉGER (1,5 million de triangles, ~800
 // appels de dessin, pour un paysage vu par les baies). En LÉGER, ils sont
@@ -6739,10 +6742,10 @@ await bootYield();
 // continu depuis sa position : la parallaxe reste juste à quelques mètres
 // près, imperceptible à 100 m et plus), le soleil, les nuages qui passent et
 // les îles qui se balancent. Double tampon : on montre toujours un panorama
-// complet. MOYEN et ÉLEVÉ dessinent toujours le paysage en vrai.
+// complet. ÉLEVÉ dessine toujours le paysage en vrai.
 const FAR_LAYER = 4;
 const farView = (() => {
-  if (QUALITY !== 'low') return null;
+  if (QUALITY === 'high') return null;
   // (une face toutes les 3 images : ~2,5 ms la face sur une puce Intel, coût
   // de dessin et non de pixels ; mesuré : 60 i/s tenues)
   let S = isCoarse ? 512 : 768;
@@ -7255,6 +7258,13 @@ async function calibrate() {
   // Par paliers, du plus net au plus léger (×0,82 à chaque fois) : les durées
   // d'image tombent par crans (16,7 / 33,3 ms sur un écran 60 Hz), une règle
   // de proportion surcorrigeait (on finissait au plus bas sans raison).
+  // Les îles d'abord (préparées une par image) : sans elles, la mesure
+  // sous-estimait le coût réel de la galerie.
+  if (level === 'hall') {
+    warmIslesLater();
+    const tw = performance.now();
+    while (!isles.root.userData.warmed && performance.now() - tw < 10000) await frameMs(60);
+  }
   const cap = Math.min(devicePixelRatio, Q.maxScale);
   setRenderScale(cap);
   await frameMs(120); // (la première image à cette taille)
@@ -7265,10 +7275,14 @@ async function calibrate() {
     await frameMs(80);
     med = await frameMs(350);
   }
+  if (import.meta.env.DEV) window.__calib = { scale: renderScale, med, warmed: !!isles.root.userData.warmed };
   setLoad(0.95);
   try { localStorage.setItem('inga2-calib-scale-' + QUALITY, renderScale.toFixed(3)); } catch { /* quota */ }
-  if (med <= 40) { try { localStorage.setItem('inga2-calib-ok', QUALITY); } catch { /* quota */ } return; }
+  // Fluide d'abord : au-dessus de ~45 i/s on garde cette qualité ; en
+  // dessous, s'il existe une qualité plus légère, on y descend (retenu).
+  // Déjà en LÉGER, on accepte jusqu'à 25 i/s avant le mode secours.
   const i = QUALITIES.indexOf(QUALITY);
+  if (med <= (i > 0 ? 22.5 : 40)) { try { localStorage.setItem('inga2-calib-ok', QUALITY); } catch { /* quota */ } return; }
   if (i > 0) {
     try { localStorage.setItem('inga-quality-auto', QUALITIES[i - 1]); sessionStorage.setItem('inga-enter', '1'); } catch { /* stockage indisponible */ }
     setLoad(0.97, 'Adaptation à votre appareil');
@@ -8810,7 +8824,7 @@ function applyPendingScale() {
 let lastScaleUp = 0;
 const _artHi = new Set();
 function upgradeArt(w) {
-  if (QUALITY !== 'low' || !isCoarse || !w?.o || _artHi.has(w.o.id)) return;
+  if (!isCoarse || !w?.o || _artHi.has(w.o.id)) return;
   _artHi.add(w.o.id);
   const piece = artPieces.find((p) => p.o === w.o);
   if (!piece) return;
@@ -9297,7 +9311,7 @@ function artFocusStep(dt) {
     // (la loupe prend toute la largeur du cartel sur téléphone : on la mesure)
     const zw = ctZoom.clientWidth || 272, zh = ctZoom.clientHeight || 170;
     const Z = 8, bw = zw * Z, bh = bw * (best.h / best.w);
-    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${QUALITY === 'low' && isCoarse && !_artHi.has(best.o.id) ? '-m' : ''}.jpg)`;
+    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${isCoarse && !_artHi.has(best.o.id) ? '-m' : ''}.jpg)`;
     ctZoom.style.backgroundSize = `${bw}px ${bh}px`;
     ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - zw / 2)}px ${-(best.detail[1] * bh - zh / 2)}px`;
   }

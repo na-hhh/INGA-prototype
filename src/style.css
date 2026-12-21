@@ -446,3 +446,13 @@ body.phone.portrait.in-gallery #rotate{display:flex;position:fixed;inset:0;z-ind
 #appnote .share::before{content:"";position:absolute;left:50%;top:-6px;width:1.6px;height:11px;background:currentColor;transform:translateX(-50%)}
 #appnote .share::after{content:"";position:absolute;left:50%;top:-6px;width:5px;height:5px;border:solid currentColor;border-width:1.6px 0 0 1.6px;transform:translateX(-50%) rotate(45deg)}
 body.phone.portrait #appnote{top:auto;bottom:calc(140px + env(safe-area-inset-bottom))}
+/* FLUIDITÉ : pas de flou d'arrière-plan (backdrop-filter) sur ce qui flotte
+   au-dessus de la 3D — le navigateur le recalculait à chaque image (mesuré :
+   ~17 ms par image sur un écran de téléphone). Fonds un peu plus denses à la
+   place, même allure. */
+#hud *,#menuBtn,#hint{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+#hint{background:#101311d9}
+@media (pointer:coarse){
+  #joystick,#joystick.active{background:radial-gradient(circle at 50% 50%,#1a1d1b26 0 34%,#f4f1ea24 35% 36%,#1a1d1b33 37%),radial-gradient(circle at 50% 30%,#f4f1ea38,#1a1d1b55 75%)}
+}
+#cartel .ct-in{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:#151816e6}

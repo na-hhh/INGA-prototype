@@ -5,6 +5,36 @@ Dernière session : 22 novembre 2026. Prochaine étape : la 3 (textures en relie
 NAS d'une amie : il ne se met à jour que lorsqu'elle le reconstruit depuis
 `main` (l'action GitHub « Deploy » échoue faute de secrets Tailscale).
 
+## Session du 21 décembre 2026 (Mac Intel ; fluidité, téléphone)
+
+Le travail du miroir / passage secret fait sur le PC NixOS n'a JAMAIS été
+poussé : il est resté sur ce PC (à pousser dès qu'on y a accès :
+`git push origin HEAD:inga-lele-dev`, puis fusionner avec ce qui suit).
+- `main` = édition VISITEUR (`npm run build`, par défaut) : galerie seule,
+  pas de domaines ni de mode créatif. Le prototype (`npm run dev`, port
+  5180) garde le mode créatif et l'éditeur pour le JSON du monde.
+- Panorama du paysage lointain (LÉGER et MOYEN) : îles, ciel, nuages, brume
+  dessinés dans un cube autour du visiteur, une face toutes les 3 images
+  (calque FAR_LAYER = 4, `farView` dans main.js). Mac Intel Iris Plus :
+  ~29 → ~8 ms par image. ÉLEVÉ dessine encore le paysage en vrai.
+- Résolution : plafonds relevés, analyse au chargement par paliers, après
+  préparation des îles ; descend d'une qualité si < ~45 i/s. Clés
+  `inga2-*` (tout le monde se recalibre une fois).
+- Téléphones : MOYEN par défaut (LÉGER si trop lent, retenu). Œuvres en
+  1 536 px puis pleine définition devant l'œuvre ; ordinateur en LÉGER :
+  pleine définition dès l'entrée.
+- Smartphone : paysage obligatoire (invitation à l'accueil, écran « Tournez
+  votre téléphone » + pause dans la galerie) ; pouce gauche = joystick FIXE
+  (déplacement), pouce droit = caméra (glisser, sans joystick) ; mode app
+  plein écran (manifest, icônes public/app, invitation iPhone « Partager →
+  Sur l'écran d'accueil »).
+- Plus de flou d'arrière-plan (backdrop-filter) au-dessus de la 3D :
+  ~17 ms par image sur écran de téléphone.
+- Test téléphone : `npx vite --mode public --host 0.0.0.0 --port 5181`, puis
+  http://<IP du Mac>:5181 sur l'iPhone (même Wi-Fi).
+- À vérifier sur un vrai iPhone : fluidité en MOYEN, vitesse du regard
+  (LOOK_K), confort du joystick.
+
 ## Sessions du 14 et 15 décembre 2026 (branche `inga-proto-boost`)
 
 Deux sessions Claude en parallèle le 14 (Claude 1 : végétation des îles,
