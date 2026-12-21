@@ -8928,8 +8928,8 @@ const slippers = (() => {
   const sole = new THREE.MeshStandardMaterial({ color: 0x3b2f27, roughness: 0.9 });
   const make = (side) => {
     const f = new THREE.Group();
-    const so = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), sole);
-    so.scale.set(0.071, 0.018, 0.158); so.position.set(0, 0.014, -0.018);
+    const so = new THREE.Mesh(new THREE.CapsuleGeometry(1, 1.9, 10, 28), sole);
+    so.rotation.x = Math.PI / 2; so.scale.set(0.069, 0.067, 0.017); so.position.set(0, 0.014, -0.014);
     // corps : une gélule couchée (bouts bien ronds), un peu aplatie
     const up = new THREE.Mesh(new THREE.CapsuleGeometry(1, 1.9, 12, 28), suede);
     up.rotation.x = Math.PI / 2; up.scale.set(0.064, 0.064, 0.068); up.position.set(0, 0.03, -0.012);
@@ -9246,26 +9246,39 @@ const ceilAt = (x, z) => (x < PAPER.X1 + 0.3 ? PAPER.H : x > ROOM_E.X0 - 0.3 ? R
 // (téléphone en portrait : on recule assez pour voir l'œuvre en entier en largeur)
 const workFit = (w) => Math.min(8, (Math.max(w.h, w.w / Math.max(camera.aspect, 0.5)) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12 + 0.25);
 // ---- La zone devant chaque œuvre ----
-// UNE seule zone : un petit rectangle tracé au sol devant l'œuvre (un trait
-// clair, discret). On y entre : la caméra « sort du cadrage » de la première
-// personne et glisse vers le point de vue idéal (l'œuvre entière, bien en
-// face, à hauteur de son centre). On en sort : retour aux yeux.
-const zoneMat = new THREE.MeshBasicMaterial({ color: '#f4efe2', transparent: true, opacity: 0.22, depthWrite: false, fog: false, toneMapped: false });
+// UNE seule zone : une dalle de béton à fleur du sol devant l'œuvre, un ton
+// plus foncée, détourée par un joint très fin d'où sort une légère lumière
+// (comme si elle venait de sous la dalle). On y entre : la caméra « sort du
+// cadrage » de la première personne et glisse vers le point de vue idéal
+// (l'œuvre entière, bien en face, à hauteur de son centre). On en sort :
+// retour aux yeux. La lumière du joint s'avive quand on est dessus.
+const zoneRing = (ow, od, t) => {
+  const sh = new THREE.Shape([new THREE.Vector2(-ow, -od), new THREE.Vector2(ow, -od), new THREE.Vector2(ow, od), new THREE.Vector2(-ow, od)]);
+  sh.holes.push(new THREE.Path([new THREE.Vector2(-ow + t, -od + t), new THREE.Vector2(-ow + t, od - t), new THREE.Vector2(ow - t, od - t), new THREE.Vector2(ow - t, -od + t)]));
+  return new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2);
+};
+const zoneFlat = (m) => Object.assign(m, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const zoneTintMat = zoneFlat(new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0.17 }));
+const zoneGapMat = zoneFlat(new THREE.MeshBasicMaterial({ color: 0x050605, opacity: 0.8 }));
+const zoneGlowMat = zoneFlat(new THREE.MeshBasicMaterial({ color: 0xffc27a, opacity: 0.38, fog: false, toneMapped: false, blending: THREE.AdditiveBlending }));
 function workZone(w) {
   if (w.zone) return w.zone;
   const F = workFit(w);
   let d = THREE.MathUtils.clamp(F * 0.62, 1.5, 3.4);
   for (let k = 0; k < 20 && !canOccupy(w.center.x + w.normal.x * d, w.center.z + w.normal.z * d); k++) d += 0.2;
-  const hw = THREE.MathUtils.clamp(w.w * 0.3, 0.45, 0.75), hd = 0.42, t = 0.022;
-  const shape = new THREE.Shape([new THREE.Vector2(-hw, -hd), new THREE.Vector2(hw, -hd), new THREE.Vector2(hw, hd), new THREE.Vector2(-hw, hd)]);
-  shape.holes.push(new THREE.Path([new THREE.Vector2(-hw + t, -hd + t), new THREE.Vector2(-hw + t, hd - t), new THREE.Vector2(hw - t, hd - t), new THREE.Vector2(hw - t, -hd + t)]));
+  const hw = THREE.MathUtils.clamp(w.w * 0.4, 0.6, 1.0), hd = 0.56, gap = 0.016;
   const x = w.center.x + w.normal.x * d, z = w.center.z + w.normal.z * d;
-  const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), zoneMat.clone());
-  mesh.position.set(x, walkGround(x, z).y + 0.012, z);
+  const mesh = new THREE.Group();
+  const tint = new THREE.Mesh(new THREE.PlaneGeometry(2 * (hw - gap), 2 * (hd - gap)).rotateX(-Math.PI / 2), zoneTintMat);
+  const gapM = new THREE.Mesh(zoneRing(hw, hd, gap), zoneGapMat);
+  // la lumière : côté dalle du joint (elle filtre de dessous)
+  const glow = new THREE.Mesh(zoneRing(hw - gap * 0.35, hd - gap * 0.35, gap * 0.45), zoneGlowMat.clone());
+  tint.renderOrder = 2; gapM.renderOrder = 3; glow.renderOrder = 4;
+  mesh.add(tint, gapM, glow);
+  mesh.position.set(x, walkGround(x, z).y + 0.002, z);
   mesh.rotation.y = Math.atan2(w.normal.x, w.normal.z);
-  mesh.renderOrder = 2;
   scene.add(mesh);
-  w.zone = { d, hw, hd, F, mesh, k: 0 };
+  w.zone = { d, hw, hd, F, mesh, glow, k: 0 };
   return w.zone;
 }
 function viewBegin(dt) {
@@ -9305,7 +9318,7 @@ function viewBegin(dt) {
   viewSt.fS = (viewSt.fS ?? f) + (f - (viewSt.fS ?? f)) * kz;
   const fz = viewSt.fS, sE = viewSt.sS * (1 - fz);
   // Le trait du rectangle s'éclaire un peu quand on est dedans.
-  for (const w of works) if (w.zone) { const m = w.zone.mesh.material, o = 0.2 + 0.4 * w.zone.k; m.opacity += (o - m.opacity) * Math.min(1, dt * 6); }
+  for (const w of works) if (w.zone) { const m = w.zone.glow.material, o = 0.38 + 0.5 * w.zone.k; m.opacity += (o - m.opacity) * Math.min(1, dt * 6); }
   viewSt.s = sMax; viewSt.f = fz; viewSt.sE = sE; viewSt.best = best;
   // Première personne (par défaut) : hors des zones, la caméra est aux yeux ;
   // dans la première zone, elle glisse quand même vers le point de vue idéal
@@ -9726,7 +9739,7 @@ function animate() {
     const surfSlow = level === 'hall' ? (playerSurface === 'water' ? 0.62 : playerSurface === 'moss' ? 0.88 : 1) : 1;
     // Marche fluide : on accélère et on freine en ~0,1 s ; en l'air on garde
     // son élan (le saut porte), avec un peu de contrôle seulement.
-    const runSp = (keys.ShiftLeft || keys.ShiftRight || pad.run ? 5.6 : 3.7) * (joyRun ? 1.4 : 1) * surfSlow;
+    const runSp = (keys.ShiftLeft || keys.ShiftRight || pad.run ? 4.3 : 2.8) * (joyRun ? 1.4 : 1) * surfSlow;
     _walkWant.set(Math.cos(yaw) * move.x - Math.sin(yaw) * move.y, 0, -Math.sin(yaw) * move.x - Math.cos(yaw) * move.y).multiplyScalar(runSp);
     const moving = _walkWant.lengthSq() > 0;
     // Départ et arrêt coulés (une glisse courte, pas un arrêt sec) ; en l'air
