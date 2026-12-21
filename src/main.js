@@ -9297,12 +9297,13 @@ function viewEnd() {
 // Il apparaît dans la zone spectateur d'une œuvre (titre, dimensions) ; quand
 // on y reste un instant sans bouger, il glisse au bord de l'écran et se
 // déplie (loupe sur le détail le plus riche, technique, texte).
+const CARTEL_ON = false;
 function artFocusStep(dt) {
   // La fiche d'une œuvre se referme quand on s'éloigne d'elle (70 cm).
   { const ep = viewSt.on ? viewSt.eye : camera.position; if (panel.style.display === 'block' && Math.hypot(ep.x - panelAt.x, ep.z - panelAt.z) > 0.7) panel.style.display = 'none'; }
-  // (téléphone et tablette : pas de cartel ni de loupe pour l'instant — ils
-  // recouvraient l'œuvre ; l'œuvre seule, en grand)
-  const best = !isCoarse && viewSt.on && viewSt.s > 0.3 && panel.style.display !== 'block' ? viewSt.best : null;
+  // Pas de cartel ni de loupe pour l'instant (téléphone comme ordinateur) :
+  // l'œuvre seule. (CARTEL_ON = true pour les rétablir.)
+  const best = CARTEL_ON && !isCoarse && viewSt.on && viewSt.s > 0.3 && panel.style.display !== 'block' ? viewSt.best : null;
   lockT = best && viewSt.sE > 0.85 && playerSpeed < 0.3 ? lockT + dt : Math.max(0, lockT - dt * 2);
 
   // Le cartel.
