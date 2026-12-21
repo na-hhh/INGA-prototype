@@ -8888,7 +8888,68 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { get farView() { return farView; }, entryMirrorObj: () => entryMirror, works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+// Les pantoufles : en première personne, quand on baisse les yeux, deux
+// petites pantoufles fourrées (daim + laine). Elles suivent le corps (le
+// regard les entraîne doucement) et se balancent en marchant.
+const slippers = (() => {
+  const g = new THREE.Group(); g.visible = false;
+  const fluff = (geo, amp, seed) => { // relief laineux : bosses le long des normales
+    const P = geo.attributes.position, N = geo.attributes.normal;
+    for (let i = 0; i < P.count; i++) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+      const n = Math.sin(x * 211 + seed) * Math.sin(y * 197 + seed * 2) * Math.sin(z * 223 + seed * 3);
+      const d = amp * (0.55 + 0.45 * n);
+      P.setXYZ(i, x + N.getX(i) * d, y + N.getY(i) * d, z + N.getZ(i) * d);
+    }
+    geo.computeVertexNormals(); return geo;
+  };
+  const suede = new THREE.MeshPhysicalMaterial({ color: 0xc99668, roughness: 0.95, sheen: 0.8, sheenColor: new THREE.Color(0xe8c9a4), sheenRoughness: 0.7 });
+  const wool = new THREE.MeshPhysicalMaterial({ color: 0xfbf5ea, emissive: 0x3a352c, roughness: 1, sheen: 1, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.9 });
+  const sole = new THREE.MeshStandardMaterial({ color: 0x3b2f27, roughness: 0.9 });
+  const make = (side) => {
+    const f = new THREE.Group();
+    const so = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), sole);
+    so.scale.set(0.066, 0.017, 0.15); so.position.set(0, 0.014, -0.02);
+    const up = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16), suede);
+    up.scale.set(0.064, 0.066, 0.142); up.position.set(0, 0.026, -0.022);
+    const cuff = new THREE.Mesh(fluff(new THREE.TorusGeometry(0.047, 0.024, 12, 28), 0.008, side * 3), wool);
+    cuff.rotation.x = Math.PI / 2 - 0.12; cuff.position.set(0, 0.075, 0.045);
+    const lining = new THREE.Mesh(fluff(new THREE.SphereGeometry(0.05, 18, 10), 0.006, side * 7), wool);
+    lining.scale.set(1, 0.35, 1); lining.position.set(0, 0.074, 0.045);
+    const toe = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0025, 6, 20, Math.PI), sole);
+    toe.rotation.set(-Math.PI / 2 + 0.5, 0, 0); toe.position.set(0, 0.066, -0.08);
+    for (const m of [so, up, cuff, lining, toe]) { m.receiveShadow = true; f.add(m); }
+    f.rotation.y = -side * 0.09; // pointes légèrement ouvertes
+    g.add(f); return f;
+  };
+  const L = make(-1), R = make(1);
+  scene.add(g);
+  let bodyYaw = null, phase = 0, amp = 0;
+  return {
+    group: g,
+    step(dt) {
+      const on = started && !godMode && !tpActive && !seated && !thirdPerson && !editor.isOpen;
+      g.visible = on;
+      if (!on) { bodyYaw = null; return; }
+      if (bodyYaw === null) bodyYaw = yaw;
+      // le corps suit le regard avec un temps de retard (un pas de côté naturel)
+      let dy = yaw - bodyYaw; dy -= Math.round(dy / (Math.PI * 2)) * Math.PI * 2;
+      if (Math.abs(dy) > 0.9) bodyYaw += dy - Math.sign(dy) * 0.9;
+      bodyYaw += dy * (1 - Math.exp(-dt * (playerSpeed > 0.4 ? 8 : 2.5)));
+      const fx = -Math.sin(bodyYaw), fz = -Math.cos(bodyYaw);
+      g.position.set(camera.position.x + fx * 0.1, camera.position.y - 1.58, camera.position.z + fz * 0.1);
+      g.rotation.y = bodyYaw;
+      const want = grounded ? Math.min(1, playerSpeed / 1.4) : 0;
+      amp += (want - amp) * (1 - Math.exp(-dt * 8));
+      phase += dt * (3.2 + playerSpeed * 1.3);
+      const s = Math.sin(phase), c = Math.cos(phase);
+      L.position.set(-0.09, Math.max(0, c) * 0.045 * amp, -s * 0.16 * amp);
+      R.position.set(0.09, Math.max(0, -c) * 0.045 * amp, s * 0.16 * amp);
+      L.rotation.x = -Math.max(0, c) * 0.25 * amp; R.rotation.x = -Math.max(0, -c) * 0.25 * amp;
+    },
+  };
+})();
+if (import.meta.env.DEV) window.__inga = { slippers, get farView() { return farView; }, entryMirrorObj: () => entryMirror, works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -9737,6 +9798,7 @@ function animate() {
   if (shTurn === 0) { sun.shadow.needsUpdate = true; renderer.shadowMap.needsUpdate = true; }
   else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
   entryMirror.step(camera.position);
+  slippers.step(dt);
   tpBegin(dt);
   const viewed = viewBegin(dt);
   artFocusStep(dt); // après la vue : le cartel se place sur l'image réellement montrée
