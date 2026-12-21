@@ -1624,7 +1624,7 @@ const causticUniforms = { uCausticTime: { value: 0 } };
 // Les ruisseaux, les bassins des salles et leurs chutes sont en FUMÉE
 // (smokeFlow.js) : une fumée lourde qui coule avec le courant.
 const SMOKE_STREAMS = true;
-const SMOKE = createSmokeFlow({ time: causticUniforms.uCausticTime, layers: isCoarse ? 3 : QUALITY === 'high' ? 6 : 4 });
+const SMOKE = createSmokeFlow({ time: causticUniforms.uCausticTime, steps: isCoarse ? 8 : QUALITY === 'high' ? 16 : 12 });
 const SMOKE_V = 0.45; // vitesse du courant (m/s)
 function addCaustics(mat, strength = 0.45) {
   if (SMOKE_STREAMS) return mat; // plus d'eau : plus de reflets dansants
@@ -3924,14 +3924,18 @@ for (const [L, ST, xm, zm] of CORR_STREAMS) {
   // (UV en mètres × 0,08 comme le canal : mêmes vagues, même texture d'eau)
   const g = new THREE.PlaneGeometry(L, ST, Math.ceil(L), 1).rotateX(-Math.PI / 2);
   { const P = g.attributes.position, U = g.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + xm) * 0.08, (P.getZ(i) + zm) * 0.08); }
-  scene.add(SMOKE.sheet(g, { x: xm, z: zm, y0: CANAL_BED_Y + 0.08, y1: -0.015, flow: () => [Math.sign(xm) * SMOKE_V, 0] })); // vers les salles
+  g.dispose();
+  scene.add(SMOKE.volume({ x0: xm - L / 2, x1: xm + L / 2, z0: zm - ST / 2, z1: zm + ST / 2, y0: CANAL_BED_Y, y1: -0.01, flow: [Math.sign(xm) * SMOKE_V, 0] })); // vers les salles
 }
 // Le canal du hall : la fumée tourne autour de la salle (sens inverse des
 // aiguilles d'une montre, vu de dessus).
-scene.add(SMOKE.sheet(canalStrips(), {
-  y0: CANAL_BED_Y + 0.08, y1: -0.015,
-  flow: (x, z) => z < CHANNEL.iz0 ? [SMOKE_V, 0] : z > CHANNEL.iz1 ? [-SMOKE_V, 0] : x > CHANNEL.ix1 ? [0, SMOKE_V] : x < CHANNEL.ix0 ? [0, -SMOKE_V] : [-SMOKE_V, 0],
-}));
+for (const [x0, x1, z0, z1, flow] of [
+  [CHANNEL.x0, CHANNEL.x1, CHANNEL.z0, CHANNEL.iz0, [SMOKE_V, 0]],
+  [CHANNEL.x0, CHANNEL.x1, CHANNEL.iz1, CHANNEL.z1, [-SMOKE_V, 0]],
+  [CHANNEL.x0, CHANNEL.ix0, CHANNEL.iz0, CHANNEL.iz1, [0, -SMOKE_V]],
+  [CHANNEL.ix1, CHANNEL.x1, CHANNEL.iz0, CHANNEL.iz1, [0, SMOKE_V]],
+  ...(NO_CROSS ? [] : [[CHANNEL.ix0, CHANNEL.ix1, CROSS.z0, CROSS.z1, [-SMOKE_V, 0]]]),
+]) scene.add(SMOKE.volume({ x0, x1, z0, z1, y0: CANAL_BED_Y, y1: -0.01, flow }));
 await bootYield();
 // Inner side wall of the canal, down to the bed.
 await bootYield();
@@ -3979,7 +3983,7 @@ await bootYield();
     const m = new THREE.Mesh(g, mat); m.position.y = y; return m;
   };
   await bootYield();
-  { const ew = mk(canalWaterMat, 0, 1.2); scene.add(SMOKE.sheet(ew.geometry, { y0: CANAL_BED_Y + 0.08, y1: -0.015, flow: () => [0, SMOKE_V] })); } // vers le hall
+  scene.add(SMOKE.volume({ x0: chX0, x1: chX1 + 0.15, z0, z1: zEnd, y0: CANAL_BED_Y, y1: -0.01, flow: [0, SMOKE_V] })); // vers le hall
   await bootYield();
   const eb = mk(riverBedMat.strip, CANAL_BED_Y, 0.6); await bootYield(); eb.receiveShadow = true; await bootYield(); scene.add(eb);
   // Inner side wall, coping with its overflow slot.
@@ -4241,7 +4245,7 @@ await bootYield();
   await bootYield();
   const tones = ['#c9a24a', '#8a6b3e', '#b8893f', '#a07a40', '#d1ae5c'];
   await bootYield();
-  for (let i = 0; i < (LITE ? 9 : 16); i++) {
+  for (let i = 0; i < (SMOKE_STREAMS ? 0 : LITE ? 9 : 16); i++) { // (plus de feuilles flottantes)
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: tones[i % tones.length], roughness: 0.7, side: THREE.DoubleSide }));
     m.scale.setScalar(0.06 + Math.random() * 0.05);
     m.renderOrder = 2;
@@ -4496,7 +4500,7 @@ const LOOPS_EXTRA = {};
     for (const [color, kind] of pool) fishSpecs.push({ color, kind, cat: kind === 'cat', len: kind === 'cat' ? 0.45 : 0.3 + Math.random() * 0.18, loopKey: sx + 'p', shallow: true, pool: R.pool });
   }
 }
-fishSpecs.forEach((spec, i) => {
+(SMOKE_STREAMS ? [] : fishSpecs).forEach((spec, i) => { // (plus aucun poisson : fumée)
   const freq = spec.cat ? 4 + Math.random() * 1.5 : 7 + Math.random() * 3;
   const mat = fishMaterial(spec.cat, freq, 0.1, Math.random() * 6);
   const geo = paintFish(spec.cat ? fishGeoCat : fishGeoCarp, spec.kind, spec.color, Math.random() * 50);
@@ -5211,8 +5215,9 @@ function buildRoom(R, opt) {
       { const P = g.attributes.position, U = g.attributes.uv; for (let k = 0; k < P.count; k++) U.setXY(k, (P.getX(k) + xc) * 0.08, (P.getZ(k) + zc) * 0.08); }
       // courant : de la porte vers le bassin (axe, barre du T, bras, retours)
       const barZ = (chans[0][2] + chans[0][3]) / 2;
-      const flow = i === 1 ? (_x, zz) => [0, Math.sign(zz - barZ) * SMOKE_V] : i === 4 ? () => [0, SMOKE_V] : i === 5 ? () => [0, -SMOKE_V] : () => [sx * SMOKE_V, 0];
-      scene.add(SMOKE.sheet(g, { x: xc, z: zc, y0: CB + 0.07, y1: -0.015, flow }));
+      g.dispose();
+      const vols = i === 1 ? [[b0, Math.min(b1, barZ), [0, -SMOKE_V]], [Math.max(b0, barZ), b1, [0, SMOKE_V]]] : [[b0, b1, i === 4 ? [0, SMOKE_V] : i === 5 ? [0, -SMOKE_V] : [sx * SMOKE_V, 0]]];
+      for (const [z0, z1, flow] of vols) if (z1 - z0 > 0.05) scene.add(SMOKE.volume({ x0: a0, x1: a1, z0, z1, y0: CB, y1: -0.01, flow }));
       // Les quatre côtés : [axe, position, début, fin, vers l'extérieur].
       const others = [...chans.filter((_, j) => j !== i), R.pool];
       for (const [axis, at, s0, s1, out] of [['x', a0, b0, b1, -1], ['x', a1, b0, b1, 1], ['z', b0, a0, a1, -1], ['z', b1, a0, a1, 1]]) {
@@ -5255,11 +5260,8 @@ function buildRoom(R, opt) {
     // sur elle-même et s'écarte du point où la fumée tombe.
     {
       const pcx = (p0 + p1) / 2, pcz = (q0 + q1) / 2;
-      const wg = new THREE.PlaneGeometry(pw - 0.12, pd - 0.12, 10, 10).rotateX(-Math.PI / 2);
-      scene.add(SMOKE.sheet(wg, {
-        x: pcx, z: pcz, y0: PB + 0.08, y1: 0.05, dens: 1.35, n: isCoarse ? 4 : QUALITY === 'high' ? 8 : 5,
-        flow: (x, z) => { const dx = x - pcx, dz = z - pcz, r = Math.hypot(dx, dz) || 1; return [(-dz * 0.12 + dx / r * 0.06), (dx * 0.12 + dz / r * 0.06)]; },
-      }));
+      // (elle déborde un peu au-dessus de la margelle)
+      scene.add(SMOKE.volume({ x0: p0 + 0.06, x1: p1 - 0.06, z0: q0 + 0.06, z1: q1 - 0.06, y0: PB, y1: 0.3, swirl: [pcx, pcz, 0.07], dens: 1.25 }));
     }
     // Quelques galets au fond, amassés contre les bords.
     const n = LITE ? 40 : 110, pm = new THREE.InstancedMesh(stoneGeo, stoneWetMat, n), d = new THREE.Object3D(), c = new THREE.Color();
@@ -5282,8 +5284,8 @@ function buildRoom(R, opt) {
     // touchant la nappe.
     if (R === ROOM_E) {
       const fx = (p0 + p1) / 2, fz = (q0 + q1) / 2;
-      const col = SMOKE.ceilingFall({ x: fx, z: fz, top: R.H - 0.02, bottom: PB + 0.1, width: 1.1 });
-      col.userData.update = () => col.userData.face(camera.position);
+      const col = SMOKE.column({ x: fx, z: fz, top: R.H - 0.04, bottom: PB + 0.1, width: 0.42 });
+      col.userData.update = () => {};
       scene.add(col); R.falls.push(col);
       box(1.1, 0.04, 0.5, fx, R.H - 0.02, fz, new THREE.MeshStandardMaterial({ color: '#0d0e0d', roughness: 1 }), false); // la fente
     }
@@ -9792,6 +9794,7 @@ function animate() {
   if (waterMat.userData.shader) waterMat.userData.shader.uniforms.uTime.value = t;
   sky.position.copy(camera.position);
   causticUniforms.uCausticTime.value = t;
+  SMOKE.lum.value = 0.22 + bayFill.intensity * 1.1 + skyHemi.intensity * 0.7; // la fumée suit le jour et la nuit
   for (const R of ROOMS) if (R.falls[0].visible) for (const f of R.falls) f.userData.update(dt);
   canalLifeUniforms.uTime.value = t;
   for (const L of floatLeaves) {

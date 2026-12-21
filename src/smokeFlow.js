@@ -35,7 +35,99 @@ const NOISE = `
 const SMOKE_COLOR = '#d6d1c6';
 const SMOKE_GLOW = '#2e2c27'; // un rien de lumière propre : jamais un trou noir
 
-export function createSmokeFlow({ time, layers = 4 }) {
+// ---- Fumée EN VOLUME (lancer de rayons) ----------------------------------
+// Chaque ruisseau, piscine ou colonne est une boîte : on y avance le long du
+// rayon de l'œil (8 à 16 pas), on lit un bruit 3D emporté par le courant, et
+// on accumule la fumée — une seule couche à l'écran (pas d'empilement), donc
+// légère. Lourde : dense au fond, effilochée en surface, éclairée par-dessus.
+// Le bruit vient d'une petite texture 3D (32³, répétable) calculée une fois.
+let _noise3 = null;
+function noiseTexture3D() {
+  if (_noise3) return _noise3;
+  const N = 32, data = new Uint8Array(N * N * N);
+  const lattice = (P, seed) => { const a = new Float32Array(P * P * P); let s = seed; for (let i = 0; i < a.length; i++) { s = (s * 16807) % 2147483647; a[i] = s / 2147483647; } return a; };
+  const octs = [[4, lattice(4, 7), 0.5], [8, lattice(8, 1234), 0.3], [16, lattice(16, 98765), 0.2]];
+  const sm = (t) => t * t * (3 - 2 * t);
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let v = 0;
+    for (const [P, L, w] of octs) {
+      const fx = x / N * P, fy = y / N * P, fz = z / N * P;
+      const ix = Math.floor(fx), iy = Math.floor(fy), iz = Math.floor(fz), tx = sm(fx - ix), ty = sm(fy - iy), tz = sm(fz - iz);
+      const g = (i, j, k) => L[((i % P) * P + (j % P)) * P + (k % P)];
+      const l = (a, b, t) => a + (b - a) * t;
+      v += w * l(l(l(g(ix, iy, iz), g(ix + 1, iy, iz), tx), l(g(ix, iy + 1, iz), g(ix + 1, iy + 1, iz), tx), ty),
+                 l(l(g(ix, iy, iz + 1), g(ix + 1, iy, iz + 1), tx), l(g(ix, iy + 1, iz + 1), g(ix + 1, iy + 1, iz + 1), tx), ty), tz);
+    }
+    data[(z * N + y) * N + x] = Math.round(v * 255);
+  }
+  const t = new THREE.Data3DTexture(data, N, N, N);
+  t.format = THREE.RedFormat; t.type = THREE.UnsignedByteType;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  _noise3 = t;
+  return t;
+}
+const VOL_VERT = `
+  varying vec3 vWP;
+  void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const volFrag = (steps, column) => `
+  precision highp float; precision highp sampler3D;
+  uniform sampler3D uN; uniform float uT, uDens, uLum;
+  uniform vec3 uMin, uMax; uniform vec2 uFlow; uniform vec3 uSwirl; // (centre x, centre z, vitesse angulaire)
+  uniform vec3 uCol;
+  varying vec3 vWP;
+  float h12(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main() {
+    vec3 ro = cameraPosition, rd = normalize(vWP - ro), inv = 1.0 / rd;
+    vec3 a = (uMin - ro) * inv, b = (uMax - ro) * inv;
+    float t0 = max(max(min(a.x, b.x), min(a.y, b.y)), min(a.z, b.z));
+    float t1 = min(min(max(a.x, b.x), max(a.y, b.y)), max(a.z, b.z));
+    t0 = max(t0, 0.0);
+    if (t1 <= t0) discard;
+    const int N = ${steps};
+    float dt = (t1 - t0) / float(N), j = h12(gl_FragCoord.xy + fract(uT * 7.13) * 91.0);
+    float T = 1.0; vec3 col = vec3(0.0);
+    vec3 sz = uMax - uMin;
+    for (int i = 0; i < N; i++) {
+      vec3 p = ro + rd * (t0 + (float(i) + j) * dt);
+      float h = clamp((p.y - uMin.y) / sz.y, 0.0, 1.0);
+      vec3 q = p;
+      float d;
+      ${column ? `
+      // colonne qui tombe : la fumée parcourt s = ½·g·t² ; le bruit est lu en
+      // t = √(2s/g) (il s'étire et accélère vers le bas), la colonne
+      // s'amincit puis s'évase au pied.
+      float s = uMax.y - p.y, v = s / sz.y, tf = sqrt(2.0 * max(s, 0.0) / 9.8);
+      vec2 c = vec2(uSwirl.x, uSwirl.y), r2 = p.xz - c;
+      float R = uSwirl.z * (1.0 - 0.35 * sqrt(v)) + pow(max(0.0, (v - 0.8) / 0.2), 2.0) * 0.9;
+      vec3 qn = vec3(r2.x * 1.8, tf * 4.5 - uT * 1.3, r2.y * 1.8);
+      float n = texture(uN, qn * 0.25).r * 0.65 + texture(uN, qn * 0.6 + 0.37).r * 0.35;
+      d = smoothstep(R, R * 0.3, length(r2) * (0.75 + 0.5 * n)) * smoothstep(0.25, 0.6, n);
+      ` : `
+      // courant : rotation rigide (piscine) ou translation (ruisseau)
+      if (uSwirl.z != 0.0) { vec2 r = p.xz - uSwirl.xy; float an = -uSwirl.z * uT; q.xz = uSwirl.xy + mat2(cos(an), -sin(an), sin(an), cos(an)) * r; }
+      else q.xz -= uFlow * uT;
+      vec3 qn = q * vec3(0.55, 0.9, 0.55) + vec3(0.0, -uT * 0.035, 0.0);
+      float n = texture(uN, qn).r * 0.62 + texture(uN, qn * 2.3 + vec3(0.31, -uT * 0.05, 0.17)).r * 0.38;
+      // lourde : pleine au fond, déchirée en surface
+      d = smoothstep(0.42, 0.72, n + (0.5 - h) * 0.75);
+      // bords adoucis contre les parois
+      vec3 e = min(p - uMin, uMax - p);
+      d *= smoothstep(0.0, 0.12, min(e.x, e.z));
+      `}
+      d *= uDens;
+      float al = 1.0 - exp(-d * dt * 7.0);
+      // éclairée par-dessus (plus sombre au cœur), un rien de lumière propre
+      float li = uLum * (0.42 + 0.7 * h) + 0.08;
+      col += T * al * li * uCol;
+      T *= 1.0 - al;
+      if (T < 0.03) break;
+    }
+    if (T > 0.995) discard;
+    gl_FragColor = vec4(col, 1.0 - T);
+  }`;
+export function createSmokeFlow({ time, layers = 4, steps = 12 }) {
   const cache = new Map();
   // Matériau d'une couche : h = hauteur relative (0 au fond, 1 en surface).
   function layerMat(h, dens) {
@@ -153,5 +245,32 @@ export function createSmokeFlow({ time, layers = 4 }) {
   }
   // (en travers 0..1, et de haut en bas : 1 en haut, 0 en bas)
   const fallUv = (U) => { const a = new Float32Array(U.count * 2); for (let i = 0; i < U.count; i++) { a[i * 2] = U.getX(i); a[i * 2 + 1] = U.getY(i); } return new THREE.BufferAttribute(a, 2); };
-  return { sheet, spillFall, ceilingFall, layerMat };
+  // Boîte de fumée [x0,x1] × [y0,y1] × [z0,z1] (monde, alignée sur les axes).
+  const lum = { value: 1 };
+  const volMat = (o, column) => {
+    const m = new THREE.ShaderMaterial({
+      uniforms: {
+        uN: { value: noiseTexture3D() }, uT: time, uDens: { value: o.dens ?? 1 }, uLum: lum,
+        uMin: { value: new THREE.Vector3(o.x0, o.y0, o.z0) }, uMax: { value: new THREE.Vector3(o.x1, o.y1, o.z1) },
+        uFlow: { value: new THREE.Vector2(...(o.flow || [0, 0])) }, uSwirl: { value: new THREE.Vector3(...(o.swirl || [0, 0, 0])) },
+        uCol: { value: new THREE.Color(SMOKE_COLOR) },
+      },
+      vertexShader: VOL_VERT, fragmentShader: volFrag(steps, column),
+      transparent: true, depthWrite: false, side: THREE.FrontSide, premultipliedAlpha: true, fog: false,
+    });
+    return m;
+  };
+  function volume(o) {
+    const g = new THREE.BoxGeometry(o.x1 - o.x0, o.y1 - o.y0, o.z1 - o.z0).translate((o.x0 + o.x1) / 2, (o.y0 + o.y1) / 2, (o.z0 + o.z1) / 2);
+    const m = new THREE.Mesh(g, volMat(o, false)); m.renderOrder = 1; m.frustumCulled = true;
+    return m;
+  }
+  function column({ x, z, top, bottom, width = 0.6, dens = 1.6 }) {
+    const R = width + 1.0;
+    const g = new THREE.BoxGeometry(2 * R, top - bottom, 2 * R).translate(x, (top + bottom) / 2, z);
+    const m = new THREE.Mesh(g, volMat({ x0: x - R, x1: x + R, y0: bottom, y1: top, z0: z - R, z1: z + R, swirl: [x, z, width], dens }, true));
+    m.renderOrder = 2;
+    return m;
+  }
+  return { sheet, spillFall, ceilingFall, layerMat, volume, column, lum };
 }

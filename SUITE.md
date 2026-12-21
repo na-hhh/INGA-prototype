@@ -281,7 +281,9 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
   lentement). Aux becs, la fumée passe la lèvre et tombe (parabole).
 - Salle est : une colonne de fumée tombe d'une fente du plafond, accélère
   (bruit lu en t = √(2y/g)) et s'évase sur la piscine.
-- Poissons retirés, reflets dansants (caustiques) coupés. Pas de simulation :
-  couches de bruit emportées par le courant (attribut aFlow), légères pour
-  le téléphone. L'ancien simulateur GPU (smoke3d.js) reste pour la page Liane.
+- Poissons et feuilles flottantes retirés, reflets dansants (caustiques)
+  coupés. Fumée EN VOLUME (`SMOKE.volume` / `SMOKE.column`) : une boîte par
+  ruisseau / piscine, lancer de rayons dans un bruit 3D (texture 32³) emporté
+  par le courant — 8 pas (téléphone), 12 (MOYEN), 16 (ÉLEVÉ), une seule
+  couche à l'écran. `SMOKE.lum` suit le jour et la nuit. L'ancien simulateur GPU (smoke3d.js) reste pour la page Liane.
 - Restent en eau : les deux bassins de la terrasse (au bord de la baie).
