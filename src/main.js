@@ -9259,22 +9259,73 @@ const zoneRing = (ow, od, t) => {
 };
 const zoneFlat = (m) => Object.assign(m, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const zoneTintMat = zoneFlat(new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0.17 }));
-const zoneGapMat = zoneFlat(new THREE.MeshBasicMaterial({ color: 0x050605, opacity: 0.8 }));
-const zoneGlowMat = zoneFlat(new THREE.MeshBasicMaterial({ color: 0xffc27a, opacity: 0.38, fog: false, toneMapped: false, blending: THREE.AdditiveBlending }));
+// Le joint, creusé : un faux relief calculé à l'écran. Le regard plonge dans
+// la fente (profondeur ZG_D) et touche, selon l'angle, la tranche de la dalle,
+// la paroi du sol en face, ou le fond — éclairé par une lumière qui vient de
+// SOUS la dalle (plus vive côté dalle et vers le bas). Un peu de cette
+// lumière déborde sur le béton autour.
+const ZG_G = 0.034, ZG_D = 0.1, ZG_M = 0.07;
+const zoneGlowMat = (hw, hd) => new THREE.ShaderMaterial({
+  uniforms: { uGlow: { value: 1 }, uW: { value: new THREE.Vector2(hw, hd) } },
+  transparent: true, depthWrite: false, fog: false, toneMapped: false,
+  polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  vertexShader: `
+    varying vec3 vP; varying vec3 vV;
+    void main() {
+      vP = position;
+      vV = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz - position;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    uniform float uGlow; uniform vec2 uW; varying vec3 vP; varying vec3 vV;
+    const float G = ${ZG_G.toFixed(4)}, D = ${ZG_D.toFixed(4)}, M = ${ZG_M.toFixed(4)};
+    const vec3 LIGHT = vec3(1.0, 0.72, 0.4);
+    void main() {
+      vec2 a = abs(vP.xz) - uW;            // > 0 : dehors du bord extérieur
+      bool ax = a.x > a.y;
+      float u = -max(a.x, a.y);            // 0 au bord extérieur, G au bord de la dalle
+      if (u < 0.0 || u > G) {              // autour : la lumière qui déborde
+        float d = u < 0.0 ? -u : u - G;
+        float k = exp(-d / (M * 0.28)) * (u < 0.0 ? 0.55 : 0.35);
+        gl_FragColor = vec4(LIGHT * 1.4 * uGlow, k * 0.22 * uGlow);
+        return;
+      }
+      vec3 r = normalize(-vV);              // rayon : de l'œil vers la fente
+      float sgn = ax ? sign(vP.x) : sign(vP.z);
+      float across = -(ax ? r.x : r.z) * sgn;  // > 0 : vers la dalle
+      float down = max(-r.y, 1e-3);
+      float k = across / down;
+      float h = D; int hit = 0;             // 0 fond, 1 tranche de la dalle, 2 paroi du sol
+      if (k > 1e-4) { float t = (G - u) / k; if (t < D) { h = t; hit = 1; } }
+      else if (k < -1e-4) { float t = -u / k; if (t < D) { h = t; hit = 2; } }
+      float y = h / D;                      // 0 en haut, 1 au fond
+      vec3 col;
+      if (hit == 1) {                        // tranche de la dalle : sombre en haut, éclairée en bas
+        col = vec3(0.05, 0.048, 0.045) + LIGHT * (0.06 + 2.6 * pow(y, 1.4)) * uGlow;
+      } else if (hit == 2) {                 // paroi du sol, face à la lumière
+        col = vec3(0.04, 0.039, 0.037) + LIGHT * (0.04 + 1.9 * pow(y, 1.6)) * uGlow;
+      } else {                               // fond : la source, cachée sous la dalle
+        float ub = clamp(u + k * D, 0.0, G) / G;
+        col = LIGHT * (1.2 + 2.0 * ub * ub) * uGlow;
+      }
+      // arêtes : un fil d'ombre au ras du sol
+      col *= mix(0.25, 1.0, smoothstep(0.0, 0.1, y));
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+});
 function workZone(w) {
   if (w.zone) return w.zone;
   const F = workFit(w);
   let d = THREE.MathUtils.clamp(F * 0.62, 1.5, 3.4);
   for (let k = 0; k < 20 && !canOccupy(w.center.x + w.normal.x * d, w.center.z + w.normal.z * d); k++) d += 0.2;
-  const hw = THREE.MathUtils.clamp(w.w * 0.4, 0.6, 1.0), hd = 0.56, gap = 0.016;
+  const hw = THREE.MathUtils.clamp(w.w * 0.4, 0.6, 1.0), hd = 0.56, gap = ZG_G;
   const x = w.center.x + w.normal.x * d, z = w.center.z + w.normal.z * d;
   const mesh = new THREE.Group();
   const tint = new THREE.Mesh(new THREE.PlaneGeometry(2 * (hw - gap), 2 * (hd - gap)).rotateX(-Math.PI / 2), zoneTintMat);
-  const gapM = new THREE.Mesh(zoneRing(hw, hd, gap), zoneGapMat);
-  // la lumière : côté dalle du joint (elle filtre de dessous)
-  const glow = new THREE.Mesh(zoneRing(hw - gap * 0.35, hd - gap * 0.35, gap * 0.45), zoneGlowMat.clone());
-  tint.renderOrder = 2; gapM.renderOrder = 3; glow.renderOrder = 4;
-  mesh.add(tint, gapM, glow);
+  // le joint creusé (et son débord de lumière, de part et d'autre)
+  const glow = new THREE.Mesh(zoneRing(hw + ZG_M, hd + ZG_M, gap + 2 * ZG_M), zoneGlowMat(hw, hd));
+  tint.renderOrder = 2; glow.renderOrder = 4;
+  mesh.add(tint, glow);
   mesh.position.set(x, walkGround(x, z).y + 0.002, z);
   mesh.rotation.y = Math.atan2(w.normal.x, w.normal.z);
   scene.add(mesh);
@@ -9318,7 +9369,7 @@ function viewBegin(dt) {
   viewSt.fS = (viewSt.fS ?? f) + (f - (viewSt.fS ?? f)) * kz;
   const fz = viewSt.fS, sE = viewSt.sS * (1 - fz);
   // Le trait du rectangle s'éclaire un peu quand on est dedans.
-  for (const w of works) if (w.zone) { const m = w.zone.glow.material, o = 0.38 + 0.5 * w.zone.k; m.opacity += (o - m.opacity) * Math.min(1, dt * 6); }
+  for (const w of works) if (w.zone) { const u = w.zone.glow.material.uniforms.uGlow, o = 1 + 0.7 * w.zone.k; u.value += (o - u.value) * Math.min(1, dt * 6); }
   viewSt.s = sMax; viewSt.f = fz; viewSt.sE = sE; viewSt.best = best;
   // Première personne (par défaut) : hors des zones, la caméra est aux yeux ;
   // dans la première zone, elle glisse quand même vers le point de vue idéal
