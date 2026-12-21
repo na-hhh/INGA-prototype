@@ -298,7 +298,7 @@ let renderScale = Math.min(devicePixelRatio, Q.maxScale);
 try { const v = parseFloat(localStorage.getItem('inga2-calib-scale-' + QUALITY)); if (v >= Q.minScale && v <= Q.maxScale) renderScale = Math.min(renderScale, v); } catch { /* stockage indisponible */ }
 
 const app = document.querySelector('#app');
-app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="lookpad" aria-hidden="true"></div><div id="looknote"><span>Pouce gauche · marcher</span><span>Pouce droit · regarder</span></div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p id="artMeta" style="font-size:11px;opacity:.6"></p></div>`;
+app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><i class="jc n"></i><i class="jc e"></i><i class="jc s"></i><i class="jc w"></i><div id="knob"></div></div><button id="jump">↑</button><div id="looknote"><span>Pouce gauche · marcher</span><span>Pouce droit · regarder</span></div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p id="artMeta" style="font-size:11px;opacity:.6"></p></div>`;
 // Accueil et chargement, sur smartphone tenu droit : l'invitation à passer
 // en paysage (elle disparaît d'elle-même une fois le téléphone tourné).
 if (IS_PHONE) {
@@ -306,6 +306,17 @@ if (IS_PHONE) {
   ln.id = 'landnote';
   ln.innerHTML = '<span class="ln-ico" aria-hidden="true"></span><span>Passez votre téléphone en <b>format paysage</b> pour la visite</span>';
   document.querySelector('#intro').appendChild(ln);
+  // iPhone : Safari interdit le plein écran aux pages. Ajoutée à l'écran
+  // d'accueil, INGA s'ouvre comme une app, sans barres (manifest + balises
+  // apple-mobile-web-app dans index.html). Android : plein écran à l'entrée.
+  const iOS = /iPhone|iPod/i.test(navigator.userAgent);
+  const standalone = navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  if (iOS && !standalone) {
+    const an = document.createElement('div');
+    an.id = 'appnote';
+    an.innerHTML = 'Plein écran : touchez <span class="share" aria-label="Partager"></span> puis <b>Sur l\u2019écran d\u2019accueil</b>';
+    document.querySelector('#intro').appendChild(an);
+  }
 }
 if (SOFTWARE_GL) {
   const note = document.createElement('div');
@@ -7497,9 +7508,9 @@ function jump() { if (seated) { standUp(); return; } if (godMode || !grounded ||
 document.querySelector('#jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
 await bootYield();
 // ---- Téléphone et tablette : deux pouces, comme dans les jeux ---------------
-// MOITIÉ GAUCHE de l'écran : le joystick apparaît sous le pouce (au repos il
-// attend en bas à gauche) — avant / arrière pour marcher, gauche / droite
-// pour un pas de côté. MOITIÉ DROITE : glisser le pouce fait tourner la vue
+// POUCE GAUCHE : le déplacement, un joystick fixe en bas à gauche — avant /
+// arrière pour marcher, gauche / droite pour un pas de côté. POUCE DROIT :
+// la caméra, sans joystick : on glisse n'importe où dans la moitié droite
 // (gauche / droite et haut / bas). Les deux en même temps. Un toucher bref à
 // gauche : on saute.
 await bootYield();
@@ -7509,32 +7520,32 @@ const joy = document.querySelector('#joystick');
 await bootYield();
 const knob = document.querySelector('#knob');
 await bootYield();
-const JOY_R = 44; // course du plot (px)
+const JOY_R = 46; // course du plot (px)
 const JOY_DEAD = 0.1; // zone morte : le pouce posé ne fait pas dériver
 let joyId = null, joyCx = 0, joyCy = 0, joyT0 = 0, joyMaxD = 0, joyEdge = 0, turnVel = 0;
 await bootYield();
 const joyTarget = { x: 0, y: 0 };
-function joyPlace(x, y) {
-  joyCx = x; joyCy = y;
-  joy.style.left = x + "px";
-  joy.style.top = y + "px";
-}
+// Le joystick est FIXE (en bas à gauche, il ne bouge jamais). Pouce posé
+// dessus : on le pousse depuis son centre. Pouce posé ailleurs dans la
+// moitié gauche : le geste compte depuis l'endroit touché, et le plot du
+// joystick montre la direction — sans que le joystick se déplace.
+let joyRel = false;
 function joyStart(e) {
   joyId = e.pointerId;
   joyT0 = performance.now(); joyMaxD = 0;
   joy.classList.add("active");
-  // Posé sur le joystick au repos : il reste en place ; ailleurs, il vient sous le pouce.
-  if (e.currentTarget === joy) { const r = joy.getBoundingClientRect(); joyPlace(r.left + r.width / 2, r.top + r.height / 2); }
-  else joyPlace(e.clientX, e.clientY);
+  const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  joyRel = Math.hypot(e.clientX - cx, e.clientY - cy) > r.width * 0.75;
+  if (joyRel) { joyCx = e.clientX; joyCy = e.clientY; } else { joyCx = cx; joyCy = cy; }
   joyUpdate(e);
 }
 function joyUpdate(e) {
   let dx = e.clientX - joyCx, dy = e.clientY - joyCy;
   const len = Math.hypot(dx, dy);
   joyMaxD = Math.max(joyMaxD, len);
-  // Le joystick suit le pouce s'il dépasse franchement le bord (on ne
-  // « perd » jamais la commande en glissant trop loin).
-  if (len > JOY_R * 1.6) { const k = (len - JOY_R * 1.6) / len; joyPlace(joyCx + dx * k, joyCy + dy * k); dx -= dx * k; dy -= dy * k; }
+  // (geste depuis l'endroit touché : l'origine, invisible, suit le pouce
+  // s'il va trop loin — on change de direction sans revenir en arrière)
+  if (joyRel && len > JOY_R * 1.5) { const k = (len - JOY_R * 1.5) / len; joyCx += dx * k; joyCy += dy * k; dx -= dx * k; dy -= dy * k; }
   const L = Math.hypot(dx, dy), m = Math.min(1, L / JOY_R);
   // Réponse progressive : fine près du centre, pleine au bord.
   const r = m < JOY_DEAD ? 0 : Math.pow((m - JOY_DEAD) / (1 - JOY_DEAD), 1.35);
@@ -7556,7 +7567,6 @@ function resetJoy(e) {
   knob.style.transform = "";
   joy.style.setProperty("--mag", 0);
   joy.classList.remove("active");
-  joy.style.left = joy.style.top = "";
 }
 joy.addEventListener("pointerdown", (e) => { e.preventDefault(); joy.setPointerCapture(e.pointerId); joyStart(e); });
 joy.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyUpdate(e); });
@@ -7576,7 +7586,6 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
     if (lookTouch.id !== null) return;
     renderer.domElement.setPointerCapture(e.pointerId);
     lookTouch.id = e.pointerId; lookTouch.x = e.clientX; lookTouch.y = e.clientY;
-    document.body.classList.add("looking");
   }
   document.querySelector("#looknote")?.classList.add("gone"); // compris : l'aide s'efface
 });
@@ -7592,7 +7601,7 @@ renderer.domElement.addEventListener("pointermove", (e) => {
 await bootYield();
 for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) renderer.domElement.addEventListener(t, (e) => {
   if (e.pointerId === joyId && t !== "lostpointercapture") resetJoy(e);
-  if (e.pointerId === lookTouch.id) { lookTouch.id = null; document.body.classList.remove("looking"); }
+  if (e.pointerId === lookTouch.id) lookTouch.id = null;
 });
 // Caméra automatique (téléphone) : appelée à chaque image avant la marche.
 function touchCamera(dt) {
