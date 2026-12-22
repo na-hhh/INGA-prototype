@@ -5110,7 +5110,9 @@ function bodySurface(o, w, h, d, lite) {
   const bw = (c.u1 - c.u0) * w, bh = (c.v1 - c.v0) * h;
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0, alphaTest: 0.5 });
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaTest: 0.5 });
-  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f, (t) => { cb(t); done(); }, undefined, done)));
+  // (?v= : une version d'adresse — un « introuvable » mis en cache par Cloudflare
+  // avant la mise en ligne cachait les corps)
+  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=2', (t) => { cb(t); done(); }, undefined, done)));
   ld('corps' + sfx + '.webp', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; depth.map = t; mat.needsUpdate = depth.needsUpdate = true; });
   ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * h; m.needsUpdate = true; } });
   ld('corps-n' + sfx + '.jpg', (t) => { mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; });
