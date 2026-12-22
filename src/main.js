@@ -2041,9 +2041,12 @@ await bootYield();
   const L = z1 - z0, zm = (z0 + z1) / 2;
   await bootYield();
   const wT = 0.3;
-  // Floor (between the two streams).
+  // Floor (between the two streams), jusqu'au bord du canal du hall (à
+  // travers l'épaisseur du mur) : plus de vide de part et d'autre du pont.
   await bootYield();
-  box(2 * chX0, 0.25, L, 0, -0.165, zm, hallFloorMat); // même béton que le hall
+  { const zf = HALL.doorZ; box(2 * chX0, 0.25, zf - z0, 0, -0.165, (z0 + zf) / 2, hallFloorMat);
+    // côté canal, le dessous du sol est fermé par une paroi de béton jusqu'au lit
+    const hh = -0.04 - (CANAL_BED_Y - 0.04); box(2 * chX0, hh, 0.06, 0, -0.04 - hh / 2, zf - 0.03, hallConcrete, false); } // même béton que le hall
   // Left wall, end wall.
   await bootYield();
   box(wT, ceil + 0.8, L + wT, x0 - wT / 2, (ceil - 0.8) / 2, zm - wT / 2, hallConcrete);
@@ -4300,8 +4303,10 @@ for (const sx of [-1, 1]) {
 }
 // Into the hall from the threshold: the bridge family in a variant — two
 // staggered decks side by side, a narrow shadow gap between them.
-brutalBridge({ x0: -1.4, x1: -0.03, z0: -5.85, z1: -3.72, legXs: [-1.2, -0.25], legZs: [HALL.doorZ + 0.12, CHANNEL.iz0 - 0.12], beams: 'z' });
-brutalBridge({ x0: 0.03, x1: 1.4, z0: -5.6, z1: -3.55, legXs: [0.25, 1.2], legZs: [HALL.doorZ + 0.12, CHANNEL.iz0 - 0.12], beams: 'z' });
+// (un seul tablier, sans fente ni décalage : on ne voit plus à travers ; un
+// fin trait sombre incrusté au milieu garde le dessin des deux dalles)
+brutalBridge({ x0: -1.4, x1: 1.4, z0: HALL.doorZ - 0.3, z1: CHANNEL.iz0 + 0.3, legXs: [-1.2, -0.25, 0.25, 1.2], legZs: [HALL.doorZ + 0.12, CHANNEL.iz0 - 0.12], beams: 'z' });
+box(0.012, 0.004, CHANNEL.iz0 - HALL.doorZ + 0.54, 0, 0.0705, (HALL.doorZ + CHANNEL.iz0) / 2, new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 }), false);
 
 await bootYield();
 const fish = [];
