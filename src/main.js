@@ -9022,22 +9022,20 @@ const slippers = (() => {
     // ombre de contact : une tache douce sous le chausson (plus pâle et plus
     // petite quand le pied se lève)
     const sh = new THREE.Mesh(blobGeo, blobMat.clone()); sh.renderOrder = 1; g.add(sh);
-    F.userData = { side, shadow: sh, pos: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: -1, yaw: 0, yaw0: 0, yaw1: 0 };
+    F.userData = { side, shadow: sh };
     return F;
   };
-  const L = make(-1), R = make(1), FEET = [L, R];
+  const L = make(-1), R_ = make(1);
   scene.add(g);
-  let bodyYaw = null, idleT = 0;
-  const _t = new THREE.Vector3(), _tb = new THREE.Vector3(), _v = new THREE.Vector3(), _last = new THREE.Vector3(), _zero = new THREE.Vector3();
-  const ease = (x) => x * x * (3 - 2 * x);
-  // Marche : chaque pied reste POSÉ au sol (il ne glisse pas) pendant que le
-  // corps avance ; quand il est trop loin de sa place, il se lève, passe en
-  // arc (talon qui décolle, pointe qui se relève) et se repose devant —
-  // un pied après l'autre.
-  const target = (F, out, lead) => {
-    const fx = -Math.sin(bodyYaw), fz = -Math.cos(bodyYaw), rx = Math.cos(bodyYaw), rz = -Math.sin(bodyYaw);
-    return out.set(camera.position.x + fx * 0.08 + rx * F.userData.side * 0.1 + lead.x, camera.position.y - 1.58, camera.position.z + fz * 0.08 + rz * F.userData.side * 0.1 + lead.z);
-  };
+  let bodyYaw = null, phase = 0, amp = 0, spS = 0;
+  const _v = new THREE.Vector3(), _last = new THREE.Vector3();
+  // Marche en CYCLE continu (plus de pas déclenchés un à un, qui saccadaient) :
+  // les deux pieds suivent la même phase, décalés d'un demi-temps. Sur 60 %
+  // du cycle le pied est au sol et recule sous le corps (il « pousse »), sur
+  // 40 % il avance en arc — talon qui décolle, pointe qui se relève. Tout
+  // varie en douceur : l'amplitude se fond à l'arrêt, le rythme suit la
+  // vitesse (≈ 2,4 pas par seconde en marchant).
+  const STANCE = 0.55;
   return {
     group: g,
     step(dt) {
@@ -9045,56 +9043,45 @@ const slippers = (() => {
       g.visible = on;
       if (!on) { bodyYaw = null; return; }
       const fresh = bodyYaw === null;
-      if (fresh) bodyYaw = yaw;
-      // le corps suit le regard avec un temps de retard
+      if (fresh) { bodyYaw = yaw; _last.copy(camera.position); }
       let dy = yaw - bodyYaw; dy -= Math.round(dy / (Math.PI * 2)) * Math.PI * 2;
       if (Math.abs(dy) > 0.9) bodyYaw += dy - Math.sign(dy) * 0.9;
-      bodyYaw += dy * (1 - Math.exp(-dt * (playerSpeed > 0.4 ? 8 : 2.5)));
-      // vitesse du corps (pour poser le pied un peu en avant de sa place)
+      bodyYaw += dy * (1 - Math.exp(-dt * (spS > 0.4 ? 8 : 2.5)));
       _v.set(camera.position.x - _last.x, 0, camera.position.z - _last.z).multiplyScalar(dt > 0 ? 1 / dt : 0);
       _last.copy(camera.position);
       if (_v.lengthSq() > 100) _v.set(0, 0, 0); // téléportation
-      const sp = Math.hypot(_v.x, _v.z), moving = sp > 0.3;
-      idleT = moving ? 0 : idleT + dt;
-      // (pas lents et amples : ~2 pas par seconde en marchant)
-      const lead = _v.clone().multiplyScalar(0.3);
-      const dur = THREE.MathUtils.clamp(0.56 - sp * 0.03, 0.42, 0.56);
+      // vitesse lissée (les images irrégulières ne font pas trembler les pieds)
+      spS += (Math.hypot(_v.x, _v.z) - spS) * (1 - Math.exp(-dt * 6));
+      const fx = -Math.sin(bodyYaw), fz = -Math.cos(bodyYaw), rx = Math.cos(bodyYaw), rz = -Math.sin(bodyYaw);
+      // sens de la marche par rapport au corps (on peut reculer, aller de côté)
+      const sp = spS, vf = sp > 0.05 ? (_v.x * fx + _v.z * fz) / Math.max(Math.hypot(_v.x, _v.z), 1e-4) : 1;
+      const vr = sp > 0.05 ? (_v.x * rx + _v.z * rz) / Math.max(Math.hypot(_v.x, _v.z), 1e-4) : 0;
+      const cyc = 0.7 + 0.18 * sp; // cycles par seconde (par pied)
+      phase = (phase + dt * cyc) % 1;
+      amp += ((grounded ? Math.min(1, sp / 0.8) : 0) - amp) * (1 - Math.exp(-dt * 5));
+      const R = Math.min(0.9, sp * STANCE / cyc); // longueur de la foulée
       const floorY = camera.position.y - 1.58;
-      for (const F of FEET) {
-        const u = F.userData, other = (F === L ? R : L).userData;
-        target(F, _t, lead); target(F, _tb, _zero); // (_t : où il se pose, en avant ; _tb : à l'aplomb du corps)
-        if (fresh || u.pos.distanceTo(_t) > 1.2 || !grounded) { u.pos.copy(_t); u.yaw = bodyYaw; u.t = -1; }
-        // le pied posé accompagne un peu le corps (sans glisser à l'œil) :
-        // il n'a pas à rattraper toute la distance, les pas s'espacent
-        if (u.t < 0 && moving) { u.pos.x += _v.x * dt * 0.5; u.pos.z += _v.z * dt * 0.5; }
-        if (u.t < 0) {
-          let dyaw = bodyYaw - u.yaw; dyaw -= Math.round(dyaw / (Math.PI * 2)) * Math.PI * 2;
-          const far = Math.hypot(u.pos.x - _tb.x, u.pos.z - _tb.z) > (moving ? 0.5 : 0.045) || Math.abs(dyaw) > 0.45;
-          // un seul pied en l'air (l'autre doit être posé ou presque arrivé)
-          if (far && (other.t < 0 || other.t > 0.75) && (moving || idleT > 0.15)) {
-            u.from.copy(u.pos); u.to.copy(_t); u.t = 0; u.yaw0 = u.yaw; u.yaw1 = u.yaw0 + dyaw;
-          }
+      for (const F of [L, R_]) {
+        const u = F.userData;
+        const ph = (phase + (u.side > 0 ? 0.5 : 0)) % 1;
+        let off, lift = 0, pitch = 0;
+        if (ph < STANCE) off = 0.5 - ph / STANCE; // au sol : recule de +½ à −½
+        else {
+          const s2 = (ph - STANCE) / (1 - STANCE), e = s2 * s2 * (3 - 2 * s2);
+          off = -0.5 + e; // en l'air : revient devant
+          lift = Math.sin(Math.PI * s2);
+          pitch = -0.38 * Math.sin(Math.PI * s2) + 0.16 * Math.sin(2 * Math.PI * s2); // talon puis pointe
         }
-        let lift = 0;
-        if (u.t >= 0) {
-          u.t = Math.min(1, u.t + dt / dur);
-          u.to.lerp(_t, 0.25); // la cible suit le corps pendant le pas
-          const e = ease(u.t);
-          u.pos.lerpVectors(u.from, u.to, e);
-          u.yaw = u.yaw0 + (u.yaw1 - u.yaw0) * e;
-          lift = Math.sin(Math.PI * u.t);
-          if (u.t >= 1) u.t = -1;
-        }
-        const step = u.t >= 0 ? u.t : 1;
-        const h = Math.min(0.075, 0.03 + sp * 0.02) * lift;
-        F.position.set(u.pos.x, floorY + h, u.pos.z);
-        // talon qui décolle d'abord, pointe qui se relève à l'arrivée
-        F.rotation.set(lift > 0 ? (step < 0.5 ? -0.45 : 0.3) * lift : 0, u.yaw, 0);
+        const k = off * R * amp, h = 0.055 * lift * amp;
+        const px = camera.position.x + fx * 0.08 + rx * u.side * 0.1 + (fx * vf + rx * vr) * k;
+        const pz = camera.position.z + fz * 0.08 + rz * u.side * 0.1 + (fz * vf + rz * vr) * k;
+        F.position.set(px, floorY + h, pz);
+        F.rotation.set(pitch * amp, bodyYaw, 0);
         const S = u.shadow;
-        S.position.set(u.pos.x, floorY + 0.002, u.pos.z);
-        S.rotation.y = u.yaw;
-        S.scale.set(0.17 * (1 - 0.3 * lift), 1, 0.34 * (1 - 0.25 * lift));
-        S.material.opacity = 0.55 * (1 - 0.6 * lift);
+        S.position.set(px, floorY + 0.002, pz);
+        S.rotation.y = bodyYaw;
+        S.scale.set(0.17 * (1 - 0.3 * lift * amp), 1, 0.34 * (1 - 0.25 * lift * amp));
+        S.material.opacity = 0.55 * (1 - 0.6 * lift * amp);
       }
     },
   };
