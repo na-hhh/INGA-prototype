@@ -144,9 +144,18 @@ const volFrag = (steps, column) => `
       vec3 qd = qn * 2.3 + vec3(0.31, 0.0, 0.17) + (n0 - 0.5) * 0.55 + vec3(-uT * 0.02, uT * 0.045, uT * 0.017);
       float n = n0 * 0.62 + texture(uN, qd).r * 0.38;
       // lourde : pleine au fond, déchirée en surface
+      // (le bourrelet ne monte pas jusqu'au plafond de la boîte)
+      lift *= 1.0 - smoothstep(0.3, 0.75, h);
       d = smoothstep(0.42, 0.72, n + (0.5 - h + 0.6 * lift) * 0.75) * (1.0 - carve);
-      // (pas de fondu aux bords : là où deux boîtes se touchent — entrée et
-      // canal, angles, T des salles — il laissait une bande transparente)
+      // Jamais de boîte visible : le dessus s'effiloche (pas de plafond plat),
+      // et au-dessus du sol (bassins qui débordent) les bords s'estompent en
+      // arrondi. Sous le sol, pas de fondu sur les côtés : là où deux boîtes
+      // se touchent (entrée et canal, rigoles et bassin), il laissait une
+      // bande transparente — et les parois de béton les cachent.
+      d *= 1.0 - smoothstep(0.8, 1.0, h);
+      vec2 eb = min(p.xz - uMin.xz, uMax.xz - p.xz);
+      float ab = smoothstep(-0.02, 0.12, p.y);
+      d *= mix(1.0, smoothstep(0.0, 0.45, min(eb.x, eb.y) - 0.25 * max(p.y, 0.0)), ab);
       `}
       d *= uDens;
       float al = 1.0 - exp(-d * dt * 7.0);
@@ -232,7 +241,8 @@ export function createSmokeFlow({ time, layers = 4, steps = 12 }) {
   }
   // Une chute : la nappe passe la lèvre et tombe (parabole) de top à bottom.
   // dir : sens horizontal de sortie (+1 / −1 le long de z).
-  function spillFall({ x, z, dir, width, top, bottom, v0 = 0.25 }) {
+  // axis 'x' : la nappe sort le long de x (dir = ±1) au lieu de z.
+  function spillFall({ x, z, dir, width, top, bottom, v0 = 0.25, axis = 'z' }) {
     const drop = top - bottom, T = Math.sqrt(2 * drop / 9.8), nu = 6, nv = 12;
     const g = new THREE.PlaneGeometry(1, 1, nu, nv), P = g.attributes.position, U = g.attributes.uv;
     const A = new Float32Array(P.count * 3);
@@ -247,6 +257,7 @@ export function createSmokeFlow({ time, layers = 4, steps = 12 }) {
     g.setAttribute('aFallUv', fallUv(U));
     const m = new THREE.Mesh(g, fallMaterial());
     m.position.set(x, top, z); m.renderOrder = 2;
+    if (axis === 'x') m.rotation.y = Math.PI / 2; // (z local → x monde)
     return m;
   }
   // Une colonne qui tombe du plafond (salle) : deux nappes tournées vers le

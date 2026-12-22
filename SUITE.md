@@ -305,6 +305,21 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
 
+### Session du 22 décembre 2026 (nuit) — deux ruisseaux, bassins, fumée fluide
+- DEUX ruisseaux de fumée dans l'entrée et dans chaque couloir, un contre
+  chaque mur (à la place des lueurs au pied du mur). Entrée : le dépôt
+  (banc, plateau, bol, caillebotis, chaussons) avancé de 1 m devant le second
+  ruisseau ; l'étagère à serviettes reste au mur, au-dessus de la fumée.
+- Salles : plus de T. `roomStreamLayout({ zIns: [...] })` → deux rigoles
+  droites de la porte au bassin, chacune se jette par un bec dans la paroi
+  côté porte (`spillFall({ axis: 'x' })`), une dalle-pont sur chacune.
+  Tests : `node --test tests/` (12 OK). Les rigoles sont praticables.
+- Fumée : grain de tramage fixe (plus de scintillement), formes qui se
+  transforment en coulant, 10/16/20 pas, sillage à 12 tourbillons qui
+  naissent et meurent en douceur ; plus de « gros rectangles » quand on
+  marche dedans (dessus effiloché, bords des bassins arrondis au-dessus du
+  sol, le bourrelet ne monte plus au plafond de la boîte).
+
 ### Session du 22 décembre 2026 (soir) — mousse, murs, fumée vivante, dehors
 - **Mousse** : la lisière côté mur (ouest, à droite en entrant) fait
   maintenant des langues et des baies comme côté allée (`loungeWestX`, sans

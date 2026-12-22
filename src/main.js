@@ -1925,7 +1925,7 @@ const PAPER_DOOR_H = 3.4;
 const CORR_STREAMS = [];
 const CORR = (() => {
   // Dans l'esprit de l'entrée : plus large (3 m), plafond bas percé de fentes
-  // de lumière, un fin ruisseau le long du côté nord (STREAM m de large).
+  // de lumière, un fin ruisseau le long de chaque mur (STREAM m de large).
   const w = 3.0, zc = HALL.doorZ + HALL.channel + 0.3 + w / 2;
   return { w, zc, z0: zc - w / 2, z1: zc + w / 2, len: 14, height: 4.6, stream: 0.5 };
 })();
@@ -1961,7 +1961,7 @@ const roomOf = (x, z, m = 0) => ROOMS.find((r) => x > r.X0 - m && x < r.X1 + m &
     for (const [u, v, rot] of o.slabs) { const x = wx(u), z = pcz + v, c = Math.cos(rot), sn = Math.sin(rot), hx = (Math.abs(c) * 0.28 + Math.abs(sn) * 2.4) / 2 + 0.3, hz = (Math.abs(sn) * 0.28 + Math.abs(c) * 2.4) / 2 + 0.3; keepOut.push([x - hx, x + hx, z - hz, z + hz]); }
     for (const [u, v, len] of o.benches) { const x = wx(u), z = pcz + v; keepOut.push([x - len / 2 - 0.05, x + len / 2 + 0.05, z - 0.36, z + 0.36]); }
     for (const [, ddx, ddz, , , r] of o.rocks) keepOut.push([pcx + ddx - r, pcx + ddx + r, pcz + ddz - r, pcz + ddz + r]);
-    R.stream = roomStreamLayout({ sx: R.sx, near, zIn: CORR.z1 - CORR.stream / 2, zW: CORR.stream, pool: R.pool, keepOut });
+    R.stream = roomStreamLayout({ sx: R.sx, near, zIns: [CORR.z0 + CORR.stream / 2, CORR.z1 - CORR.stream / 2], zW: CORR.stream, pool: R.pool, keepOut });
   };
   spec(PAPER, 4.2, 0.4, {
     slabs: [[4.0, -4.8], [4.0, 4.8], [17.9, -5.0], [17.9, 5.0], [10.9, -7.4]], // [u, v] : tournées vers l'îlot
@@ -2041,9 +2041,9 @@ await bootYield();
   const L = z1 - z0, zm = (z0 + z1) / 2;
   await bootYield();
   const wT = 0.3;
-  // Floor (stops at the stream on the right).
+  // Floor (between the two streams).
   await bootYield();
-  box(chX0 - x0, 0.25, L, (x0 + chX0) / 2, -0.165, zm, hallFloorMat); // même béton que le hall
+  box(2 * chX0, 0.25, L, 0, -0.165, zm, hallFloorMat); // même béton que le hall
   // Left wall, end wall.
   await bootYield();
   box(wT, ceil + 0.8, L + wT, x0 - wT / 2, (ceil - 0.8) / 2, zm - wT / 2, hallConcrete);
@@ -2095,7 +2095,9 @@ await bootYield();
   await bootYield();
   const stoneMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 12), color: '#ecebe2', roughness: 0.85 });
   await bootYield();
-  box(0.55, 0.42, 3.6, x0 + 0.42, 0.21, -12.4, stoneMat);
+  // (le banc s'avance devant le second ruisseau ; l'étagère reste au mur, au-dessus)
+  const xd = x0 + 1.0;
+  box(0.55, 0.42, 3.6, xd + 0.42, 0.21, -12.4, stoneMat);
   await bootYield();
   {
     const TL = new THREE.TextureLoader(), TX = `${import.meta.env.BASE_URL}assets/galerie/textiles/`;
@@ -2135,7 +2137,7 @@ await bootYield();
     }
     await bootYield();
     // Serviettes roulées (spirale sur la tranche) sur un plateau de chêne.
-    box(0.4, 0.022, 0.52, x0 + 0.42, 0.431, -11.05, oakMat);
+    box(0.4, 0.022, 0.52, xd + 0.42, 0.431, -11.05, oakMat);
     const spiral = (() => {
       const c = document.createElement('canvas'); c.width = c.height = 128;
       const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
@@ -2149,16 +2151,16 @@ await bootYield();
     for (const [k, row, c] of ROLLS) {
       const capM = new THREE.MeshStandardMaterial({ color: c, map: spiral, roughness: 1 });
       const m = new THREE.Mesh(rollGeo, [towelMat(c), capM, capM]);
-      m.position.set(x0 + 0.42, 0.442 + 0.052 + row * 0.09, -11.05 + k * 0.106);
+      m.position.set(xd + 0.42, 0.442 + 0.052 + row * 0.09, -11.05 + k * 0.106);
       m.rotation.x = Math.random() * 6;
       m.castShadow = true; m.receiveShadow = true;
       scene.add(m);
     }
     await bootYield();
     // Un bol de bois brut (scan Poly Haven, CC0) sur le banc : le vide-poche.
-    placeProp('wooden_bowl_01', 0, x0 + 0.4, 0.42, -13.55, { rot: 0.7, scale: 0.7 });
+    placeProp('wooden_bowl_01', 0, xd + 0.4, 0.42, -13.55, { rot: 0.7, scale: 0.7 });
     // Le caillebotis : lattes de chêne sur deux traverses.
-    const RX = x0 + 1.06, RZ = -12.45, RL = 1.95;
+    const RX = xd + 1.06, RZ = -12.45, RL = 1.95;
     for (const dz of [-RL / 2 + 0.12, RL / 2 - 0.12]) box(0.3, 0.022, 0.05, RX, 0.011, RZ + dz, oakMat);
     for (let k = 0; k < 5; k++) box(0.052, 0.02, RL, RX - 0.15 + 0.026 + k * 0.0615, 0.032, RZ, oakMat);
     await bootYield();
@@ -2260,9 +2262,8 @@ await bootYield();
     scene.add(w);
   };
   await bootYield();
-  wash(x0 + 0.02, 1);
-  await bootYield();
-  box(0.03, 0.02, L - 0.6, x0 + 0.03, 0.01, zm, lineMat, false);
+  // (la lueur au pied du mur gauche a laissé place au second ruisseau)
+  void wash; void lineMat;
 }
 await bootYield();
 const wallH = HALL.wallTop - HALL.wallBottom;
@@ -2287,11 +2288,12 @@ for (const sx of [-1, 1]) {
   // Sous l'ouverture du couloir, le mur reste plein jusqu'au sol : c'est la
   // paroi du canal (sans elle, on voyait le vide à travers l'eau, comme par
   // une plaque de verre).
-  // UN SEUL RUISSEAU : sous la bouche du couloir, le mur s'ouvre sur la bande
-  // du ruisseau (l'eau du couloir rejoint le canal) ; ailleurs il reste plein.
-  const zs = zc2 - CORR.stream - 0.02;
-  box(HALL.wallT, -0.03 - HALL.wallBottom, zs - zb, sx * outerX, (HALL.wallBottom - 0.03) / 2, (zb + zs) / 2, hallConcrete);
-  box(HALL.wallT, -0.47 - HALL.wallBottom, zc2 - zs, sx * outerX, (HALL.wallBottom - 0.47) / 2, (zs + zc2) / 2, hallConcrete);
+  // DEUX RUISSEAUX : sous la bouche du couloir, le mur s'ouvre sur la bande
+  // de chaque ruisseau (la fumée du canal y entre) ; entre les deux il reste plein.
+  const zs0 = zb + CORR.stream + 0.02, zs1 = zc2 - CORR.stream - 0.02;
+  box(HALL.wallT, -0.47 - HALL.wallBottom, zs0 - zb, sx * outerX, (HALL.wallBottom - 0.47) / 2, (zb + zs0) / 2, hallConcrete);
+  box(HALL.wallT, -0.03 - HALL.wallBottom, zs1 - zs0, sx * outerX, (HALL.wallBottom - 0.03) / 2, (zs0 + zs1) / 2, hallConcrete);
+  box(HALL.wallT, -0.47 - HALL.wallBottom, zc2 - zs1, sx * outerX, (HALL.wallBottom - 0.47) / 2, (zs1 + zc2) / 2, hallConcrete);
 }
 await bootYield();
 // ---- Couloirs : étroits, très hauts, une fente de lumière zénithale ----
@@ -2300,18 +2302,22 @@ await bootYield();
 for (const sx of [-1, 1]) {
   const xa = outerX + HALL.wallT / 2, xb = xa + CORR.len; // |x| from the hall's outer face to the end
   const xm = sx * (xa + xb) / 2, L = xb - xa, wt = 0.3, Hc = CORR.height;
-  const ST = CORR.stream, walkW = CORR.w - ST - 0.12;
-  box(L, 0.25, walkW, xm, -0.125, CORR.z0 + walkW / 2, hallFloorMat);
-  box(L, 0.25, walkW, xm, -0.375, CORR.z0 + walkW / 2, hallConcrete, false); // sous le passage
+  const ST = CORR.stream, walkW = CORR.w - 2 * ST - 0.24, wz = CORR.zc;
+  box(L, 0.25, walkW, xm, -0.125, wz, hallFloorMat);
+  box(L, 0.25, walkW, xm, -0.375, wz, hallConcrete, false); // sous le passage
   // Le seuil de la salle (le sol ne s'arrête plus 30 cm avant la porte).
-  box(wt, 0.25, walkW, sx * (xb + wt / 2), -0.125, CORR.z0 + walkW / 2, hallFloorMat);
+  box(wt, 0.25, walkW, sx * (xb + wt / 2), -0.125, wz, hallFloorMat);
   // Le ruisseau, côté nord : la même eau que le canal (même niveau, même lit de
   // galets, ~35 cm d'eau). Il traverse le mur de la galerie pour rejoindre le
   // canal, et passe le seuil pour aller jusqu'au bassin de la salle.
-  box(L + wt, 0.45, 0.12, xm + sx * wt / 2, -0.225, CORR.z0 + walkW + 0.06, hallConcrete); // margelle, jusqu'au lit
+  // DEUX ruisseaux, un contre chaque mur (margelle de chaque côté du passage).
   const sxa = HALL.x, sxb = xb + wt, sL = sxb - sxa, sxm = sx * (sxa + sxb) / 2; // (du bord du canal au mur de la salle : jamais d'eau en double)
-  box(sL, 0.05, ST, sxm, -0.47, CORR.z1 - ST / 2, riverBedMat.box, false);
-  CORR_STREAMS.push([sL, ST, sxm, CORR.z1 - ST / 2]); // l'eau, posée plus loin (matériau de l'eau)
+  for (const zS of [CORR.z0 + ST / 2, CORR.z1 - ST / 2]) {
+    const side = zS < wz ? -1 : 1;
+    box(L + wt, 0.45, 0.12, xm + sx * wt / 2, -0.225, wz + side * (walkW / 2 + 0.06), hallConcrete); // margelle, jusqu'au lit
+    box(sL, 0.05, ST, sxm, -0.47, zS, riverBedMat.box, false);
+    CORR_STREAMS.push([sL, ST, sxm, zS]); // la fumée, posée plus loin
+  }
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z0 - wt / 2, hallConcrete);
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z1 + wt / 2, hallConcrete);
   // Le couloir ouest débouche sur la salle papier : son mur de fond n'existe
@@ -2332,8 +2338,8 @@ for (const sx of [-1, 1]) {
   }
   // Underside, bedded on the island's rock (sous le lit du ruisseau).
   box(L + wt, 1.3, CORR.w + wt * 2, xm + sx * wt / 2, -1.15, CORR.zc, hallConcrete, false);
-  // Comme l'entrée : une lueur chaude au pied du mur sud (ligne émissive et
-  // voile additif qui monte sur le béton), sans vraie lumière.
+  // (la lueur du pied du mur sud a laissé place au second ruisseau ; son
+  // matériau sert encore aux traits de lumière sous les tablettes et aux salles)
   {
     if (!corrGlow.mat) {
       const gc = document.createElement('canvas'); gc.width = 8; gc.height = 128;
@@ -2344,10 +2350,6 @@ for (const sx of [-1, 1]) {
       corrGlow.mat = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
       corrGlow.line = new THREE.MeshBasicMaterial({ color: '#ffe2bd' });
     }
-    const w = new THREE.Mesh(new THREE.PlaneGeometry(L - 0.4, 1.3), corrGlow.mat);
-    w.position.set(xm, 0.65, CORR.z0 + 0.02); w.renderOrder = 2; scene.add(w);
-    const ln = new THREE.Mesh(new THREE.BoxGeometry(L - 0.4, 0.02, 0.03), corrGlow.line);
-    ln.position.set(xm, 0.012, CORR.z0 + 0.04); scene.add(ln);
   }
   // Comme les niches de l'entrée : deux tablettes de béton qui sortent du
   // mur sud, un vase de grès sur chacune, un trait de lumière chaude dessous.
@@ -3882,9 +3884,8 @@ canalWaterMat.onBeforeCompile = (sh) => {
       '  if ( ax > ' + (HALL.x + HALL.wallT + CORR.len + 0.3).toFixed(2) + ' ) { flowK = 0.25; waveK = 0.6; } else if ( ax > ' + (HALL.x + 0.1).toFixed(2) + ' ) { flowK = 1.9; waveK = 0.7; }',
       // Dans les salles, les rigoles du tracé (roomStream.js) : le courant
       // suit chaque canal jusqu'aux becs (la barre du T se partage en deux).
-      ...ROOMS.flatMap((R) => R.stream.channels.map((c, i) => {
-        const zIn = (R.stream.channels[0][2] + R.stream.channels[0][3]) / 2, f = (v) => v.toFixed(3);
-        const d = i === 1 ? `vec2( 0.0, vWWP.z > ${f(zIn)} ? 1.0 : -1.0 )` : i >= 4 ? `vec2( 0.0, ${f(R.stream.spouts[i - 4].dir)} )` : `vec2( ${f(R.sx)}, 0.0 )`;
+      ...ROOMS.flatMap((R) => R.stream.channels.map((c) => {
+        const f = (v) => v.toFixed(3), d = `vec2( ${f(R.sx)}, 0.0 )`;
         return `  if ( vWWP.x > ${f(c[0])} && vWWP.x < ${f(c[1])} && vWWP.z > ${f(c[2])} && vWWP.z < ${f(c[3])} ) { fd = ${d}; flowK = 1.9; waveK = 0.7; }`;
       })),
       '  fp = vec2( -fd.y, fd.x );',
@@ -3996,23 +3997,24 @@ const bed = new THREE.Mesh(canalStrips(0.6), riverBedMat.strip);
 bed.position.y = CANAL_BED_Y;
 await bootYield();
 const canalLifeUniforms = { uTime: { value: 0 } };
-// The threshold's stream: a thin channel along the right wall of the entry,
-// flowing toward the hall and into the south canal. Same water and bed.
+// Les DEUX ruisseaux du seuil : un fin canal contre chaque mur de l'entrée,
+// qui file vers le hall et se jette dans le canal sud. (s = +1 : côté des
+// niches ; s = −1 : côté du dépôt, derrière le banc.)
 await bootYield();
-{
+for (const s of [1, -1]) {
   const { chX0, chX1, z0 } = ENTRY;
   await bootYield();
   const zEnd = HALL.doorZ + 0.02, len = zEnd - z0, zm = (z0 + zEnd) / 2, w = chX1 - chX0 + 0.15;
   await bootYield();
   const mk = (mat, y, seg) => {
     const g = new THREE.PlaneGeometry(w, len, 2, Math.round(len * seg));
-    g.rotateX(-Math.PI / 2); g.translate((chX0 + chX1 + 0.15) / 2, 0, zm);
+    g.rotateX(-Math.PI / 2); g.translate(s * (chX0 + chX1 + 0.15) / 2, 0, zm);
     const p = g.attributes.position, uv = g.attributes.uv;
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) * 0.08, p.getZ(i) * 0.08);
     const m = new THREE.Mesh(g, mat); m.position.y = y; return m;
   };
   await bootYield();
-  scene.add(SMOKE.volume({ x0: chX0, x1: chX1 + 0.15, z0, z1: zEnd, y0: CANAL_BED_Y, y1: -0.01, flow: [0, SMOKE_V] })); // vers le hall
+  scene.add(SMOKE.volume({ x0: s > 0 ? chX0 : -chX1 - 0.15, x1: s > 0 ? chX1 + 0.15 : -chX0, z0, z1: zEnd, y0: CANAL_BED_Y, y1: -0.01, flow: [0, SMOKE_V] })); // vers le hall
   await bootYield();
   const eb = mk(riverBedMat.strip, CANAL_BED_Y, 0.6); await bootYield(); eb.receiveShadow = true; await bootYield(); scene.add(eb);
   // Inner side wall, coping with its overflow slot.
@@ -4021,13 +4023,13 @@ await bootYield();
   await bootYield();
   const h = -0.04 - (CANAL_BED_Y - 0.03);
   await bootYield();
-  box(0.06, h, len, chX0 - 0.03, -0.04 - h / 2, zm, sideMat, false);
+  box(0.06, h, len, s * (chX0 - 0.03), -0.04 - h / 2, zm, sideMat, false);
   await bootYield();
   const copeMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 10), color: '#ecebe2', roughness: 0.75 });
   await bootYield();
-  box(0.14, 0.03, len - 0.3, chX0 - 0.07, -0.043, zm - 0.15, copeMat, false);
+  box(0.14, 0.03, len - 0.3, s * (chX0 - 0.07), -0.043, zm - 0.15, copeMat, false);
   await bootYield();
-  box(0.012, 0.004, len - 0.4, chX0 - 0.035, -0.028, zm - 0.15, new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 }), false);
+  box(0.012, 0.004, len - 0.4, s * (chX0 - 0.035), -0.028, zm - 0.15, new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 }), false);
   // A few pebbles on its bed.
   await bootYield();
   const n = LITE ? 110 : 260;
@@ -4040,7 +4042,7 @@ await bootYield();
   await bootYield();
   for (let i = 0; i < n; i++) {
     const r = Math.random() < 0.1 ? 0.06 + Math.random() * 0.06 : 0.018 + Math.pow(Math.random(), 1.6) * 0.045;
-    const side = Math.random() < 0.5 ? chX0 + 0.06 + Math.pow(Math.random(), 2) * 0.3 : chX1 - 0.04 - Math.pow(Math.random(), 2) * 0.3;
+    const side = s * (Math.random() < 0.5 ? chX0 + 0.06 + Math.pow(Math.random(), 2) * 0.3 : chX1 - 0.04 - Math.pow(Math.random(), 2) * 0.3);
     d.position.set(side, CANAL_BED_Y + r * 0.25, z0 + 0.2 + Math.random() * (len - 0.4));
     d.rotation.set(0, Math.random() * 6.28, 0);
     d.scale.set(r * (0.8 + Math.random() * 0.6), r * 0.45, r * (0.8 + Math.random() * 0.6));
@@ -4294,7 +4296,7 @@ for (const sx of [-1, 1]) {
   // Le pont mène au chemin du couloir (pas dans son ruisseau) et rejoint
   // son sol sans marche : il traverse le canal et le seuil du mur.
   const xc = sx * (HALL.x + HALL.wallT + 0.05);
-  brutalBridge({ x0: Math.min(xb, xc), x1: Math.max(xb, xc), z0: CORR.z0 + 0.05, z1: CORR.z1 - CORR.stream - 0.14, top: 0.0, legXs: [sx * (HALL.x - 0.2), sx * (CHANNEL.ix1 + 0.15)], legZs: [CORR.z0 + 0.3, CORR.z1 - CORR.stream - 0.4], beams: 'x' });
+  brutalBridge({ x0: Math.min(xb, xc), x1: Math.max(xb, xc), z0: CORR.z0 + CORR.stream + 0.14, z1: CORR.z1 - CORR.stream - 0.14, top: 0.0, legXs: [sx * (HALL.x - 0.2), sx * (CHANNEL.ix1 + 0.15)], legZs: [CORR.z0 + CORR.stream + 0.4, CORR.z1 - CORR.stream - 0.4], beams: 'x' });
 }
 // Into the hall from the threshold: the bridge family in a variant — two
 // staggered decks side by side, a narrow shadow gap between them.
@@ -4520,7 +4522,7 @@ const LOOPS_EXTRA = {};
   const zb = CORR.z1 - CORR.stream / 2;
   for (const R of ROOMS) {
     const sx = R.sx, pcx = (R.pool[0] + R.pool[1]) / 2, half = (R.pool[1] - R.pool[0]) / 2, ax = R.stream.channels[0];
-    const xa = sx * (HALL.x + 0.25), xb = sx > 0 ? ax[1] - 0.3 : ax[0] + 0.3; // jusqu'au T
+    const xa = sx * (HALL.x + 0.25), xb = sx > 0 ? ax[1] - 0.3 : ax[0] + 0.3; // jusqu'au bassin
     LOOPS_EXTRA[sx + 'c'] = buildLoop(sx < 0 ? [[xb, zb - 0.1], [xa, zb - 0.1], [xa, zb + 0.1], [xb, zb + 0.1]] : [[xa, zb - 0.1], [xb, zb - 0.1], [xb, zb + 0.1], [xa, zb + 0.1]], 0.08);
     const i0 = half - 0.55;
     LOOPS_EXTRA[sx + 'p'] = buildLoop([[pcx - i0, CORR.zc - i0], [pcx + i0, CORR.zc - i0], [pcx + i0, CORR.zc + i0], [pcx - i0, CORR.zc + i0]], 0.5);
@@ -5228,8 +5230,8 @@ function buildRoom(R, opt) {
     const ln = new THREE.Mesh(new THREE.BoxGeometry(W - 0.6, 0.02, 0.03), corrGlow.line);
     ln.position.set(cx, 0.012, zz + dir * 0.05); scene.add(ln);
   }
-  // Le ruisseau : la rigole d'axe depuis la porte, le T, les deux bras qui
-  // contournent le bassin, les retours qui y tombent (becs). Lit de galets,
+  // Les deux ruisseaux : deux rigoles droites, de la porte au bassin, où
+  // chacune tombe par son bec. Lit de galets,
   // parois de béton, l'eau des couloirs. Chaque paroi suit le bord du tracé,
   // ouverte là où deux canaux se rejoignent : aucune boîte ne se chevauche.
   {
@@ -5242,15 +5244,13 @@ function buildRoom(R, opt) {
       box(w, 0.05, d, xc, CB - 0.025, zc, riverBedMat.box, false);
       const g = new THREE.PlaneGeometry(w, d, Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(d))).rotateX(-Math.PI / 2);
       { const P = g.attributes.position, U = g.attributes.uv; for (let k = 0; k < P.count; k++) U.setXY(k, (P.getX(k) + xc) * 0.08, (P.getZ(k) + zc) * 0.08); }
-      // courant : de la porte vers le bassin (axe, barre du T, bras, retours)
-      const barZ = (chans[0][2] + chans[0][3]) / 2;
+      // courant : de la porte vers le bassin
       g.dispose();
-      const vols = i === 1 ? [[b0, Math.min(b1, barZ), [0, -SMOKE_V]], [Math.max(b0, barZ), b1, [0, SMOKE_V]]] : [[b0, b1, i === 4 ? [0, SMOKE_V] : i === 5 ? [0, -SMOKE_V] : [sx * SMOKE_V, 0]]];
-      for (const [z0, z1, flow] of vols) if (z1 - z0 > 0.05) scene.add(SMOKE.volume({ x0: a0, x1: a1, z0, z1, y0: CB, y1: -0.01, flow }));
+      scene.add(SMOKE.volume({ x0: a0, x1: a1, z0: b0, z1: b1, y0: CB, y1: -0.01, flow: [sx * SMOKE_V, 0] }));
       // Les quatre côtés : [axe, position, début, fin, vers l'extérieur].
       const others = [...chans.filter((_, j) => j !== i), R.pool];
       for (const [axis, at, s0, s1, out] of [['x', a0, b0, b1, -1], ['x', a1, b0, b1, 1], ['z', b0, a0, a1, -1], ['z', b1, a0, a1, 1]]) {
-        if (i === 0 && axis === 'x' && out === -sx) continue; // le bout ouvert vers le couloir
+        if (axis === 'x') continue; // les deux bouts sont ouverts : vers le couloir, et sur le bec du bassin
         let segs = [[s0, s1]];
         for (const o of others) {
           const edge = axis === 'x' ? (out > 0 ? o[0] : o[1]) : (out > 0 ? o[2] : o[3]);
@@ -5264,7 +5264,6 @@ function buildRoom(R, opt) {
           else box(L, wallH, 0.06, (p + q) / 2, ym, at + out * 0.03, hallConcrete, false);
         }
       }
-      R.stands.push([a0 - 0.1, a1 + 0.1, b0 - 0.1, b1 + 0.1]); // on ne marche pas dans les rigoles (ponts : voir hallGround)
     });
     // Les dalles-ponts, posées sur les margelles.
     for (const [a0, a1, b0, b1] of R.stream.bridges) box(a1 - a0, 0.14, b1 - b0, (a0 + a1) / 2, -0.01, (b0 + b1) / 2, benchMat());
@@ -5277,13 +5276,19 @@ function buildRoom(R, opt) {
     { const P = bedG.attributes.position, U = bedG.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + (p0 + p1) / 2) * 0.08, (P.getZ(i) + (q0 + q1) / 2) * 0.08); }
     const bed = new THREE.Mesh(bedG, riverBedMat.strip); bed.position.set((p0 + p1) / 2, PB, (q0 + q1) / 2); bed.receiveShadow = true; scene.add(bed);
     const top = -0.02, dh = top - PB, LIP = -0.12;
-    box(0.06, dh, pd, p0 + 0.03, PB + dh / 2, (q0 + q1) / 2, hallConcrete, false);
-    box(0.06, dh, pd, p1 - 0.03, PB + dh / 2, (q0 + q1) / 2, hallConcrete, false);
-    for (const [zz, sp] of [[q0 + 0.03, R.stream.spouts.find((s) => s.dir > 0)], [q1 - 0.03, R.stream.spouts.find((s) => s.dir < 0)]]) {
-      const g0 = sp.x - zW / 2, g1 = sp.x + zW / 2;
-      box(g0 - p0 - 0.06, dh, 0.06, (p0 + 0.06 + g0) / 2, PB + dh / 2, zz, hallConcrete, false);
-      box(p1 - 0.06 - g1, dh, 0.06, (g1 + p1 - 0.06) / 2, PB + dh / 2, zz, hallConcrete, false);
-      box(zW, LIP - PB, 0.06, sp.x, (PB + LIP) / 2, zz, hallConcrete, false); // la lèvre du bec
+    box(pw, dh, 0.06, (p0 + p1) / 2, PB + dh / 2, q0 + 0.03, hallConcrete, false);
+    box(pw, dh, 0.06, (p0 + p1) / 2, PB + dh / 2, q1 - 0.03, hallConcrete, false);
+    // côté baie : paroi pleine ; côté porte : ouverte sous chaque bec, avec
+    // une lèvre basse par-dessus laquelle la fumée des rigoles tombe
+    box(0.06, dh, pd - 0.12, sx > 0 ? p1 - 0.03 : p0 + 0.03, PB + dh / 2, (q0 + q1) / 2, hallConcrete, false);
+    {
+      const xw = sx > 0 ? p0 + 0.03 : p1 - 0.03, sp = R.stream.spouts.map((s) => s.z).sort((a, b) => a - b);
+      let z = q0 + 0.06;
+      for (const sz of [...sp, null]) {
+        const z1 = sz === null ? q1 - 0.06 : sz - zW / 2;
+        if (z1 - z > 0.01) box(0.06, dh, z1 - z, xw, PB + dh / 2, (z + z1) / 2, hallConcrete, false);
+        if (sz !== null) { box(0.06, LIP - PB, zW, xw, (PB + LIP) / 2, sz, hallConcrete, false); z = sz + zW / 2; } // la lèvre du bec
+      }
     }
     // La piscine de fumée : pleine à ras bord, épaisse, qui tourne lentement
     // sur elle-même et s'écarte du point où la fumée tombe.
@@ -5307,7 +5312,7 @@ function buildRoom(R, opt) {
     pm.receiveShadow = true; scene.add(pm);
     // Les deux petites cascades, une par bec (waterFall.js).
     // Aux becs, la fumée passe la lèvre et tombe dans la piscine.
-    R.falls = R.stream.spouts.map((sp) => { const f = SMOKE.spillFall({ x: sp.x, z: sp.z, dir: sp.dir, width: zW, top: -0.06, bottom: PB + 0.1 }); f.userData.update = () => {}; scene.add(f); return f; });
+    R.falls = R.stream.spouts.map((sp) => { const f = SMOKE.spillFall({ x: sp.x, z: sp.z, dir: sp.dir, axis: sp.axis, width: zW, top: -0.06, bottom: PB + 0.1 }); f.userData.update = () => {}; scene.add(f); return f; });
   }
   // La mousse : un tapis en relief (même matériau que la galerie), au
   // contour organique, qui vient lécher le bord de l'eau.
@@ -5814,7 +5819,7 @@ await bootYield();
     // contre les murs, qui se raréfient puis s'épaississent vers la sortie ;
     // au-dessus du chemin elles restent courtes (on passe sans les frôler).
     const R = (() => { let a = 4242; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; })();
-    const clear = { x0: ENTRY.x0 + 0.75, x1: ENTRY.chX0 - 0.15 };
+    const clear = { x0: -ENTRY.chX0 + 0.15, x1: ENTRY.chX0 - 0.15 };
     // (le lierre de l'entrée s'arrête à ~2,5 m du sol : il ne barre jamais la vue)
     // len est un FACTEUR (une tige fait jusqu'à ~2,6 m × len) : au-dessus du
     // passage on reste court (le bas des tiges au-dessus de ~2,3 m) ; seuls
@@ -5830,7 +5835,7 @@ await bootYield();
     // Contre le mur gauche : nappes de longueurs très variées, avec des trous.
     for (let z = ENTRY.z0 + 0.5; z < ENTRY.z1 - 0.4;) {
       const w = 0.7 + R() * 1.8;
-      if (R() < 0.8) patch(ENTRY.x0 + 0.25 + R() * 0.4, z + w / 2, w, 1.2 + R() * 2.0, 0.5 + R() * 0.6, Math.PI / 2 + (R() - 0.5) * 0.9);
+      if (R() < 0.8) patch(-(ENTRY.chX0 + ENTRY.chX1) / 2 - 0.15 + (R() - 0.5) * 0.3, z + w / 2, w, 1.6 + R() * 2.2, 0.5 + R() * 0.6, Math.PI / 2 + (R() - 0.5) * 0.4, 1.2); // au-dessus du second ruisseau
       z += w * (0.8 + R() * 0.9);
     }
     // Quelques touffes isolées au plafond, n'importe où.
@@ -5993,8 +5998,8 @@ await bootYield();
     // petits morceaux isolés).
     for (const sx of [-1, 1]) {
       const xa = outerX + HALL.wallT / 2 + 0.25, xb = outerX + HALL.wallT / 2 + CORR.len - 0.25;
-      const zEdge = CORR.z1 - CORR.stream - 0.02; // bord de la margelle côté eau
-      band(sx * xa, zEdge, sx * xb, zEdge, 0, -1, { blocked: () => false, minW: 0.16, gain: 1.6, off: 0.02 }); // (2 cm en retrait de l'eau : jamais au-dessus)
+      for (const [zEdge, dz] of [[CORR.z1 - CORR.stream - 0.02, -1], [CORR.z0 + CORR.stream + 0.02, 1]]) // bord de chaque margelle côté eau
+        band(sx * xa, zEdge, sx * xb, zEdge, 0, dz, { blocked: () => false, minW: 0.16, gain: 1.6, off: 0.02 }); // (2 cm en retrait de l'eau : jamais au-dessus)
     }
     if (gs.length) { const m = new THREE.Mesh(mergeGeometries(gs), hallMossMat); m.receiveShadow = true; scene.add(m); }
   }
@@ -6524,7 +6529,7 @@ await bootYield();
   await bootYield();
   const ez0 = ENTRY.z0 + 0.3, ez1 = ENTRY.z1 - 0.05;
   await bootYield();
-  alongZ(ENTRY.x0 + IN, ez0, ez1, [], [-1, 0], LIT2);
+  alongZ(-ENTRY.chX0 + IN, ez0, ez1, [], [-1, 0], LIT2); // le long du second ruisseau
   await bootYield();
   alongZ(ENTRY.chX0 - IN, ez0, ez1, [], [1, 0], LIT2);
 }
@@ -6926,7 +6931,7 @@ let plantClock = 0;
 // l'eau) — voir beton.js.
 setGalleryMoss({
   boxA: [ENTRY.x0 - 0.5, ENTRY.z0 - 0.5, ENTRY.x1 + 0.5, HALL.doorZ - 0.02],
-  boxB: [ENTRY.chX0 - 0.6, HALL.doorZ - 0.05, ENTRY.x1 + 2.2, HALL.doorZ + 0.4],
+  boxB: [-ENTRY.x1 - 2.2, HALL.doorZ - 0.05, ENTRY.x1 + 2.2, HALL.doorZ + 0.4],
   top: ENTRY.ceil, water: CANAL_WATER_Y, riseA: 0.9, riseB: 1.3,
 });
 // Lierre à la sortie du ruisseau : il pousse depuis l'eau, très lentement
@@ -7194,9 +7199,9 @@ function hallGround(x, z) {
   }
   const ax = Math.abs(x);
   // (le ruisseau du couloir, côté nord : son lit, sous la fumée)
-  if (z > CORR.z0 && z < CORR.z1 && ax > HALL.x && z > CORR.z1 - CORR.stream + 0.02) return { y: -0.44, surface: 'water' };
+  if (z > CORR.z0 && z < CORR.z1 && ax > HALL.x && (z > CORR.z1 - CORR.stream + 0.02 || z < CORR.z0 + CORR.stream - 0.02)) return { y: -0.44, surface: 'water' };
   if (z > CORR.z0 && z < CORR.z1 && ax > CHANNEL.ix1 - 0.1) return { y: ax <= HALL.x ? 0.07 : 0, surface: 'stone' };
-  if (z <= HALL.doorZ - 0.6) return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
+  if (z <= HALL.doorZ - 0.6) return Math.abs(x) > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
   // Bridge decks first: exactly where the concrete is, you stand on it.
   // (5 cm de tolérance : la fente entre les deux tabliers d'un pont se franchit)
   for (const [a0, a1, b0, b1, top] of BRIDGE_DECKS) if (x >= a0 - 0.05 && x <= a1 + 0.05 && z >= b0 - 0.05 && z <= b1 + 0.05) return { y: top, surface: 'stone' };
@@ -7237,10 +7242,10 @@ function walkGround(x, z) {
 function canOccupy(x, z, free = false) {
   if (walkMode) return domainOccupy(x, z);
   if (!free && door.angle > 0.05 && Math.abs(z - HALL.north) < DOOR_LEAF_W + 0.5 && doorLeafDist(x, z) < 0.32) return false;
-  if (z > CORR.z0 + 0.3 && z < CORR.z1 - 0.22 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + 0.8) return true;
+  if (z > CORR.z0 + 0.22 && z < CORR.z1 - 0.22 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + 0.8) return true;
   // Salle papier : tout l'intérieur, sauf les présentoirs.
   for (const r of ROOMS) if (x > r.X0 + 0.3 && x < r.X1 - 0.3 && z > r.Z0 + 0.3 && z < r.Z1 - 0.3) return free || r.stream.bridges.some((b) => inRect(b, x, z)) || !r.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
-  if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + (z > -13.55 && z < -11.35 ? 1.35 : 0.85) && z > -14.4 && z < -10.4); // (banc, caillebotis et chaussons)
+  if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + (z > -13.55 && z < -11.35 ? 2.35 : 1.85) && z > -14.4 && z < -10.4); // (banc, caillebotis et chaussons)
   const onBridge = Math.abs(x) <= WALK.bridgeHalf && z >= WALK.bridgeZMin && z <= WALK.bridgeZMax;
   const ax = Math.abs(x);
   const m = WALK.islandMargin;
@@ -8235,7 +8240,7 @@ function updateAudio(dt, t) {
     outdoor = 0.1 + bayNear * (0.12 + 0.4 * opening);
     streamVol = 0.025 + bayNear * (0.05 + 0.35 * opening);
     const dEdge = Math.min(cx - CHANNEL.ix0, CHANNEL.ix1 - cx, cz - CHANNEL.iz0, CHANNEL.iz1 - cz, Math.max(0, Math.abs(cz - CROSS.zc) - HALL.channel / 2));
-    canalVol = cz <= HALL.doorZ ? 0.1 + 0.45 * Math.max(0, 1 - (ENTRY.chX0 - cx) / 4) : 0.12 + 0.5 * Math.max(0, 1 - dEdge / 8);
+    canalVol = cz <= HALL.doorZ ? 0.1 + 0.45 * Math.max(0, 1 - (ENTRY.chX0 - Math.abs(cx)) / 4) : 0.12 + 0.5 * Math.max(0, 1 - dEdge / 8);
   }
   // Slowly wandering gusts (very light at dawn).
   if (Math.random() < dt * 0.2) AUD.gustTarget = 0.015 + Math.random() * 0.05;
@@ -9309,7 +9314,7 @@ const antenna = (() => {
 // - la caméra du miroir voit le calque 1 : celui de l'antenne en première
 //   personne (notre propre caméra, elle, ne le voit pas).
 const entryMirror = (() => {
-  const W = 1.15, H = 2.3, X = (ENTRY.x0 + ENTRY.chX0) / 2, Z = ENTRY.z0 + 0.035, Y0 = 0.12;
+  const W = 1.15, H = 2.3, X = 0, Z = ENTRY.z0 + 0.035, Y0 = 0.12;
   const k = isCoarse ? 0.38 : 0.75;
   const shader = {
     name: 'IngaMirror',
