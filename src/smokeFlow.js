@@ -71,18 +71,19 @@ function noiseTexture3D() {
 const VOL_VERT = `
   varying vec3 vWP;
   void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const WK = 12;
 const volFrag = (steps, column) => `
   precision highp float; precision highp sampler3D;
+  #define WK ${WK}
   uniform sampler3D uN; uniform float uT, uDens, uLum;
   uniform vec3 uMin, uMax; uniform vec2 uFlow; uniform vec3 uSwirl; // (centre x, centre z, vitesse angulaire)
   uniform vec3 uCol;
   // Le visiteur (comme le corps du domaine FUMÉE) : pieds (x, y, z) et
   // vitesse (x, z), intensité ; et son sillage : 6 tourbillons laissés en
   // marchant (x, z, force, angle de rotation, qui décroît avec l'âge).
-  uniform vec4 uBody; uniform vec2 uBodyV; uniform vec4 uWk[6];
+  uniform vec4 uBody; uniform vec2 uBodyV; uniform vec4 uWk[WK];
   varying vec3 vWP;
-  float h12(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-  void main() {
+    void main() {
     vec3 ro = cameraPosition, rd = normalize(vWP - ro), inv = 1.0 / rd;
     vec3 a = (uMin - ro) * inv, b = (uMax - ro) * inv;
     float t0 = max(max(min(a.x, b.x), min(a.y, b.y)), min(a.z, b.z));
@@ -90,7 +91,7 @@ const volFrag = (steps, column) => `
     t0 = max(t0, 0.0);
     if (t1 <= t0) discard;
     const int N = ${steps};
-    float dt = (t1 - t0) / float(N), j = h12(gl_FragCoord.xy + fract(uT * 7.13) * 91.0);
+    float dt = (t1 - t0) / float(N), j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float T = 1.0; vec3 col = vec3(0.0);
     vec3 sz = uMax - uMin;
     for (int i = 0; i < N; i++) {
@@ -125,8 +126,9 @@ const volFrag = (steps, column) => `
         q.xz -= r * 0.8 * g;
         carve = g;
         lift = smoothstep(0.3, 0.6, rl) * (1.0 - smoothstep(0.6, 1.1, rl)) * uBody.w * legs;
-        for (int k = 0; k < 6; k++) {
+        if (legs > 0.0) for (int k = 0; k < WK; k++) {
           vec4 w = uWk[k];
+          if (w.z <= 0.0) continue;
           vec2 rr = p.xz - w.xy; float e = exp(-dot(rr, rr) / 0.4) * w.z * legs;
           float an = w.w * e, c = cos(an), sn = sin(an);
           q.xz += mat2(c, -sn, sn, c) * rr - rr;
@@ -134,8 +136,13 @@ const volFrag = (steps, column) => `
           lift = max(lift, e * 0.6);
         }
       }
-      vec3 qn = q * vec3(0.55, 0.9, 0.55) + vec3(0.0, -uT * 0.035, 0.0);
-      float n = texture(uN, qn).r * 0.62 + texture(uN, qn * 2.3 + vec3(0.31, -uT * 0.05, 0.17)).r * 0.38;
+      // la fumée se transforme en coulant (au lieu de glisser comme une
+      // texture) : la grande forme roule lentement sur elle-même, le détail
+      // est déformé par elle et monte/descend à sa propre vitesse
+      vec3 qn = q * vec3(0.55, 0.9, 0.55);
+      float n0 = texture(uN, qn + vec3(uT * 0.011, -uT * 0.03, -uT * 0.008)).r;
+      vec3 qd = qn * 2.3 + vec3(0.31, 0.0, 0.17) + (n0 - 0.5) * 0.55 + vec3(-uT * 0.02, uT * 0.045, uT * 0.017);
+      float n = n0 * 0.62 + texture(uN, qd).r * 0.38;
       // lourde : pleine au fond, déchirée en surface
       d = smoothstep(0.42, 0.72, n + (0.5 - h + 0.6 * lift) * 0.75) * (1.0 - carve);
       // (pas de fondu aux bords : là où deux boîtes se touchent — entrée et
@@ -274,27 +281,29 @@ export function createSmokeFlow({ time, layers = 4, steps = 12 }) {
   const lum = { value: 1 };
   // ---- Le visiteur et son sillage (partagés par toutes les boîtes) ----
   const bodyU = { value: new THREE.Vector4(0, -99, 0, 0) }, bodyVU = { value: new THREE.Vector2() };
-  const wakeU = { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 0, 0)) };
-  const wake = Array.from({ length: 6 }, () => ({ x: 0, z: 0, k: 0, age: 9, spin: 1 }));
+  const wakeU = { value: Array.from({ length: WK }, () => new THREE.Vector4(0, 0, 0, 0)) };
+  const wake = Array.from({ length: WK }, () => ({ x: 0, z: 0, k: 0, age: 99, spin: 1 }));
   const last = new THREE.Vector3(), lastDrop = new THREE.Vector3(), vel = new THREE.Vector2();
   let has = false, flip = 1;
   // feet : position des pieds (monde) ; on = le visiteur marche (pas en vol libre).
   function body(feet, dt, on = true) {
     if (!has || feet.distanceToSquared(last) > 4) { last.copy(feet); lastDrop.copy(feet); has = true; vel.set(0, 0); }
-    const idt = 1 / Math.max(dt, 1e-3), a = 1 - Math.exp(-dt * 8);
+    const idt = 1 / Math.max(dt, 1e-3), a = 1 - Math.exp(-dt * 4);
     vel.x += ((feet.x - last.x) * idt - vel.x) * a; vel.y += ((feet.z - last.z) * idt - vel.y) * a;
     last.copy(feet);
     const sp = vel.length();
     bodyU.value.set(feet.x, feet.y, feet.z, on ? 1 : 0); bodyVU.value.copy(vel);
-    // un tourbillon tous les 35 cm, de sens alterné (allée de von Kármán)
-    if (on && Math.hypot(feet.x - lastDrop.x, feet.z - lastDrop.z) > 0.35) {
+    // un tourbillon tous les 45 cm (12 places : un tourbillon est éteint avant
+    // d'être réutilisé, plus de « pop »), de sens alterné (allée de von Kármán)
+    if (on && Math.hypot(feet.x - lastDrop.x, feet.z - lastDrop.z) > 0.45) {
       const w = wake.reduce((o, c) => (c.age > o.age ? c : o));
       w.x = feet.x - vel.x * 0.12; w.z = feet.z - vel.y * 0.12; w.k = Math.min(1, sp / 1.4); w.age = 0; w.spin = (flip = -flip);
       lastDrop.copy(feet);
     }
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < WK; i++) {
       const w = wake[i]; w.age += dt;
-      const k = w.k * Math.exp(-w.age / 2.0);
+      // naît en douceur (0,25 s), s'éteint en 2 à 3 s
+      const k = w.k * Math.exp(-w.age / 1.3) * (1 - Math.exp(-w.age * 12));
       // l'angle monte vite puis se fige : la fumée tourne, ralentit et se referme
       wakeU.value[i].set(w.x, w.z, k < 0.01 ? 0 : k, w.spin * 3.0 * (1 - Math.exp(-w.age * 2.5)));
     }
