@@ -5849,9 +5849,9 @@ await bootYield();
     // (pas un portail), le chemin reste ouvert par des tiges plus courtes.
     for (let k = 0; k < 5; k++) patch(ENTRY.x0 + 0.5 + R() * (ENTRY.x1 - ENTRY.x0 - 1), ENTRY.z1 - 0.4 - R() * 2.6, 1.0 + R() * 1.6, 2.6 + R() * 1.4, 0.8 + R() * 0.5, (R() - 0.5) * 1.4, 0.6);
     // Touffes fournies (pothos, perles, baies), semées irrégulièrement.
-    // Couloirs : des rideaux de lierre tombent des fentes, au-dessus du ruisseau
-    // (jamais sur le passage).
-    for (const sx of [-1, 1]) for (let k = 0; k < 5; k++) HANG_ANCHORS.push({ x: sx * (outerX + HALL.wallT / 2 + 1.3 + k * 2.7 + R() * 0.5), z: CORR.z1 - 0.2, y: CORR.height, width: 0.8 + R() * 0.7, len: 0.45 + R() * 0.55, dens: 0.8 + R() * 0.3, grown: true });
+    // Couloirs : des rideaux de lierre tombent des fentes, au-dessus des deux
+    // ruisseaux, en alternance (jamais sur le passage).
+    for (const sx of [-1, 1]) for (let k = 0; k < 5; k++) HANG_ANCHORS.push({ x: sx * (outerX + HALL.wallT / 2 + 1.3 + k * 2.7 + R() * 0.5), z: k % 2 ? CORR.z0 + 0.2 : CORR.z1 - 0.2, y: CORR.height, width: 0.8 + R() * 0.7, len: 0.45 + R() * 0.55, dens: 0.8 + R() * 0.3, grown: true });
     for (let k = 0; k < 6; k++) HANG_ANCHORS.push({ x: ENTRY.x0 + 0.4 + R() * 1.2, z: ENTRY.z0 + 1 + R() * (eL - 2), y: ENTRY.ceil, rot: Math.PI / 2 + (R() - 0.5), width: 0.9 + R() * 1.0, len: 0.35 + R() * 0.25, dens: 0.8 + R() * 0.4, grown: true });
   }
 
@@ -6051,13 +6051,15 @@ await bootYield();
   //    tourné vers l'allée ; un face au grand tableau du mur est.
   await bootYield();
   {
-    // Deux bancs dans la longueur, sur la ligne du milieu de la galerie, bout
-    // à bout avec un passage entre eux (Léandre) : celui du sud regarde le mur
-    // ouest (N°117 et le bleu), celui du nord Dondotto, à l'est — c'est sur
-    // celui-là qu'est posé le livre.
-    GALLERY_BENCHES.push({ x: 0, z: 4.9, len: 2.6, mesh: concreteBench(0, 0, 4.9, 2.6, false, [-1, 0]) });
-    GALLERY_BENCHES.push({ x: 0, z: 8.7, len: 2.6, mesh: concreteBench(0, 0, 8.7, 2.6, false, [1, 0]) });
-    const b = GALLERY_BENCHES[1], book = GALLERY_BOOK.mesh; // (banc le long de z : le livre près d'un bout)
+    // Les bancs, dans la longueur, sur la ligne du milieu de la galerie
+    // agrandie : un en face de chaque œuvre accrochée (oeuvres.json), tourné
+    // vers elle, avec un large passage entre deux bancs. Le livre est posé sur
+    // celui de Dondotto (mur est).
+    const BENCH_LEN = 2.6, benchAt = [];
+    for (const w of OEUVRES.filter((o) => o.mur === 'ouest' || o.mur === 'est')) benchAt.push([w.z, w.mur === 'ouest' ? -1 : 1, w.id]);
+    benchAt.sort((a, b) => a[0] - b[0]);
+    for (const [z, face, id] of benchAt) GALLERY_BENCHES.push({ x: 0, z, len: BENCH_LEN, id, mesh: concreteBench(0, 0, z, BENCH_LEN, false, [face, 0]) });
+    const b = GALLERY_BENCHES.find((g) => g.id === 'dondotto') || GALLERY_BENCHES[0], book = GALLERY_BOOK.mesh; // (banc le long de z : le livre près d'un bout)
     if (book) { book.position.set(b.x + 0.12, 0.45 + GALLERY_BOOK.Tk / 2 + 0.001, b.z - b.len * 0.22); scene.add(book); }
   }
 }
@@ -6920,7 +6922,8 @@ const farView = (() => {
 await bootYield();
 const hangingPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: QUALITY === 'high', planterMat: benchMat() });
 await bootYield();
-const PLANTERS = [[-6.8, 1.6], [-6.8, 9.6], [6.8, 8.2], [-6.8, 15.2], [6.8, 13.8], [-1.2, 12.4, 0]].slice(0, QUALITY === 'low' ? 3 : 6);
+// (réparties sur toute la galerie agrandie ; en qualité légère, les trois premières)
+const PLANTERS = [[-6.8, 2.2], [6.8, 13.2], [-6.8, 24.6], [6.8, 4.6], [-6.8, 13.6], [6.8, 22.4], [1.2, 18.5, 0]].slice(0, QUALITY === 'low' ? 3 : 7);
 hangingPlants.build([
   ...PLANTERS.map(([x, z, rot = Math.PI / 2]) => ({ x, z, rot, planter: true, ceil: HALL.wallTop, y: HALL.wallTop - 2.1 - Math.random() * 0.6 })),
   ...(QUALITY === 'low' ? HANG_ANCHORS.filter((a, i) => a.curtain || i % 2 === 0) : HANG_ANCHORS),
