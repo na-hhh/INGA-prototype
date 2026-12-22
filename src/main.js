@@ -5104,7 +5104,7 @@ function artSurface(mat, w, h, d) {
 // outils/oeuvres, A.body) ; ici une surface maillée collée au mur, soulevée
 // par cette hauteur (HS = 12 % de la hauteur de la toile au maximum), la
 // photo pour peau ; la main posée sur la toile passe devant elle.
-const BODY_HS = 0.12;
+const BODY_HS = 0.12, BODY_VOL = 1.6; // (corps plus présents : volume × 1,6)
 function bodySurface(o, w, h, d, lite) {
   const c = o.corps, base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/', sfx = lite ? '-m' : '';
   const bw = (c.u1 - c.u0) * w, bh = (c.v1 - c.v0) * h;
@@ -5113,9 +5113,9 @@ function bodySurface(o, w, h, d, lite) {
   // (?v= : une version d'adresse — un « introuvable » mis en cache par Cloudflare
   // avant la mise en ligne cachait les corps)
   const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=2', (t) => { cb(t); done(); }, undefined, done)));
-  ld('corps' + sfx + '.webp', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; depth.map = t; mat.needsUpdate = depth.needsUpdate = true; });
-  ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * h; m.needsUpdate = true; } });
-  ld('corps-n' + sfx + '.jpg', (t) => { mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; });
+  ld('corps' + sfx + '.webp', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; depth.map = t; mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.3; mat.needsUpdate = depth.needsUpdate = true; }); // (un peu de lumière propre : lisible même à l'ombre du mur)
+  ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * BODY_VOL * h; m.needsUpdate = true; } });
+  ld('corps-n' + sfx + '.jpg', (t) => { mat.normalMap = t; mat.normalScale.set(1.15, 1.15); mat.needsUpdate = true; });
   const lod = new THREE.LOD();
   const seg = Math.round(ART_SEG * 1.1);
   const near = new THREE.Mesh(artGeo(bw, bh, seg), mat), mid = new THREE.Mesh(artGeo(bw, bh, Math.round(seg * 0.5)), mat), far = new THREE.Mesh(artGeo(bw, bh, 64), mat);
@@ -5245,7 +5245,10 @@ await bootYield();
   for (const p of artPieces) {
     // (au plus deux spots par œuvre : chaque lumière pèse sur tous les pixels de la scène)
     const n = p.w > 5.5 ? 2 : 1, seg = p.w / n;
-    for (let i = 0; i < n; i++) spot(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z - p.w / 2 + seg * (i + 0.5), p.side, Math.max(seg, p.h) * 0.62 + 0.25, p.h > 3 ? 3.6 : 2.6, n > 1);
+    // (une œuvre tenue par un corps : le spot couvre la toile ET le corps)
+    const c = p.o.corps, top = p.mesh.position.y + p.h / 2, bot = p.mesh.position.y - p.h / 2 - (c ? Math.max(0, c.v1 - 1) * p.h : 0);
+    const cy = (top + bot) / 2, ext = top - bot, wide = c ? (c.u1 - c.u0) * p.w / n : seg;
+    for (let i = 0; i < n; i++) spot(p.mesh.position.x, cy, p.mesh.position.z - p.w / 2 + seg * (i + 0.5), p.side, Math.max(wide, ext) * 0.6 + 0.25, ext > 3 ? 3.6 : 2.6, n > 1);
   }
   await bootYield();
   if (LITE) for (const a of artSpots) a.base = 1.35; // moins de spots : un peu plus forts
