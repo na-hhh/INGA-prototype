@@ -84,6 +84,69 @@
       ],
       "support": "papier",
       "hauteur_m": 1.2
+    },
+    {
+      "id": "gris-blanc",
+      "titre": "Sans titre",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 100,
+      "hauteur_cm": 100,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "ouest",
+      "z": 15,
+      "centre": 2.6,
+      "hauteur_m": 3.6,
+      "relief": 1,
+      "a_confirmer": [
+        "titre",
+        "dimensions",
+        "technique",
+        "annee"
+      ]
+    },
+    {
+      "id": "visage",
+      "titre": "Sans titre",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 100,
+      "hauteur_cm": 100,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "est",
+      "z": 4.2,
+      "centre": 2.6,
+      "hauteur_m": 3.6,
+      "relief": 1,
+      "a_confirmer": [
+        "titre",
+        "dimensions",
+        "technique",
+        "annee"
+      ]
+    },
+    {
+      "id": "jaune-bleu",
+      "titre": "Sans titre",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 100,
+      "hauteur_cm": 81,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "est",
+      "z": 24.6,
+      "centre": 2.6,
+      "hauteur_m": 3.4,
+      "relief": 1,
+      "a_confirmer": [
+        "titre",
+        "dimensions",
+        "technique",
+        "annee"
+      ]
     }
   ]
 }

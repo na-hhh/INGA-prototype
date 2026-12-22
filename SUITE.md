@@ -305,6 +305,23 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
 
+### Session du 22 décembre 2026 (fin de nuit) — fluidité du hall, œuvres en relief, 3 nouvelles œuvres
+- Fluidité (MOYEN) : plantes suspendues allégées (`createHangingPlants({ mid })` :
+  60 % des tiges, feuilles à 4 triangles, cases de 7 m, touffes à plus de
+  26 m non dessinées via `hangingPlants.cull`) ; dedans, îles en direct
+  seulement à moins de 45 m (`NEAR_IN`). Mesuré 60 → 27 ms dans le hall
+  (navigateur de test ; mesures bruitées). Au plus 2 spots par œuvre (chaque
+  lumière pèse sur tous les pixels).
+- ŒUVRES EN RELIEF 3D : face avant = surface maillée déplacée par
+  `hauteur.jpg` (`artSurface` : LOD 3 niveaux ; `ART_SEG` 460 / 300 / 200
+  selon ÉLEVÉ / MOYEN / téléphone-LÉGER ; amplitude 1,2 % de la hauteur ×
+  `relief`). relief / ombre / brillance recalculés pour les 7 œuvres depuis la
+  même hauteur. Outil : `outils/oeuvres/` (voir LISEZ-MOI).
+- 3 nouvelles œuvres (photos de Léandre, mains effacées) : `gris-blanc`
+  (ouest z 15), `visage` (est z 4,2), `jaune-bleu` (est z 24,6). Titres,
+  dimensions, technique, année À CONFIRMER (oeuvres.json). Bancs : un par
+  œuvre, fusionnés quand deux œuvres se font face (< 3,5 m).
+
 ### Session du 22 décembre 2026 (nuit) — deux ruisseaux, bassins, fumée fluide
 - DEUX ruisseaux de fumée dans l'entrée et dans chaque couloir, un contre
   chaque mur (à la place des lueurs au pied du mur). Entrée : le dépôt

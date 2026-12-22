@@ -736,7 +736,7 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
 {
   const B = import.meta.env.BASE_URL + 'assets/';
   const urls = [];
-  for (const o of oeuvresData.oeuvres || []) for (const f of isCoarse ? ['couleur-m', 'relief-m'] : QUALITY === 'low' ? ['couleur', 'relief-m'] : ['couleur', 'relief', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const o of oeuvresData.oeuvres || []) for (const f of isCoarse ? ['couleur-m', 'relief-m', 'hauteur-m'] : QUALITY === 'low' ? ['couleur', 'relief-m', 'hauteur-m'] : ['couleur', 'relief', 'hauteur', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
   for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
   for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
@@ -5043,6 +5043,41 @@ function artTrue(mat) {
   return mat;
 }
 const artLoads = []; // l'écran de chargement attend les œuvres
+// ---- Le relief des œuvres, vraiment en 3D ----
+// Chaque toile est une surface finement maillée, soulevée par sa carte de
+// hauteur (hauteur.jpg, tirée de la photo : empâtements, zones grattées,
+// bords de touche, masses de couleur) — comme une carte en relief. De biais,
+// la matière sort vraiment de la toile. Les normales (relief.jpg), les creux
+// (ombre.jpg) et la brillance viennent de la même hauteur : tout concorde.
+// Amplitude : 1,2 % de la hauteur affichée de l'œuvre (× o.relief).
+// Maillage : fin de près, léger de loin (LOD), et selon la machine.
+const ART_SEG = isCoarse || QUALITY === 'low' ? 200 : QUALITY === 'high' ? 460 : 300;
+const ART_SEG_FAR = 56;
+const artNoFace = new THREE.MeshBasicMaterial({ visible: false });
+function artGeo(w, h, seg) {
+  const sx = w >= h ? seg : Math.max(8, Math.round(seg * w / h)), sy = h >= w ? seg : Math.max(8, Math.round(seg * h / w));
+  return new THREE.PlaneGeometry(w, h, sx, sy);
+}
+function artDisplace(mat, o, h, lite) {
+  const amp = 0.012 * h * (o.relief ?? 1);
+  if (amp <= 0) return;
+  const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
+  artLoads.push(new Promise((done) => artTexLoader.load(base + (lite ? 'hauteur-m' : 'hauteur') + '.jpg', (t) => {
+    mat.displacementMap = t; mat.displacementScale = amp; mat.displacementBias = 0; mat.needsUpdate = true;
+    done();
+  }, undefined, done)));
+}
+// La face avant d'une toile accrochée : un LOD de deux maillages (partagent
+// le matériau), posé sur la face +z de la boîte (sa vraie face est masquée).
+function artSurface(mat, w, h, d) {
+  const lod = new THREE.LOD();
+  // trois niveaux : fin tout près (on y colle le nez), moyen, léger de loin
+  const near = new THREE.Mesh(artGeo(w, h, ART_SEG), mat), mid = new THREE.Mesh(artGeo(w, h, Math.round(ART_SEG * 0.45)), mat), far = new THREE.Mesh(artGeo(w, h, ART_SEG_FAR), mat);
+  for (const m of [near, mid, far]) { m.receiveShadow = true; m.castShadow = false; }
+  lod.addLevel(near, 0); lod.addLevel(mid, 4 + h * 1.1); lod.addLevel(far, 10 + h * 2.4);
+  lod.position.z = d / 2 + 0.001;
+  return lod;
+}
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
   // murs font 7,4 m de haut ; à taille réelle les toiles s'y perdaient).
@@ -5078,15 +5113,18 @@ function hangPainting(o) {
   }, undefined, done)));
   if ((o.relief ?? 1) > 0) artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => {
     t.anisotropy = artAniso;
-    mat.normalMap = t; mat.normalScale.set(1.15 * o.relief, 1.15 * o.relief); mat.needsUpdate = true;
+    mat.normalMap = t; mat.normalScale.set(0.75 * o.relief, 0.75 * o.relief); mat.needsUpdate = true;
     done();
   }, undefined, done)));
+  artDisplace(mat, o, h, lite);
   // Creux de la matière : ombre ambiante (les reliefs se détachent).
-  if (!lite) artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.aoMapIntensity = 1; mat.needsUpdate = true; }, undefined, () => {});
+  if (!lite) artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.aoMapIntensity = 0.7; mat.needsUpdate = true; }, undefined, () => {});
   // Brillance : les crêtes de peinture un peu satinées, les creux mats.
   if (!lite) artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1; mat.needsUpdate = true; }, undefined, () => {});
-  const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, mat, artBackMat]);
+  // (la face avant de la boîte est masquée : la surface en relief la remplace)
+  const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, artNoFace, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
+  mesh.add(artSurface(mat, w, h, d));
   // Accrochée à 1,5 cm du mur (l'ombre portée la décolle).
   const x = side * (HALL.x - d / 2 - 0.015);
   // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
@@ -5154,7 +5192,8 @@ await bootYield();
   // lumière la couvre entière et lave doucement le béton autour.
   // Les grands formats ont plusieurs spots répartis sur leur largeur.
   for (const p of artPieces) {
-    const n = Math.max(1, Math.round(p.w / 2.6)), seg = p.w / n;
+    // (au plus deux spots par œuvre : chaque lumière pèse sur tous les pixels de la scène)
+    const n = p.w > 5.5 ? 2 : 1, seg = p.w / n;
     for (let i = 0; i < n; i++) spot(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z - p.w / 2 + seg * (i + 0.5), p.side, Math.max(seg, p.h) * 0.62 + 0.25, p.h > 3 ? 3.6 : 2.6, n > 1);
   }
   await bootYield();
@@ -5408,10 +5447,11 @@ function buildRoom(R, opt) {
     const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
     const sfx = QUALITY === 'low' || isCoarse ? '-m' : '', csfx = isCoarse ? '-m' : '';
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(1, 1); mat.needsUpdate = true; done(); }, undefined, done)));
     // La feuille, sur la face de la dalle tournée vers l'entrée, 1,5 cm devant.
     const n = new THREE.Vector3(-sx * c, 0, sx * sn);
-    const sh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), mat);
+    const sh = new THREE.Mesh(artGeo(pw, ph, ART_SEG), mat); // (en relief : artDisplace)
+    artDisplace(mat, o, ph, QUALITY === 'low' || isCoarse);
     sh.rotation.y = (sx < 0 ? Math.PI / 2 : -Math.PI / 2) + rot;
     sh.position.set(x + n.x * (SD / 2 + 0.015), 1.5, z + n.z * (SD / 2 + 0.015));
     sh.castShadow = true; sh.receiveShadow = true;
@@ -6085,7 +6125,14 @@ await bootYield();
     const BENCH_LEN = 2.6, benchAt = [];
     for (const w of OEUVRES.filter((o) => o.mur === 'ouest' || o.mur === 'est')) benchAt.push([w.z, w.mur === 'ouest' ? -1 : 1, w.id]);
     benchAt.sort((a, b) => a[0] - b[0]);
-    for (const [z, face, id] of benchAt) GALLERY_BENCHES.push({ x: 0, z, len: BENCH_LEN, id, mesh: concreteBench(0, 0, z, BENCH_LEN, false, [face, 0]) });
+    // deux œuvres presque face à face (moins de 3,5 m d'écart) : un seul banc
+    // entre les deux
+    const groups = [];
+    for (const b of benchAt) { const g = groups[groups.length - 1]; if (g && b[0] - g[g.length - 1][0] < 3.5) g.push(b); else groups.push([b]); }
+    for (const g of groups) {
+      const z = g.reduce((a, b) => a + b[0], 0) / g.length, pick = g.find((b) => b[2] === 'dondotto') || g[0];
+      GALLERY_BENCHES.push({ x: 0, z, len: BENCH_LEN, id: pick[2], mesh: concreteBench(0, 0, z, BENCH_LEN, false, [pick[1], 0]) });
+    }
     const b = GALLERY_BENCHES.find((g) => g.id === 'dondotto') || GALLERY_BENCHES[0], book = GALLERY_BOOK.mesh; // (banc le long de z : le livre près d'un bout)
     if (book) { book.position.set(b.x + 0.12, 0.45 + GALLERY_BOOK.Tk / 2 + 0.001, b.z - b.len * 0.22); scene.add(book); }
   }
