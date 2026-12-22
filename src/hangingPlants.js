@@ -78,7 +78,12 @@ function flowerGeometry() {
   return g;
 }
 
-export function createHangingPlants({ scene, lite, shadows, planterMat }) {
+export function createHangingPlants({ scene, lite, shadows, planterMat, mid = false }) {
+  // mid (qualité MOYEN) : depuis l'agrandissement il y a deux fois plus de
+  // fentes, donc de rideaux ; on garde l'allure mais avec moins de tiges,
+  // des feuilles d'une facette pliée (4 triangles au lieu de 8) et des cases
+  // plus grandes (moins d'appels de dessin).
+  const thin = mid ? 0.6 : 1;
   const U = { uTime: { value: 0 }, uGrow: { value: 0 } };
   const group = new THREE.Group();
   scene.add(group);
@@ -91,7 +96,7 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
   // Feuille en volume (attache en haut) : pliée le long de la nervure et
   // recourbée vers la pointe, pour qu'elle accroche la lumière de deux
   // façons et ne fasse plus « carte plate » quand on tourne autour.
-  const leafGeo = new THREE.PlaneGeometry(1, 1, 2, lite ? 1 : 2).translate(0, -0.5, 0);
+  const leafGeo = new THREE.PlaneGeometry(1, 1, 2, lite || mid ? 1 : 2).translate(0, -0.5, 0);
   {
     const lp = leafGeo.attributes.position;
     for (let i = 0; i < lp.count; i++) {
@@ -101,7 +106,7 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
     }
     leafGeo.computeVertexNormals();
   }
-  const stems = [], leaves = [], pearls = [], flowers = [];
+  const stems = [], leaves = [], pearls = [], flowers = [], made = [];
   const _q = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _m = new THREE.Matrix4(), _s = new THREE.Vector3();
   const steel = new THREE.MeshStandardMaterial({ color: '#2e3134', metalness: 0.8, roughness: 0.4 });
 
@@ -136,7 +141,7 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
     }
     const toW = (lx, ly, lz) => new THREE.Vector3(lx, ly, lz).applyAxisAngle(_up, rotY).add(new THREE.Vector3(a.x, y, a.z));
     const out = (side) => new THREE.Vector3(0, 0, side).applyAxisAngle(_up, rotY);
-    const k = (lite ? 0.55 : 1) * (a.dens ?? 1), ls = a.len ?? 1;
+    const k = (lite ? 0.55 : 1) * thin * (a.dens ?? 1), ls = a.len ?? 1;
     // Chaque touffe démarre un peu à son heure ; a.grown : déjà poussée et
     // fleurie (rangs négatifs, toujours visibles).
     const pre = a.grown ? -2 : 0, delay = pre + rnd() * 0.12;
@@ -192,7 +197,7 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
       // Pas une rangée : les tiges partent d'une ligne qui serpente, en
       // touffes (longues ici, courtes là), avec de la profondeur ; a.clear
       // ({ x0, x1 } en monde) garde un passage où elles restent courtes.
-      const n = Math.round(L * (lite ? 13 : 24) * (a.dens ?? 1));
+      const n = Math.round(L * (lite ? 13 : 24) * (a.dens ?? 1) * thin);
       const f1 = rnd() * 6.3, f2 = rnd() * 6.3, w1 = 1.1 + rnd() * 1.4, w2 = 3 + rnd() * 3;
       const clump = (u) => 0.5 + 0.32 * Math.sin(u * w1 + f1) + 0.18 * Math.sin(u * w2 + f2);
       for (let i = 0; i < n; i++) {
@@ -307,12 +312,12 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
       anchors.forEach((a, i) => {
         const n0 = [stems.length, leaves.length, pearls.length, flowers.length];
         cluster(a, 1000 + i * 77);
-        const C = lite ? 9 : 4; // téléphone : cases plus grandes, moins d'appels de dessin
+        const C = lite ? 9 : mid ? 7 : 4; // téléphone : cases plus grandes, moins d'appels de dessin
         const b = Math.floor(a.x / C) + "," + Math.floor(a.z / C) + "," + Math.floor(a.y / C);
         [stems, leaves, pearls, flowers].forEach((L, k) => { for (let j = n0[k]; j < L.length; j++) L[j].b = b; });
       });
       const buckets = (list) => { const m = new Map(); for (const o of list) (m.get(o.b) ?? m.set(o.b, []).get(o.b)).push(o); return [...m.values()]; };
-      const made = [];
+      made.length = 0;
       const inst = (geo, mat, list, fill) => {
         for (const part of buckets(list)) {
           const im = new THREE.InstancedMesh(geo.clone(), mat, part.length);
@@ -369,6 +374,11 @@ export function createHangingPlants({ scene, lite, shadows, planterMat }) {
     },
     // grow : 0 (rien) → 1 (tout a poussé, fleurs écloses).
     update(t, grow) { U.uTime.value = t; U.uGrow.value = grow; },
+    // Plus loin que maxD (m) : la case n'est pas dessinée (quelques pixels à
+    // peine ; sa sphère englobante en tient compte).
+    cull(pos, maxD) {
+      for (const m of made) { const sp = m.boundingSphere; m.visible = !sp || sp.center.distanceTo(pos) - sp.radius < maxD; }
+    },
     group,
   };
 }

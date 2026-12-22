@@ -6637,6 +6637,7 @@ function worldStep(dt) {
   birds.update(t, Math.min(1, skyLook.day * 1.4)); // ils se posent pour la nuit
   if (hall && started) plantClock += dt;
   hangingPlants.update(t, Math.min(1.12, (plantClock / PLANT_GROW_S) * 1.12));
+  if (QUALITY === 'medium' && ((plantCullTick = (plantCullTick + 1) & 7) === 0)) hangingPlants.cull(camera.position, 26); // (MOYEN : les touffes lointaines ne sont pas dessinées)
   ivyPlants.update(t, Math.min(1.12, (plantClock / IVY_GROW_S) * 1.12));
   islandFog.update(t, skyLook);
   setIslesAtmosphere(skyLook, atmoIsles); atmoIsles = null;
@@ -6896,10 +6897,13 @@ const farView = (() => {
   // Les îles proches du visiteur sont dessinées en vrai : dans le panorama,
   // refait par morceaux, elles sautaient quand on marche (la parallaxe d'une
   // île à 50 m se voit) et leurs chutes s'animaient par à-coups.
-  const NEAR = isCoarse ? 110 : 170, liveSet = new Set(), _ip = new THREE.Vector3();
+  // (dedans — galerie, couloirs, salles — on ne voit les îles que par les baies et
+  // les fentes : seules les toutes proches restent en direct, le panorama fait le reste)
+  const NEAR_OUT = isCoarse ? 110 : 170, NEAR_IN = 45, liveSet = new Set(), _ip = new THREE.Vector3();
   let nearTick = 0;
   function liveNear() {
     if (nearTick++ % 15) return;
+    const NEAR = camera.position.z < HALL.north + 0.3 ? NEAR_IN : NEAR_OUT;
     for (const it of isles.items.values()) {
       if (it.P.kind === 'gallery') continue;
       it.group.getWorldPosition(_ip);
@@ -6947,7 +6951,7 @@ const farView = (() => {
 // plafond (HANG_ANCHORS). Elles poussent sur leur propre horloge : dès
 // l'entrée, et tant que l'on reste dans la galerie, jusqu'aux fleurs.
 await bootYield();
-const hangingPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: QUALITY === 'high', planterMat: benchMat() });
+const hangingPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: QUALITY === 'high', mid: QUALITY === 'medium', planterMat: benchMat() });
 await bootYield();
 // (réparties sur toute la galerie agrandie ; en qualité légère, les trois premières)
 const PLANTERS = [[-6.8, 2.2], [6.8, 13.2], [-6.8, 24.6], [6.8, 4.6], [-6.8, 13.6], [6.8, 22.4], [1.2, 18.5, 0]].slice(0, QUALITY === 'low' ? 3 : 7);
@@ -6960,7 +6964,7 @@ hangingPlants.build([
 await bootYield();
 const PLANT_GROW_S = 75;
 await bootYield();
-let plantClock = 0;
+let plantClock = 0, plantCullTick = 0;
 // Murs moussus : le couloir d'entrée (coulures du plafond, mousse au pied
 // des murs) et la sortie du ruisseau dans la salle (la mousse monte depuis
 // l'eau) — voir beton.js.
