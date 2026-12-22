@@ -736,7 +736,7 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
 {
   const B = import.meta.env.BASE_URL + 'assets/';
   const urls = [];
-  for (const o of oeuvresData.oeuvres || []) for (const f of isCoarse ? ['couleur-m', 'relief-m', 'hauteur-m'] : QUALITY === 'low' ? ['couleur', 'relief-m', 'hauteur-m'] : ['couleur', 'relief', 'hauteur', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const o of oeuvresData.oeuvres || []) for (const f of [...(isCoarse ? ['couleur-m', 'relief-m', 'hauteur-m'] : QUALITY === 'low' ? ['couleur', 'relief-m', 'hauteur-m'] : ['couleur', 'relief', 'hauteur']), ...(o.corps ? (isCoarse || QUALITY === 'low' ? ['corps-h-m', 'corps-n-m'] : ['corps-h', 'corps-n']) : [])]) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
   for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
   for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
@@ -5097,6 +5097,32 @@ function artSurface(mat, w, h, d) {
   lod.position.z = d / 2 + 0.001;
   return lod;
 }
+// ---- Les corps qui tiennent les toiles (Léandre) ----
+// Les mains, le buste, les jambes des photos sortent du mur, là où ils sont
+// sur la photo, et tiennent la toile. En 3D : la silhouette découpée est
+// « gonflée » (chaque partie prend un volume arrondi selon sa largeur —
+// outils/oeuvres, A.body) ; ici une surface maillée collée au mur, soulevée
+// par cette hauteur (HS = 12 % de la hauteur de la toile au maximum), la
+// photo pour peau ; la main posée sur la toile passe devant elle.
+const BODY_HS = 0.12;
+function bodySurface(o, w, h, d, lite) {
+  const c = o.corps, base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/', sfx = lite ? '-m' : '';
+  const bw = (c.u1 - c.u0) * w, bh = (c.v1 - c.v0) * h;
+  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0, alphaTest: 0.5 });
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaTest: 0.5 });
+  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f, (t) => { cb(t); done(); }, undefined, done)));
+  ld('corps' + sfx + '.webp', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; depth.map = t; mat.needsUpdate = depth.needsUpdate = true; });
+  ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * h; m.needsUpdate = true; } });
+  ld('corps-n' + sfx + '.jpg', (t) => { mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; });
+  const lod = new THREE.LOD();
+  const seg = Math.round(ART_SEG * 1.1);
+  const near = new THREE.Mesh(artGeo(bw, bh, seg), mat), mid = new THREE.Mesh(artGeo(bw, bh, Math.round(seg * 0.5)), mat), far = new THREE.Mesh(artGeo(bw, bh, 64), mat);
+  for (const m of [near, mid, far]) { m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = depth; }
+  lod.addLevel(near, 0); lod.addLevel(mid, 5 + h * 1.2); lod.addLevel(far, 12 + h * 2.6);
+  // (dans le repère de la toile : x vers la droite, y vers le haut ; collé au mur)
+  lod.position.set(((c.u0 + c.u1) / 2 - 0.5) * w, -(((c.v0 + c.v1) / 2) - 0.5) * h, -d / 2 - 0.013);
+  return lod;
+}
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
   // murs font 7,4 m de haut ; à taille réelle les toiles s'y perdaient).
@@ -5144,11 +5170,15 @@ function hangPainting(o) {
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, artNoFace, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
   mesh.add(artSurface(mat, w, h, d));
+  if (o.corps) mesh.add(bodySurface(o, w, h, d, lite));
   // Accrochée à 1,5 cm du mur (l'ombre portée la décolle).
   const x = side * (HALL.x - d / 2 - 0.015);
   // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
   // le bas de la toile reste à 45 cm du sol au moins.
-  const cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
+  let cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
+  // (un corps sous la toile — jambes, robe — : la toile monte pour qu'il
+  // s'arrête au sol)
+  if (o.corps) cy = Math.max(cy, h / 2 + Math.max(0, o.corps.v1 - 1) * h - 0.03);
   mesh.position.set(x, cy, o.z);
   mesh.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
   scene.add(mesh);

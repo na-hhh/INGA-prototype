@@ -305,6 +305,27 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
 
+### Session du 23 décembre 2026 — couleurs fidèles, à-coups, corps qui tiennent les toiles
+- Toiles FIDÈLES (Léandre : un acheteur doit voir les vraies couleurs) :
+  `artTrue` — l'éclairage ne change que la luminosité (la couleur de la
+  photo × l'intensité reçue, comprimée), pas de courbe ACES, plus de carte
+  d'ombre ni de brillance, relief des normales à 0,32.
+- À-coups (pics de 100 à 700 ms) : (1) transparents double face dessinés en 2
+  passes avec recompilation à chaque objet → `forceSinglePass` ; (2) matériaux
+  partagés avec des réglages d'ombre différents → `unifyMaterialFlags()`
+  (avant la compilation, puis toutes les 240 images) ; (3) textures envoyées
+  à la carte graphique pendant le chargement (`renderer.initTexture`) ; (4)
+  son : boucles de bruit courtes, écho posé 1,5 s après ; (5) fenêtre de
+  phase simulée seulement à moins de 22 m. Marche dans le hall : p95 ≈ 40 ms,
+  plus de pics (sauf le 1er geste — le son — et l'arrivée d'îles proches).
+- CORPS qui sortent du mur et tiennent les toiles (gris-blanc : main + bras +
+  robe ; visage : deux mains + robe ; jaune-bleu : la main dessous) :
+  `A.body` (outils/oeuvres) découpe la silhouette dans le repère de la toile
+  et la « gonfle » (profil circulaire selon la largeur) → corps.webp,
+  corps-h.jpg, corps-n.jpg ; `bodySurface` dans main.js (surface maillée au
+  mur, LOD, ombre portée) ; la toile monte pour que le corps s'arrête au sol.
+  `corps` (u0..v1) dans oeuvres.json.
+
 ### Session du 22 décembre 2026 (fin de nuit) — fluidité du hall, œuvres en relief, 3 nouvelles œuvres
 - Fluidité (MOYEN) : plantes suspendues allégées (`createHangingPlants({ mid })` :
   60 % des tiges, feuilles à 4 triangles, cases de 7 m, touffes à plus de

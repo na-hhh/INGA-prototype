@@ -1,5 +1,5 @@
 {
-  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; images dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = relief de la matière, brillance.jpg = satiné/mat). Dimensions réelles en cm (largeur_cm, hauteur_cm). Accrochage : mur (est, ouest, ou salle-papier), z = centre le long du mur (m), hauteur_m = hauteur affichée dans la galerie (m ; sinon dimensions réelles × echelle), centre = hauteur du centre (m). relief : force du relief (0 = plat). a_confirmer : valeurs estimées d'après les photos.",
+  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; images dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = relief de la matière, brillance.jpg = satiné/mat). Dimensions réelles en cm (largeur_cm, hauteur_cm). Accrochage : mur (est, ouest, ou salle-papier), z = centre le long du mur (m), hauteur_m = hauteur affichée dans la galerie (m ; sinon dimensions réelles × echelle), centre = hauteur du centre (m). relief : force du relief (0 = plat). a_confirmer : valeurs estimées d'après les photos. corps : les mains / le buste / les jambes de la photo, qui sortent du mur pour tenir la toile (corps.webp, corps-h.jpg, corps-n.jpg) ; u0..u1, v0..v1 = leur étendue autour de la toile (0..1 = la toile).",
   "echelle": 3.2,
   "oeuvres": [
     {
@@ -104,7 +104,13 @@
         "dimensions",
         "technique",
         "annee"
-      ]
+      ],
+      "corps": {
+        "u0": -0.014,
+        "u1": 1.014,
+        "v0": -0.018,
+        "v1": 1.394
+      }
     },
     {
       "id": "visage",
@@ -125,7 +131,13 @@
         "dimensions",
         "technique",
         "annee"
-      ]
+      ],
+      "corps": {
+        "u0": -0.046,
+        "u1": 1.038,
+        "v0": -0.018,
+        "v1": 1.286
+      }
     },
     {
       "id": "jaune-bleu",
@@ -146,7 +158,13 @@
         "dimensions",
         "technique",
         "annee"
-      ]
+      ],
+      "corps": {
+        "u0": -0.018,
+        "u1": 1.018,
+        "v0": -0.022,
+        "v1": 1.13
+      }
     }
   ]
 }
