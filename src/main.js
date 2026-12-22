@@ -7032,7 +7032,9 @@ const farView = (() => {
     end(bg) {
       if (!on) return;
       scene.background = bg;
-      if (this.skip || ++tick % (this.every || 3)) return;
+      // (une face toutes les 3 images en ÉLEVÉ, toutes les 5 sinon : chaque face
+      // reparcourt toute la scène — le panorama ne bouge presque pas)
+      if (this.skip || ++tick % (this.every || (QUALITY === 'high' ? 3 : 5))) return;
       const prevRT = renderer.getRenderTarget();
       if (face === 0) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); }
       render(back, face);
@@ -7109,7 +7111,10 @@ const labWorld = makeWorld({
 });
 // Édition publique : l'atelier des îles (un monde entier, jamais montré aux
 // visiteurs) n'est pas construit — chargement plus court.
-await labWorld.loadAsync(PUBLIC ? { version: 1, isles: [], props: [] } : labWorld.initialDoc(), bootYield);
+// (DOMAINES RETIRÉS — Léandre, pour la fluidité : l'atelier des îles reste vide,
+// rien n'y est construit au chargement. Tout le code est gardé dans la branche
+// `sauvegarde-domaines`.)
+await labWorld.loadAsync({ version: 1, isles: [], props: [] }, bootYield);
 isles.setEnv({}, false); // the gallery's island lighting is the active one
 const levelWorld = () => (level === 'hall' ? hallWorld : level === 'isles' ? labWorld : null);
 await bootYield();
@@ -7605,10 +7610,6 @@ function reveal() {
     setTimeout(ctrlNoteOff, 11100);
   }
   // Each dev resumes in the level they were working on (menu Échap).
-  if (!PUBLIC) try {
-    const sl = localStorage.getItem('inga-level');
-    if (sl === 'isles' && sl !== level) setLevel(sl);
-  } catch { /* stockage indisponible */ }
   // Le geste du visiteur est peut-être trop ancien : refusé, le clic suivant verrouille.
   if (matchMedia('(pointer:fine)').matches) { try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch { /* geste requis */ } }
 }
@@ -8474,9 +8475,7 @@ await bootYield();
 //   H      — aide des touches du domaine, en bas à gauche ;
 //   X      — galerie : visite ↔ créatif.
 await bootYield();
-const plantsUrl = (page = '') => import.meta.env.BASE_URL + 'plants/' + page;
 await bootYield();
-const PLANT_PAGES = [['', 'L-systèmes'], ['vines.html', 'Liane'], ['leaf.html', 'Feuille qui sèche'], ['cells.html', 'Cellules']];
 await bootYield();
 const K = (...ks) => ks.map((k) => `<kbd>${k}</kbd>`).join(' ');
 // can : ce qu'on peut changer dans le domaine — [quoi, comment].
@@ -8487,30 +8486,10 @@ const STATIONS = [
       ['Visiter, ouvrir la porte, découvrir les œuvres', K('E')],
       ['Se voir en troisième personne', K('T')],
       ['Placer et arranger les îles finies', K('F2') + ' éditeur'],
-      ['Recevoir une île finie des ÎLES FLOTTANTES', 'îles → ➜ Envoyer vers la galerie'],
       ['Piloter le temps : heure, jour et nuit, néons, ciel', K('Échap') + ' → MONDE'],
       ['Mode créatif : vol libre ' + K('G') + ', éditeur ' + K('F2'), CREATIVE_PAUSED ? 'en pause' : K('X')],
     ] },
-  { id: 'isles', name: 'ÎLES FLOTTANTES', desc: 'Modeler une île et sa végétation, puis l\'envoyer vers la galerie.',
-    can: [
-      ['Tourner la vue · voler', K('Glisser') + ' ou ' + K('← →') + ' · ' + K('ZQSD')],
-      ['Choisir, déplacer, tourner, mettre à l\'échelle', K('Clic') + ' puis ' + K('2') + ' ' + K('3') + ' ' + K('4')],
-      ['Forme, relief des parois, roche, végétation, eau, brume, roches scannées (~50 réglages)', 'inspecteur à droite'],
-      ['Ajouter îles, arbres, buissons, rochers, lumières, cascades, brume, lianes', '＋ Ajouter'],
-      ['Relier deux îles par une liane', '＋ Ajouter → liane entre deux îles'],
-      ['Garder une île comme modèle réutilisable', 'inspecteur → Enregistrer comme modèle'],
-      ['Envoyer une île finie vers la galerie', 'inspecteur → ➜ Envoyer vers la galerie'],
-      ['Enregistrer dans le projet', K('⌘S')],
-      ['Marcher sur les îles avec l\'avatar (saut, course, escalade)', K('T')],
-    ] },
-  { id: 'plants', name: 'PLANTES', desc: 'La croissance des plantes, sur d\'autres pages.', href: plantsUrl(), badge: 'AUTRE PAGE ↗',
-    can: [
-      ['Écrire une grammaire de L-système', 'L-systèmes'],
-      ['Une liane qui suit le curseur ; clic pour en planter', 'Liane'],
-      ['Une feuille qui sèche et s\'enroule', 'Feuille'],
-      ['Une fougère cellule par cellule', 'Cellules'],
-      ['Revenir ici', 'lien « INGA gallery »'],
-    ] },
+  // (domaines ÎLES FLOTTANTES et PLANTES retirés : branche `sauvegarde-domaines`)
 ];
 await bootYield();
 const stationOf = (id) => STATIONS.find((s) => s.id === id);
@@ -8846,9 +8825,6 @@ await bootYield();
       c.type = 'button';
       c.addEventListener('click', () => leaveTo(s.id));
     });
-    const pl = mk('div', 'im-row im-plants', body);
-    mk('span', 'im-note', pl, 'Pages plantes :');
-    for (const [page, name] of PLANT_PAGES) btn(pl, name + ' ↗', () => { location.href = plantsUrl(page); }, 'small');
     if (finePointer) note(`En jeu, ${K('Tab')} ouvre le sélecteur de domaines sans passer par ce menu.`).style.marginTop = '10px';
 
     // Ce qu'on peut faire ici, sans chercher la touche.
@@ -9088,13 +9064,16 @@ let scaleLock = 0; // dev : résolution figée pour les mesures (window.__inga.s
 // celle de l'écran (jusqu'à ×2 sur téléphone), et sur téléphone on charge la
 // photo de l'œuvre en pleine définition (une seule fois, pour celle-là). En
 // repartant, la résolution redescend.
-const detailBoost = { on: false, base: 1, t: 0 };
+const detailBoost = { on: false, base: 1, t: 0, off: 0 };
 // FLASHS BLANCS : changer la résolution redimensionne la toile, qui est vidée.
 // Fait après le rendu (fin d'image), le navigateur affichait une toile vide
 // jusqu'à l'image suivante — un éclair clair. La nouvelle résolution est donc
 // seulement notée ici, et appliquée juste AVANT de dessiner l'image suivante.
 let pendingScale = 0;
-function setRenderScale(v) { renderScale = v; pendingScale = v; }
+// Chaque changement réalloue toutes les images intermédiaires (≈ 100 à
+// 500 ms de blocage) : on en fait le moins possible (voir lastScaleChange).
+let lastScaleChange = -99;
+function setRenderScale(v) { renderScale = v; pendingScale = v; lastScaleChange = performance.now() / 1000; }
 function applyPendingScale() {
   if (!pendingScale) return;
   renderer.setPixelRatio(pendingScale); composer.setPixelRatio(pendingScale);
@@ -9115,11 +9094,14 @@ function artDetailStep(dt) {
   if (scaleLock || level !== 'hall') return;
   const want = viewSt.on && Math.max(viewSt.sE || 0, viewSt.f || 0) > 0.7 && playerSpeed < 0.25;
   detailBoost.t = want ? detailBoost.t + dt : 0;
-  if (!detailBoost.on && detailBoost.t > 0.5) {
+  detailBoost.off = want ? 0 : detailBoost.off + dt;
+  // (1,2 s d'arrêt avant de monter la résolution, 0,8 s de marche avant de la
+  // rendre : plus d'aller-retour en frôlant les œuvres — chacun bloquait)
+  if (!detailBoost.on && detailBoost.t > 1.2) {
     const target = Math.min(devicePixelRatio, isCoarse ? 2.0 : Math.max(Q.maxScale, 1.5));
     if (target > renderScale + 0.05) { detailBoost.on = true; detailBoost.base = renderScale; setRenderScale(target); }
     upgradeArt(viewSt.best);
-  } else if (detailBoost.on && !want) { detailBoost.on = false; setRenderScale(detailBoost.base); }
+  } else if (detailBoost.on && detailBoost.off > 0.8) { detailBoost.on = false; setRenderScale(detailBoost.base); }
 }
 function adaptResolution(now) {
   fpsFrames++;
@@ -9135,6 +9117,8 @@ function adaptResolution(now) {
   if (detailBoost.on) { if (fps < 20) { detailBoost.on = false; setRenderScale(detailBoost.base); } return; }
   const cap = Math.min(devicePixelRatio, Q.maxScale);
   let next = renderScale;
+  // (au plus un changement toutes les 4 s, sauf si ça devient vraiment lent)
+  if (performance.now() / 1000 - lastScaleChange < 4 && fps >= 20) return;
   if (fps < 40) next = Math.max(Q.minScale, renderScale * (fps < 25 ? 0.8 : 0.9));
   // (pas plus d'une hausse toutes les 6 s : la résolution n'oscille pas)
   else if (fps > 57 && now - lastScaleUp > 6) { next = Math.min(cap, renderScale * 1.08); if (next > renderScale + 0.02) lastScaleUp = now; }

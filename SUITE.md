@@ -305,6 +305,19 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
 
+### Session du 23 décembre 2026 (suite) — domaines retirés, salles fluides
+- DOMAINES RETIRÉS (Léandre, pour la fluidité) : ÎLES FLOTTANTES (l'atelier
+  reste vide, rien construit au chargement) et PLANTES (plus de lien) ne sont
+  plus dans le sélecteur ni le menu. TOUT LE CODE est gardé dans la branche
+  `sauvegarde-domaines` (poussée sur GitHub) — pour reprendre ces idées.
+- Salles et couloirs : les gros blocages (jusqu'à 2 s) venaient des
+  changements de résolution (chaque changement réalloue toutes les images
+  intermédiaires) : au plus un changement toutes les 4 s (sauf < 20 i/s) ;
+  détail devant une œuvre après 1,2 s d'arrêt, relâché après 0,8 s de
+  marche. Panorama lointain : une face toutes les 5 images hors ÉLEVÉ.
+  Marche dans les salles : p95 ≈ 22 ms, plus de pics (sauf le 1er geste :
+  création du contexte audio).
+
 ### Session du 23 décembre 2026 — couleurs fidèles, à-coups, corps qui tiennent les toiles
 - Toiles FIDÈLES (Léandre : un acheteur doit voir les vraies couleurs) :
   `artTrue` — l'éclairage ne change que la luminosité (la couleur de la
