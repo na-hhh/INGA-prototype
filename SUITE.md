@@ -310,10 +310,19 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
   chaque mur (à la place des lueurs au pied du mur). Entrée : le dépôt
   (banc, plateau, bol, caillebotis, chaussons) avancé de 1 m devant le second
   ruisseau ; l'étagère à serviettes reste au mur, au-dessus de la fumée.
-- Salles : plus de T. `roomStreamLayout({ zIns: [...] })` → deux rigoles
-  droites de la porte au bassin, chacune se jette par un bec dans la paroi
-  côté porte (`spillFall({ axis: 'x' })`), une dalle-pont sur chacune.
-  Tests : `node --test tests/` (12 OK). Les rigoles sont praticables.
+- Salles (choix de Léandre) : les deux ruisseaux LONGENT LES MURS —
+  le long du mur d'entrée jusqu'à l'angle, le long du mur latéral jusqu'à
+  hauteur du bassin, puis traversée vers le bassin où chacun plonge par son
+  côté (bec). `roomStreamLayout({ zIns, Z0, Z1, ... })` : 3 rigoles par
+  ruisseau, une dalle-pont sur chaque traversée ; courant : `roomChanFlow`.
+  Bassin cadré par une margelle de béton nette (d'équerre), la mousse s'en
+  écarte. Salle papier : la 5e dalle (vide) déplacée à u = 14,4 (elle
+  barrait la traversée sud) ; salle est : socle à vases à X0 + 13,5.
+  Tests : `node --test tests/` (11 OK). Les rigoles sont praticables.
+- Galerie agrandie : un banc en face de chaque œuvre des murs est/ouest
+  (tiré de oeuvres.json, le livre sur celui de Dondotto) ; jardinières
+  suspendues réparties sur toute la longueur (7). Entrée : sol jusqu'au
+  canal, dessous fermé, petit pont d'un seul tablier.
 - Fumée : grain de tramage fixe (plus de scintillement), formes qui se
   transforment en coulant, 10/16/20 pas, sillage à 12 tourbillons qui
   naissent et meurent en douceur ; plus de « gros rectangles » quand on

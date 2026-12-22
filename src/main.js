@@ -1940,6 +1940,12 @@ function roomAt(sx, W, D, H) {
 const PAPER = roomAt(-1, 22, 20, 6.8);
 const ROOM_E = roomAt(1, 18, 16, 7.6);
 const ROOMS = [PAPER, ROOM_E];
+// Le courant d'une rigole de salle (roomStream.js : par ruisseau, trois
+// rigoles — le long du mur d'entrée, le long du mur latéral, la traversée).
+function roomChanFlow(R, i) {
+  const c = R.stream.channels[i], s = (c[2] + c[3]) / 2 < R.cz ? -1 : 1, k = i % 3;
+  return k === 0 ? [0, s * SMOKE_V] : k === 1 ? [R.sx * SMOKE_V, 0] : [0, -s * SMOKE_V];
+}
 const roomOf = (x, z, m = 0) => ROOMS.find((r) => x > r.X0 - m && x < r.X1 + m && z > r.Z0 - m && z < r.Z1 + m) || null;
 // Ce qui occupe chaque salle : le bassin (carré, un peu vers la baie), les
 // dalles des œuvres [u, v, rot] (u depuis le mur d'entrée, v = z − cz), les
@@ -1961,10 +1967,10 @@ const roomOf = (x, z, m = 0) => ROOMS.find((r) => x > r.X0 - m && x < r.X1 + m &
     for (const [u, v, rot] of o.slabs) { const x = wx(u), z = pcz + v, c = Math.cos(rot), sn = Math.sin(rot), hx = (Math.abs(c) * 0.28 + Math.abs(sn) * 2.4) / 2 + 0.3, hz = (Math.abs(sn) * 0.28 + Math.abs(c) * 2.4) / 2 + 0.3; keepOut.push([x - hx, x + hx, z - hz, z + hz]); }
     for (const [u, v, len] of o.benches) { const x = wx(u), z = pcz + v; keepOut.push([x - len / 2 - 0.05, x + len / 2 + 0.05, z - 0.36, z + 0.36]); }
     for (const [, ddx, ddz, , , r] of o.rocks) keepOut.push([pcx + ddx - r, pcx + ddx + r, pcz + ddz - r, pcz + ddz + r]);
-    R.stream = roomStreamLayout({ sx: R.sx, near, zIns: [CORR.z0 + CORR.stream / 2, CORR.z1 - CORR.stream / 2], zW: CORR.stream, pool: R.pool, keepOut });
+    R.stream = roomStreamLayout({ sx: R.sx, near, zIns: [CORR.z0 + CORR.stream / 2, CORR.z1 - CORR.stream / 2], zW: CORR.stream, pool: R.pool, Z0: R.Z0, Z1: R.Z1, keepOut });
   };
   spec(PAPER, 4.2, 0.4, {
-    slabs: [[4.0, -4.8], [4.0, 4.8], [17.9, -5.0], [17.9, 5.0], [10.9, -7.4]], // [u, v] : tournées vers l'îlot
+    slabs: [[4.0, -4.8], [4.0, 4.8], [17.9, -5.0], [17.9, 5.0], [14.4, -7.4]], // [u, v] : tournées vers l'îlot (la 5e, vide, après la traversée du ruisseau sud)
     benches: [], // (Léandre : les bancs et le livre, seulement dans la galerie)
     rocks: [[4, -3.2, 2.6, 0.6, 0.7, 0.65], [1, -1.0, -2.55, 2.1, 0.45, 0.35]], // au bout de l'îlot ; près de la chute sud
   });
@@ -3887,8 +3893,8 @@ canalWaterMat.onBeforeCompile = (sh) => {
       '  if ( ax > ' + (HALL.x + HALL.wallT + CORR.len + 0.3).toFixed(2) + ' ) { flowK = 0.25; waveK = 0.6; } else if ( ax > ' + (HALL.x + 0.1).toFixed(2) + ' ) { flowK = 1.9; waveK = 0.7; }',
       // Dans les salles, les rigoles du tracé (roomStream.js) : le courant
       // suit chaque canal jusqu'aux becs (la barre du T se partage en deux).
-      ...ROOMS.flatMap((R) => R.stream.channels.map((c) => {
-        const f = (v) => v.toFixed(3), d = `vec2( ${f(R.sx)}, 0.0 )`;
+      ...ROOMS.flatMap((R) => R.stream.channels.map((c, i) => {
+        const f = (v) => v.toFixed(3), fl = roomChanFlow(R, i), d = `vec2( ${f(Math.sign(fl[0]))}, ${f(Math.sign(fl[1]))} )`;
         return `  if ( vWWP.x > ${f(c[0])} && vWWP.x < ${f(c[1])} && vWWP.z > ${f(c[2])} && vWWP.z < ${f(c[3])} ) { fd = ${d}; flowK = 1.9; waveK = 0.7; }`;
       })),
       '  fp = vec2( -fd.y, fd.x );',
@@ -5229,14 +5235,18 @@ function buildRoom(R, opt) {
     frame.castShadow = true; scene.add(frame);
   }
   // La lueur chaude au pied des murs nord et sud (ligne et voile, sans lumière).
+  // (seulement au-delà du ruisseau qui longe le mur, jusqu'à la baie)
   for (const [zz, dir] of [[Z0, 1], [Z1, -1]]) {
-    const w = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.6, 1.3), corrGlow.mat);
-    w.position.set(cx, 0.65, zz + dir * 0.02); if (dir < 0) w.rotation.y = Math.PI; w.renderOrder = 2; scene.add(w);
-    const ln = new THREE.Mesh(new THREE.BoxGeometry(W - 0.6, 0.02, 0.03), corrGlow.line);
-    ln.position.set(cx, 0.012, zz + dir * 0.05); scene.add(ln);
+    const run = R.stream.channels.find((c) => Math.abs((dir > 0 ? c[2] : c[3]) - zz) < 0.02);
+    const xa = run ? (sx > 0 ? run[1] : run[0]) + sx * 0.3 : near + sx * 0.3, xb = far - sx * 0.3, gw = Math.abs(xb - xa), gx = (xa + xb) / 2;
+    if (gw < 0.5) continue;
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(gw, 1.3), corrGlow.mat);
+    w.position.set(gx, 0.65, zz + dir * 0.02); if (dir < 0) w.rotation.y = Math.PI; w.renderOrder = 2; scene.add(w);
+    const ln = new THREE.Mesh(new THREE.BoxGeometry(gw, 0.02, 0.03), corrGlow.line);
+    ln.position.set(gx, 0.012, zz + dir * 0.05); scene.add(ln);
   }
-  // Les deux ruisseaux : deux rigoles droites, de la porte au bassin, où
-  // chacune tombe par son bec. Lit de galets,
+  // Les deux ruisseaux : ils longent le mur d'entrée, puis les murs latéraux,
+  // puis traversent vers le bassin où chacun tombe par son bec. Lit de galets,
   // parois de béton, l'eau des couloirs. Chaque paroi suit le bord du tracé,
   // ouverte là où deux canaux se rejoignent : aucune boîte ne se chevauche.
   {
@@ -5249,13 +5259,13 @@ function buildRoom(R, opt) {
       box(w, 0.05, d, xc, CB - 0.025, zc, riverBedMat.box, false);
       const g = new THREE.PlaneGeometry(w, d, Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(d))).rotateX(-Math.PI / 2);
       { const P = g.attributes.position, U = g.attributes.uv; for (let k = 0; k < P.count; k++) U.setXY(k, (P.getX(k) + xc) * 0.08, (P.getZ(k) + zc) * 0.08); }
-      // courant : de la porte vers le bassin
       g.dispose();
-      scene.add(SMOKE.volume({ x0: a0, x1: a1, z0: b0, z1: b1, y0: CB, y1: -0.01, flow: [sx * SMOKE_V, 0] }));
+      scene.add(SMOKE.volume({ x0: a0, x1: a1, z0: b0, z1: b1, y0: CB, y1: -0.01, flow: roomChanFlow(R, i) }));
       // Les quatre côtés : [axe, position, début, fin, vers l'extérieur].
       const others = [...chans.filter((_, j) => j !== i), R.pool];
       for (const [axis, at, s0, s1, out] of [['x', a0, b0, b1, -1], ['x', a1, b0, b1, 1], ['z', b0, a0, a1, -1], ['z', b1, a0, a1, 1]]) {
-        if (axis === 'x') continue; // les deux bouts sont ouverts : vers le couloir, et sur le bec du bassin
+        // contre les murs de la salle (mur d'entrée, murs latéraux) : pas de paroi, le béton du mur la fait
+        if ((axis === 'x' && Math.abs(at - near) < 0.02) || (axis === 'z' && (Math.abs(at - Z0) < 0.02 || Math.abs(at - Z1) < 0.02))) continue;
         let segs = [[s0, s1]];
         for (const o of others) {
           const edge = axis === 'x' ? (out > 0 ? o[0] : o[1]) : (out > 0 ? o[2] : o[3]);
@@ -5281,18 +5291,34 @@ function buildRoom(R, opt) {
     { const P = bedG.attributes.position, U = bedG.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + (p0 + p1) / 2) * 0.08, (P.getZ(i) + (q0 + q1) / 2) * 0.08); }
     const bed = new THREE.Mesh(bedG, riverBedMat.strip); bed.position.set((p0 + p1) / 2, PB, (q0 + q1) / 2); bed.receiveShadow = true; scene.add(bed);
     const top = -0.02, dh = top - PB, LIP = -0.12;
-    box(pw, dh, 0.06, (p0 + p1) / 2, PB + dh / 2, q0 + 0.03, hallConcrete, false);
-    box(pw, dh, 0.06, (p0 + p1) / 2, PB + dh / 2, q1 - 0.03, hallConcrete, false);
-    // côté baie : paroi pleine ; côté porte : ouverte sous chaque bec, avec
-    // une lèvre basse par-dessus laquelle la fumée des rigoles tombe
-    box(0.06, dh, pd - 0.12, sx > 0 ? p1 - 0.03 : p0 + 0.03, PB + dh / 2, (q0 + q1) / 2, hallConcrete, false);
+    // quatre parois ; sous chaque bec, la paroi s'ouvre sur une lèvre basse
+    // par-dessus laquelle la fumée de la rigole tombe
+    box(0.06, dh, pd, p0 + 0.03, PB + dh / 2, (q0 + q1) / 2, hallConcrete, false);
+    box(0.06, dh, pd, p1 - 0.03, PB + dh / 2, (q0 + q1) / 2, hallConcrete, false);
+    for (const zz of [q0 + 0.03, q1 - 0.03]) {
+      const sp = R.stream.spouts.filter((t) => Math.abs(t.z - zz) < 0.1).map((t) => t.x).sort((u, v) => u - v);
+      let x = p0 + 0.06;
+      for (const sxp of [...sp, null]) {
+        const x1 = sxp === null ? p1 - 0.06 : sxp - zW / 2;
+        if (x1 - x > 0.01) box(x1 - x, dh, 0.06, (x + x1) / 2, PB + dh / 2, zz, hallConcrete, false);
+        if (sxp !== null) { box(zW, LIP - PB, 0.06, sxp, (PB + LIP) / 2, zz, hallConcrete, false); x = sxp + zW / 2; }
+      }
+    }
+    // La margelle : un cadre de béton net, à fleur du sol, bien d'équerre
+    // (ouvert là où les rigoles arrivent).
     {
-      const xw = sx > 0 ? p0 + 0.03 : p1 - 0.03, sp = R.stream.spouts.map((s) => s.z).sort((a, b) => a - b);
-      let z = q0 + 0.06;
-      for (const sz of [...sp, null]) {
-        const z1 = sz === null ? q1 - 0.06 : sz - zW / 2;
-        if (z1 - z > 0.01) box(0.06, dh, z1 - z, xw, PB + dh / 2, (z + z1) / 2, hallConcrete, false);
-        if (sz !== null) { box(0.06, LIP - PB, zW, xw, (PB + LIP) / 2, sz, hallConcrete, false); z = sz + zW / 2; } // la lèvre du bec
+      const cw = 0.14, cy = 0.012, ch = 0.05;
+      const cope = (w, d, x, z) => box(w, ch, d, x, cy - ch / 2 + 0.012, z, benchMat(), false);
+      cope(cw, pd + cw * 2, p0 - cw / 2, (q0 + q1) / 2);
+      cope(cw, pd + cw * 2, p1 + cw / 2, (q0 + q1) / 2);
+      for (const [zz, zc] of [[q0, q0 - cw / 2], [q1, q1 + cw / 2]]) {
+        const sp = R.stream.spouts.filter((t) => Math.abs(t.z - zz) < 0.1).map((t) => t.x).sort((u, v) => u - v);
+        let x = p0;
+        for (const sxp of [...sp, null]) {
+          const x1 = sxp === null ? p1 : sxp - zW / 2 - 0.06;
+          if (x1 - x > 0.01) cope(x1 - x, cw, (x + x1) / 2, zc);
+          if (sxp !== null) x = sxp + zW / 2 + 0.06;
+        }
       }
     }
     // La piscine de fumée : pleine à ras bord, épaisse, qui tourne lentement
@@ -5329,7 +5355,8 @@ function buildRoom(R, opt) {
       // (un rectangle aux coins bien arrondis, au bord en langues et en baies)
       const edge = 0.7 + 0.22 * rockFbm(Math.cos(a) * 1.7 + mx, Math.sin(a) * 1.7 + mz) + 0.08 * rockFbm(Math.cos(a) * 5 + mz, Math.sin(a) * 5 + mx);
       let f = (edge - Math.pow(Math.abs(dx) ** 2.6 + Math.abs(dz) ** 2.6, 1 / 2.6)) / 0.18;
-      for (const av of [R.pool, ...R.stream.channels, ...R.stream.bridges]) { const [a0, a1, b0, b1] = av; const ox = Math.max(a0 - x, 0, x - a1), oz = Math.max(b0 - z, 0, z - b1); f = Math.min(f, Math.hypot(ox, oz) / 0.18 - 0.3); }
+      const poolC = [R.pool[0] - 0.16, R.pool[1] + 0.16, R.pool[2] - 0.16, R.pool[3] + 0.16]; // (la margelle reste nette)
+      for (const av of [poolC, ...R.stream.channels, ...R.stream.bridges]) { const [a0, a1, b0, b1] = av; const ox = Math.max(a0 - x, 0, x - a1), oz = Math.max(b0 - z, 0, z - b1); f = Math.min(f, Math.hypot(ox, oz) / 0.18 - 0.3); }
       if (x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15) f = Math.min(f, 0);
       return f;
     };
@@ -5435,7 +5462,7 @@ await bootYield();
   { const x = R.pool[1] + 2.0; placeProp('rock_moss_set_02', 4, x, 0, pcz, { rot: 0.35, scale: 1.5, sink: 0.12, hi: true, mossCap: true }); R.stands.push([x - 1.7, x + 1.7, pcz - 1.3, pcz + 1.3]); }
   for (const [i, dx, dz, rot, sc, r] of R.spec.rocks) { const x = pcx + dx, z = pcz + dz; placeProp('rock_moss_set_02', i, x, 0, z, { rot, scale: sc, sink: 0.06, mossCap: true }); R.stands.push([x - r, x + r, z - r, z + r]); }
   // Le socle aux vases, contre le mur sud.
-  const px = R.X0 + 9, pz = R.Z0 + 0.6;
+  const px = R.X0 + 13.5, pz = R.Z0 + 0.6; // (au-delà de la traversée : la rigole longe le mur sud jusqu'au bassin)
   box(1.5, 0.42, 0.5, px, 0.21, pz, benchMat());
   R.stands.push([px - 1.0, px + 1.0, pz - 0.6, pz + 0.6]);
   placeProp('ceramic_vase_02', 0, px - 0.45, 0.42, pz, { rot: 0.3, scale: 1.2 });
