@@ -5285,16 +5285,6 @@ function buildRoom(R, opt) {
     // Les deux petites cascades, une par bec (waterFall.js).
     // Aux becs, la fumée passe la lèvre et tombe dans la piscine.
     R.falls = R.stream.spouts.map((sp) => { const f = SMOKE.spillFall({ x: sp.x, z: sp.z, dir: sp.dir, width: zW, top: -0.06, bottom: PB + 0.1 }); f.userData.update = () => {}; scene.add(f); return f; });
-    // Salle est : la fumée tombe aussi du plafond, au-dessus de la piscine,
-    // d'une fente dans le béton ; elle accélère en tombant et s'étale en
-    // touchant la nappe.
-    if (R === ROOM_E) {
-      const fx = (p0 + p1) / 2, fz = (q0 + q1) / 2;
-      const col = SMOKE.column({ x: fx, z: fz, top: R.H - 0.04, bottom: PB + 0.1, width: 0.42 });
-      col.userData.update = () => {};
-      scene.add(col); R.falls.push(col);
-      box(1.1, 0.04, 0.5, fx, R.H - 0.02, fz, new THREE.MeshStandardMaterial({ color: '#0d0e0d', roughness: 1 }), false); // la fente
-    }
   }
   // La mousse : un tapis en relief (même matériau que la galerie), au
   // contour organique, qui vient lécher le bord de l'eau.
@@ -9038,7 +9028,7 @@ const slippers = (() => {
   const L = make(-1), R = make(1), FEET = [L, R];
   scene.add(g);
   let bodyYaw = null, idleT = 0;
-  const _t = new THREE.Vector3(), _v = new THREE.Vector3(), _last = new THREE.Vector3();
+  const _t = new THREE.Vector3(), _tb = new THREE.Vector3(), _v = new THREE.Vector3(), _last = new THREE.Vector3(), _zero = new THREE.Vector3();
   const ease = (x) => x * x * (3 - 2 * x);
   // Marche : chaque pied reste POSÉ au sol (il ne glisse pas) pendant que le
   // corps avance ; quand il est trop loin de sa place, il se lève, passe en
@@ -9066,18 +9056,22 @@ const slippers = (() => {
       if (_v.lengthSq() > 100) _v.set(0, 0, 0); // téléportation
       const sp = Math.hypot(_v.x, _v.z), moving = sp > 0.3;
       idleT = moving ? 0 : idleT + dt;
-      const lead = _v.clone().multiplyScalar(0.2);
-      const dur = THREE.MathUtils.clamp(0.36 - sp * 0.035, 0.2, 0.34);
+      // (pas lents et amples : ~2 pas par seconde en marchant)
+      const lead = _v.clone().multiplyScalar(0.3);
+      const dur = THREE.MathUtils.clamp(0.56 - sp * 0.03, 0.42, 0.56);
       const floorY = camera.position.y - 1.58;
       for (const F of FEET) {
         const u = F.userData, other = (F === L ? R : L).userData;
-        target(F, _t, lead);
+        target(F, _t, lead); target(F, _tb, _zero); // (_t : où il se pose, en avant ; _tb : à l'aplomb du corps)
         if (fresh || u.pos.distanceTo(_t) > 1.2 || !grounded) { u.pos.copy(_t); u.yaw = bodyYaw; u.t = -1; }
+        // le pied posé accompagne un peu le corps (sans glisser à l'œil) :
+        // il n'a pas à rattraper toute la distance, les pas s'espacent
+        if (u.t < 0 && moving) { u.pos.x += _v.x * dt * 0.5; u.pos.z += _v.z * dt * 0.5; }
         if (u.t < 0) {
           let dyaw = bodyYaw - u.yaw; dyaw -= Math.round(dyaw / (Math.PI * 2)) * Math.PI * 2;
-          const far = Math.hypot(u.pos.x - _t.x, u.pos.z - _t.z) > (moving ? 0.17 : 0.045) || Math.abs(dyaw) > 0.45;
+          const far = Math.hypot(u.pos.x - _tb.x, u.pos.z - _tb.z) > (moving ? 0.5 : 0.045) || Math.abs(dyaw) > 0.45;
           // un seul pied en l'air (l'autre doit être posé ou presque arrivé)
-          if (far && (other.t < 0 || other.t > 0.6) && (moving || idleT > 0.15)) {
+          if (far && (other.t < 0 || other.t > 0.75) && (moving || idleT > 0.15)) {
             u.from.copy(u.pos); u.to.copy(_t); u.t = 0; u.yaw0 = u.yaw; u.yaw1 = u.yaw0 + dyaw;
           }
         }

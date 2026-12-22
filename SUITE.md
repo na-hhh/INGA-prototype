@@ -279,8 +279,9 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
   les salles), rigoles des salles (de la porte vers le bassin).
 - Bassins des deux salles = piscines de fumée (pleines à ras bord, tournent
   lentement). Aux becs, la fumée passe la lèvre et tombe (parabole).
-- Salle est : une colonne de fumée tombe d'une fente du plafond, accélère
-  (bruit lu en t = √(2y/g)) et s'évase sur la piscine.
+- Salle est : la colonne de fumée qui tombait du plafond a été RETIRÉE
+  (22 déc., à la demande de Léandre) — seules les piscines de fumée restent.
+  (`SMOKE.column` existe toujours dans smokeFlow.js si on la veut ailleurs.)
 - Poissons et feuilles flottantes retirés, reflets dansants (caustiques)
   coupés. Fumée EN VOLUME (`SMOKE.volume` / `SMOKE.column`) : une boîte par
   ruisseau / piscine, lancer de rayons dans un bruit 3D (texture 32³) emporté
@@ -313,8 +314,6 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
     coutures visibles, courant qui change d'un coup ;
   - ponts au-dessus du canal : la fumée doit passer dessous proprement ;
   - chutes aux becs (`spillFall`) encore en nappe plate, pas en volume ;
-  - dans les salles, la fente noire du plafond (salle est) pend sous le
-    plafond, à intégrer au béton ;
   - sons de l'eau (clapotis, pas dans l'eau, bulles) toujours actifs alors
     qu'il n'y a plus d'eau → à remplacer par un souffle sourd ou à couper ;
   - vérifier la fumée sur iPhone (fluidité, rendu à 8 pas).

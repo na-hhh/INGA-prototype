@@ -522,9 +522,10 @@ function getKit(lite) {
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uNoise: { value: null } }]),
     vertexShader: `
       #include <fog_pars_vertex>
-      varying vec2 vUv;
+      attribute vec2 aFallM; // largeur et hauteur de la chute (m)
+      varying vec2 vUv; varying vec2 vFallM;
       void main() {
-        vUv = uv;
+        vUv = uv; vFallM = aFallM;
         vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
@@ -534,24 +535,32 @@ function getKit(lite) {
       #include <fog_pars_fragment>
       uniform float uTime;
       uniform sampler2D uNoise;
-      varying vec2 vUv;
+      varying vec2 vUv; varying vec2 vFallM;
       void main() {
-        // Trois couches d'eau qui tombent à des vitesses différentes (lames,
-        // filets, gouttes), bords qui ondulent, lèvre d'écume en haut, et la
-        // chute qui s'effiloche en embrun vers le bas.
-        float fall = vUv.y;
-        float n1 = texture2D( uNoise, vec2( vUv.x * 1.1, fall * 1.4 - uTime * 0.65 ) ).r;
-        float n2 = texture2D( uNoise, vec2( vUv.x * 3.1 + 0.37, fall * 3.8 - uTime * 1.25 ) ).r;
-        float n3 = texture2D( uNoise, vec2( vUv.x * 7.0 + 0.11, fall * 9.0 - uTime * 2.3 ) ).r;
-        float streak = smoothstep( 0.38, 0.82, n1 * 0.5 + n2 * 0.35 + n3 * 0.25 );
-        float wob = texture2D( uNoise, vec2( fall * 2.0 - uTime * 0.3, 0.5 ) ).r;
-        float w = 0.16 + 0.12 * wob;
+        // De la FUMÉE (plus d'eau dans le monde d'INGA) : lourde, elle se
+        // déverse du bord de l'île et tombe. Une parcelle parcourt s = ½·g·t² :
+        // le bruit est lu en t ∝ √s, il s'étire et accélère vers le bas ; la
+        // nappe s'élargit, se déchire en volutes et se défait en nuage.
+        // (en mètres : des volutes rondes, pas des filets étirés sur 100 m)
+        float fall = vUv.y, tf = sqrt( fall );
+        vec2 M = vec2( max( vFallM.x, 0.5 ), max( vFallM.y, 2.0 ) );
+        float xm = ( vUv.x - 0.5 ) * M.x * ( 1.0 + 3.2 * fall );
+        float ym = sqrt( fall * M.y ) * 2.2; // t ∝ √(chute) : la fumée accélère
+        float n1 = texture2D( uNoise, vec2( xm * 0.07, ym * 0.07 - uTime * 0.05 ) ).r;
+        float n2 = texture2D( uNoise, vec2( xm * 0.16 + 0.37, ym * 0.16 - uTime * 0.09 + n1 * 0.3 ) ).r;
+        float n3 = texture2D( uNoise, vec2( xm * 0.4 + 0.11, ym * 0.4 - uTime * 0.16 ) ).r;
+        float body = n1 * 0.55 + n2 * 0.35 + n3 * 0.2;
+        float wob = texture2D( uNoise, vec2( tf * 1.5 - uTime * 0.08, 0.5 ) ).r;
+        float w = 0.22 + 0.2 * wob + 0.15 * fall;
         float edge = smoothstep( 0.0, w, vUv.x ) * smoothstep( 1.0, 1.0 - w, vUv.x );
-        float a = streak * edge * smoothstep( 0.0, 0.03, fall ) * ( 1.0 - smoothstep( 0.45, 1.0, fall ) );
-        a += smoothstep( 0.08, 0.0, fall ) * edge * 0.55 * n2;
-        float mist = smoothstep( 0.35, 0.95, fall ) * ( 1.0 - smoothstep( 0.85, 1.0, fall ) ) * n1 * edge;
-        a = max( a, mist * 0.45 );
-        vec3 col = mix( vec3( 0.76, 0.84, 0.88 ), vec3( 0.97, 0.99, 1.0 ), streak );
+        // dense au départ, puis de plus en plus déchirée en descendant
+        float dens = smoothstep( 0.32 + 0.25 * fall, 0.78, body );
+        float a = dens * edge * smoothstep( 0.0, 0.04, fall ) * ( 1.0 - smoothstep( 0.55, 1.0, fall ) );
+        // le bourrelet au bord, là où elle bascule
+        a += smoothstep( 0.1, 0.0, fall ) * edge * 0.5 * n2;
+        a *= 0.85;
+        // éclairée par-dessus, cœur plus sombre ; gris chaud du béton enfumé
+        vec3 col = mix( vec3( 0.52, 0.5, 0.47 ), vec3( 0.88, 0.86, 0.82 ), smoothstep( 0.3, 0.85, n1 ) * ( 1.0 - 0.35 * fall ) );
         gl_FragColor = vec4( col, a * 0.9 );
         #include <fog_fragment>
       }`,
@@ -874,9 +883,13 @@ export function islandGeometry(opt, P) {
 const DAY_TINT = { value: new THREE.Color(1, 1, 1) };
 const NIGHT_TINT = new THREE.Color(0.05, 0.07, 0.12);
 let dayK = 1, ambBase = null;
+// (bouffées de fumée des chutes : suivent le jour et la nuit)
+const SMOKE_PUFF = new THREE.Color(0.86, 0.84, 0.8);
+const SMOKE_PUFFS = [];
 export function setIslesDaylight(k) {
   dayK = k;
   DAY_TINT.value.copy(NIGHT_TINT).lerp(new THREE.Color(1, 1, 1), k);
+  for (const m of SMOKE_PUFFS) m.color.copy(SMOKE_PUFF).multiply(DAY_TINT.value);
   if (KIT && ambBase) {
     const f = 0.05 + 0.95 * k;
     KIT.ambU.uAmbSky.value.copy(ambBase.sky).multiplyScalar(f);
@@ -1246,16 +1259,31 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
     const p = g.attributes.position;
     for (let k = 0; k < p.count; k++) {
       const f = (len / 2 - p.getY(k)) / len;
-      p.setXYZ(k, p.getX(k) * (1 + f * 1.8), -f * len, 1.5 + Math.sqrt(f) * len * 0.09);
+      p.setXYZ(k, p.getX(k) * (1 + f * 3.2), -f * len, 1.5 + Math.sqrt(f) * len * 0.07); // (la fumée s'élargit en tombant)
     }
     g.computeBoundingSphere();
     const uv = g.attributes.uv;
     for (let k = 0; k < uv.count; k++) uv.setY(k, 1 - uv.getY(k));
+    g.setAttribute('aFallM', new THREE.BufferAttribute(new Float32Array(uv.count * 2).map((_, i) => (i % 2 ? len : wid)), 2));
     const mesh = new THREE.Mesh(g, kit.fallMat);
     mesh.position.set(x, y + 0.4, z);
     mesh.rotation.y = Math.atan2(Math.cos(angle), Math.sin(angle));
     mesh.renderOrder = 3;
     group.add(mesh);
+    // Du volume : des bouffées tournées vers le regard le long de la chute,
+    // de plus en plus larges, et un nuage là où la fumée se défait.
+    const out = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+    for (const [f, k] of [[0.08, 0.9], [0.3, 1.5], [0.55, 2.3], [0.8, 3.4]]) {
+      const sm = new THREE.SpriteMaterial({ map: kit.mistTex, color: SMOKE_PUFF.clone().multiply(DAY_TINT.value), transparent: true, opacity: 0.5 - f * 0.25, depthWrite: false, fog: true });
+      SMOKE_PUFFS.push(sm);
+      const sp = new THREE.Sprite(sm);
+      const ww = wid * (1 + f * 3.2) * k * 0.6;
+      sp.position.set(x, y + 0.4 - f * len, z).addScaledVector(out, 1.5 + Math.sqrt(f) * len * 0.07);
+      sp.scale.set(ww, ww * 0.75, 1);
+      sp.renderOrder = 3;
+      sp.userData.mist = { base: sp.position.clone(), ph: f * 9, sp: 0.04 };
+      group.add(sp);
+    }
   }
   function addMist(group, P, Rm, rnd) {
     const n = Math.round(2 + P.mist * 3);

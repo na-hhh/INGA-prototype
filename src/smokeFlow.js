@@ -112,9 +112,8 @@ const volFrag = (steps, column) => `
       float n = texture(uN, qn).r * 0.62 + texture(uN, qn * 2.3 + vec3(0.31, -uT * 0.05, 0.17)).r * 0.38;
       // lourde : pleine au fond, déchirée en surface
       d = smoothstep(0.42, 0.72, n + (0.5 - h) * 0.75);
-      // bords adoucis contre les parois
-      vec3 e = min(p - uMin, uMax - p);
-      d *= smoothstep(0.0, 0.12, min(e.x, e.z));
+      // (pas de fondu aux bords : là où deux boîtes se touchent — entrée et
+      // canal, angles, T des salles — il laissait une bande transparente)
       `}
       d *= uDens;
       float al = 1.0 - exp(-d * dt * 7.0);

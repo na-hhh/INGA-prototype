@@ -148,10 +148,11 @@ export function createProps({ kit, root }) {
       const p = g.attributes.position;
       for (let k = 0; k < p.count; k++) {
         const f = (d.length / 2 - p.getY(k)) / d.length;
-        p.setXYZ(k, p.getX(k) * (1 + f * 1.8), -f * d.length, Math.sqrt(f) * d.length * 0.09);
+        p.setXYZ(k, p.getX(k) * (1 + f * 3.2), -f * d.length, Math.sqrt(f) * d.length * 0.07); // (fumée : elle s'élargit en tombant)
       }
       const uv = g.attributes.uv;
       for (let k = 0; k < uv.count; k++) uv.setY(k, 1 - uv.getY(k));
+      g.setAttribute('aFallM', new THREE.BufferAttribute(new Float32Array(uv.count * 2).map((_, i) => (i % 2 ? d.length : d.width)), 2));
       g.computeBoundingSphere();
       const m = new THREE.Mesh(g, kit.fallMat);
       m.renderOrder = 3;
