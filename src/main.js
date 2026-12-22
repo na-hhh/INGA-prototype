@@ -5034,12 +5034,31 @@ const artPieces = [];
 // Lumière propre faible, et la saturation de la photo légèrement retenue
 // avant l'éclairage pour compenser la courbe ACES.
 const ART_SELF = 0.1;
+// FIDÈLE À LA TOILE (Léandre : un acheteur doit voir les vraies couleurs).
+// L'éclairage d'une œuvre ne change que sa LUMINOSITÉ, jamais ses couleurs :
+// on mesure la lumière reçue (spots chauds, soleil orangé, néons…) comme une
+// simple intensité, et l'œuvre affiche la couleur de la photo × cette
+// intensité, doucement comprimée (pas de brûlé au soleil, pas de noir).
+// Pas de courbe cinéma (ACES) sur la toile, pas de désaturation : la photo
+// telle quelle sous une bonne lumière. Le relief ne fait que de légères
+// variations de luminosité.
+const artLightU = { uArtExpo: { value: 1 } };
 function artTrue(mat) {
+  mat.toneMapped = false;
   mat.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), diffuseColor.rgb, 0.84 );')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance = mix( vec3( dot( totalEmissiveRadiance, vec3( 0.2126, 0.7152, 0.0722 ) ) ), totalEmissiveRadiance, 0.84 );');
+    sh.uniforms.uArtExpo = artLightU.uArtExpo;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uArtExpo;')
+      .replace('#include <opaque_fragment>', `{
+        float la = max( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.02 );
+        float li = dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ) / la * uArtExpo;
+        // lumière reçue → luminosité affichée (≈ 0,9 sous un spot, plafonnée à 1)
+        float f = min( 1.0, 1.04 * ( 1.0 - exp( -1.7 * li ) ) );
+        outgoingLight = diffuseColor.rgb * f;
+      }
+      #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'inga-art-true';
+  mat.customProgramCacheKey = () => 'inga-art-true2';
   return mat;
 }
 const artLoads = []; // l'écran de chargement attend les œuvres
@@ -5092,7 +5111,7 @@ function hangPainting(o) {
   band(1, (u, v) => [eu * u, v]); // gauche
   band(2, (u, v) => [u, 1 - ev * (1 - v)]); // dessus
   band(3, (u, v) => [u, ev * v]); // dessous
-  const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.72, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.9, metalness: 0 });
   artTrue(mat);
   const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
   // LÉGER (téléphones, iPhone) : images allégées (1 536 px), pas de cartes de
@@ -5113,14 +5132,14 @@ function hangPainting(o) {
   }, undefined, done)));
   if ((o.relief ?? 1) > 0) artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => {
     t.anisotropy = artAniso;
-    mat.normalMap = t; mat.normalScale.set(0.75 * o.relief, 0.75 * o.relief); mat.needsUpdate = true;
+    mat.normalMap = t; mat.normalScale.set(0.32 * o.relief, 0.32 * o.relief); mat.needsUpdate = true;
     done();
   }, undefined, done)));
   artDisplace(mat, o, h, lite);
   // Creux de la matière : ombre ambiante (les reliefs se détachent).
-  if (!lite) artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.aoMapIntensity = 0.7; mat.needsUpdate = true; }, undefined, () => {});
+  // (plus de carte d'ombre des creux : elle noircissait la toile)
   // Brillance : les crêtes de peinture un peu satinées, les creux mats.
-  if (!lite) artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1; mat.needsUpdate = true; }, undefined, () => {});
+  // (pas de reflets satinés : ils blanchissaient la couleur par endroits)
   // (la face avant de la boîte est masquée : la surface en relief la remplace)
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, artNoFace, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
@@ -5447,7 +5466,7 @@ function buildRoom(R, opt) {
     const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
     const sfx = QUALITY === 'low' || isCoarse ? '-m' : '', csfx = isCoarse ? '-m' : '';
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(1, 1); mat.needsUpdate = true; done(); }, undefined, done)));
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.32, 0.32); mat.needsUpdate = true; done(); }, undefined, done)));
     // La feuille, sur la face de la dalle tournée vers l'entrée, 1,5 cm devant.
     const n = new THREE.Vector3(-sx * c, 0, sx * sn);
     const sh = new THREE.Mesh(artGeo(pw, ph, ART_SEG), mat); // (en relief : artDisplace)
@@ -8037,7 +8056,7 @@ function roomImpulse(ctx, seconds) {
   const sr = ctx.sampleRate, n = Math.floor(sr * seconds), b = ctx.createBuffer(2, n, sr);
   for (let c = 0; c < 2; c++) {
     const d = b.getChannelData(c);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2) * (i < sr * 0.012 ? i / (sr * 0.012) : 1);
+    for (let i = 0; i < n; i++) { const x = 1 - i / n; d[i] = (Math.random() * 2 - 1) * x * x * x * (i < sr * 0.012 ? i / (sr * 0.012) : 1); }
   }
   return b;
 }
@@ -8057,11 +8076,13 @@ function ensureAudio() {
     return { g, f };
   };
   const loop = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(); return s; };
-  const white = noiseBuffer(ctx, 8), brown = noiseBuffer(ctx, 12, true);
+  const white = noiseBuffer(ctx, 3), brown = noiseBuffer(ctx, 4, true); // (boucles courtes : l'initialisation bloquait ~0,6 s au premier geste)
 
   // Concrete hall reverb, fed by indoor sounds (steps, canal, drips).
   AUD.room = ctx.createGain(); AUD.room.gain.value = 0;
-  const conv = ctx.createConvolver(); conv.buffer = roomImpulse(ctx, 2.4);
+  // (l'écho est posé un peu plus tard, hors du geste : préparer le convolueur
+  // d'un coup bloquait la page au premier clic)
+  const conv = ctx.createConvolver(); setTimeout(() => { conv.buffer = roomImpulse(ctx, 1.8); }, 1500);
   const wet = ctx.createGain(); wet.gain.value = 0.5;
   AUD.room.connect(conv).connect(wet).connect(master);
 
@@ -9812,8 +9833,46 @@ function roomsVisibility() {
     for (const f of R.falls) f.visible = g.visible;
   }
 }
+// Un même matériau partagé par des objets qui reçoivent ou non les ombres
+// (ou instanciés / pas instanciés) obligeait three.js à recalculer le
+// programme du matériau à CHAQUE objet, à chaque image (getParameters :
+// beaucoup de calcul et de déchets mémoire → à-coups de 100 à 600 ms).
+// On harmonise : tous les objets d'un matériau prennent le réglage d'ombre
+// de la majorité ; une variante instanciée minoritaire reçoit sa copie.
+// (et les matériaux transparents double face passent en une seule passe)
+let flagTick = 1;
+function unifyMaterialFlags() {
+  const _flagClones = unifyMaterialFlags.clones || (unifyMaterialFlags.clones = new Map());
+  const M = new Map();
+  scene.traverse((o) => {
+    if (!o.isMesh || Array.isArray(o.material) || !o.material) return;
+    const m = o.material; let e = M.get(m); if (!e) M.set(m, e = []); e.push(o);
+  });
+  for (const [m, objs] of M) {
+    // Transparent et visible des deux côtés : three.js le dessine en deux
+    // passes (dos puis face) en marquant le matériau « à recompiler » à
+    // chacune — des centaines de recalculs par image (lames de lumière,
+    // fumée, vitres). Une seule passe suffit (additifs, voiles, verre).
+    if (m.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass) m.forceSinglePass = true;
+    if (objs.length < 2) continue;
+    let rs = 0; for (const o of objs) if (o.receiveShadow) rs++;
+    const want = rs * 2 >= objs.length;
+    if (rs !== 0 && rs !== objs.length) for (const o of objs) o.receiveShadow = want;
+    const inst = objs.filter((o) => o.isInstancedMesh).length;
+    if (inst && inst !== objs.length) {
+      const minorInst = inst * 2 < objs.length;
+      for (const o of objs) if (!!o.isInstancedMesh === minorInst) {
+        const key = m.uuid + (minorInst ? 'I' : 'N');
+        let c = _flagClones.get(key);
+        if (!c) { c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; _flagClones.set(key, c); }
+        o.material = c;
+      }
+    }
+  }
+}
 function animate() {
   requestAnimationFrame(animate);
+  if (flagTick++ % 240 === 0) unifyMaterialFlags();
   // Téléphone tenu en portrait, dans la galerie : en pause derrière l'écran
   // « Tournez votre téléphone » (rien ne bouge, la batterie se repose).
   if (started && phonePortrait()) { clock.getDelta(); return; }
@@ -9829,7 +9888,9 @@ function animate() {
     door.leaf.rotation.y = door.angle;
   }
   t += dt;
-  if (started) {
+  // (la fenêtre de phase, près de l'entrée : simulée seulement quand on est
+  // assez près pour la voir — au fond de la galerie elle coûtait pour rien)
+  if (started && level === 'hall' && camera.position.distanceToSquared(winMesh.position) < 22 * 22) {
     CH.disturb();
     CH.step(2);
     drawWindow();
@@ -10215,6 +10276,19 @@ try { localStorage.setItem('inga-boot-steps', String(bootSteps)); } catch { /* q
     while (TEX_PENDING.size && performance.now() - tw < 12000) await Promise.race([Promise.all([...TEX_PENDING]), wait(250)]);
     await nextFrame(); // (les rappels des textures ont marqué leurs matériaux)
   }
+  // Toutes les textures envoyées à la carte graphique MAINTENANT (par
+  // tranches) : sinon chacune partait au premier coup d'œil, en pleine
+  // marche — une photo d'œuvre de 3 000 px et ses cartes bloquaient 50 à
+  // 150 ms (à-coups quand une œuvre entrait dans le champ).
+  {
+    const texs = new Set();
+    scene.traverse((o) => { for (const m of [].concat(o.material || [])) if (m) for (const k in m) { const v = m[k]; if (v && v.isTexture && !v.isRenderTargetTexture && v.image) texs.add(v); } });
+    let tt = performance.now();
+    for (const t of texs) {
+      try { renderer.initTexture(t); } catch { /* au premier rendu */ }
+      if (performance.now() - tt > 40) { await nextFrame(); tt = performance.now(); }
+    }
+  }
   setLoad(0.72, 'Préparation de la lumière');
   // CHARGEMENT : la galerie s'éclaire avec la lumière du ciel (une carte
   // d'environnement plus petite que celle de la pièce neutre du départ). Si
@@ -10247,9 +10321,10 @@ try { localStorage.setItem('inga-boot-steps', String(bootSteps)); } catch { /* q
     // (sans vérification d'erreur : elle forcerait l'attente de chaque programme)
     if (!import.meta.env.DEV) renderer.debug.checkShaderErrors = false;
     const tc = performance.now();
+    unifyMaterialFlags(); // (avant la compilation : sinon les variantes se compilent en marchant)
     await renderer.compileAsync(scene, camera);
     if (import.meta.env.DEV) (window.__compileLog ||= []).push([Math.round(performance.now() - tc), 'compileAsync/tout']);
-  } else scene.traverseVisible((o) => { if (o.material) parts.push(o); });
+  } else { unifyMaterialFlags(); scene.traverseVisible((o) => { if (o.material) parts.push(o); }); }
   let t0 = performance.now();
   for (let i = 0; i < parts.length; i++) {
     const tc = performance.now();
