@@ -175,8 +175,10 @@ float btPores( vec2 p, float dens, float size ) {
 }
 `;
 const VERT_INJECT = [
-  ['#include <common>', '#include <common>\nvarying vec3 vBtWP; varying vec3 vBtWN;'],
-  ['#include <project_vertex>', 'vBtWP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\nvBtWN = normalize( mat3( modelMatrix ) * objectNormal );\n#include <project_vertex>'],
+  // aBtFace : rectangle de la face dans le plan du mur (min u, min v, max u,
+  // max v, en m) — posé par box() ; absent (0,0,0,1) = pas de limite connue.
+  ['#include <common>', '#include <common>\nvarying vec3 vBtWP; varying vec3 vBtWN; attribute vec4 aBtFace; varying vec4 vBtFace;'],
+  ['#include <project_vertex>', 'vBtWP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\nvBtWN = normalize( mat3( modelMatrix ) * objectNormal );\nvBtFace = aBtFace;\n#include <project_vertex>'],
 ];
 function hook(mat, key, uniforms, fragCommon, mapCode, normalCode, roughCode) {
   const prev = mat.onBeforeCompile;
@@ -420,12 +422,25 @@ vec2 btHoleVec( vec2 f, vec2 size ) {
   vec2 c = mix( size * 0.5, ins + k / max( n - 1.0, vec2( 1.0 ) ) * span, step( 1.5, n ) );
   return f - c;
 }
+// Un trou n'a de sens que tout entier dans une vraie face de mur : pas sur
+// les tablettes, margelles, poutres (faces de moins de 1,2 m), ni coupé par
+// le bord d'un mur ou d'une ouverture (marge de 12 cm autour du trou).
+varying vec4 vBtFace;
+float btHoleOK( vec2 c ) {
+  if ( vBtFace.z <= vBtFace.x ) return 1.0;
+  vec2 sz = vBtFace.zw - vBtFace.xy;
+  if ( min( sz.x, sz.y ) < 1.2 ) return 0.0;
+  vec2 m = vec2( uHoleR + 0.12 );
+  return step( vBtFace.x + m.x, c.x ) * step( c.x, vBtFace.z - m.x ) * step( vBtFace.y + m.y, c.y ) * step( c.y, vBtFace.w - m.y );
+}
 float btHoleDist( vec2 f, vec2 size ) { return length( btHoleVec( f, size ) ); }
+// Avec p (position dans le plan) : distance au trou, ou très loin s'il n'a pas lieu d'être.
+float btHoleDistP( vec2 p, vec2 f, vec2 size ) { vec2 hv = btHoleVec( f, size ); return btHoleOK( p - hv ) > 0.5 ? length( hv ) : 1e3; }
 float btJointDist( vec2 f, vec2 size ) { vec2 d = min( f, size - f ); return min( d.x, d.y ); }
 // Relief : creux du joint et cône peu profond du trou de banche.
 float btHeight( vec2 p ) {
   vec2 f, size, id; btCell( p, f, size, id );
-  float h = -uHoleDepth * ( 1.0 - smoothstep( uHoleR * 0.35, uHoleR, btHoleDist( f, size ) ) );
+  float h = -uHoleDepth * ( 1.0 - smoothstep( uHoleR * 0.35, uHoleR, btHoleDistP( p, f, size ) ) );
   h -= 0.5 * ( 1.0 - smoothstep( uJoint * 0.5, uJoint * 0.5 + 0.002, btJointDist( f, size ) ) );
   return h;
 }
@@ -449,14 +464,14 @@ export function installPanels(mat, key = 'wall') {
 #endif
   diffuseColor.rgb *= 1.0 - uJointDark * ( 1.0 - smoothstep( uJoint * 0.5, uJoint * 0.5 + 0.002, jd ) );
   // Trou de banche : fond gris un peu plus sombre (le relief fait le croissant).
-  diffuseColor.rgb *= 1.0 - 0.22 * ( 1.0 - smoothstep( uHoleR * 0.6, uHoleR, btHoleDist( f, size ) ) );
+  diffuseColor.rgb *= 1.0 - 0.22 * ( 1.0 - smoothstep( uHoleR * 0.6, uHoleR, btHoleDistP( p, f, size ) ) );
 #if BT_Q > 0 && NUM_DIR_LIGHTS > 0
   // Micro-ombre : le bord du trou côté soleil projette un croissant sur le
   // fond. Un point du fond est à l'ombre si, en remontant vers le soleil
   // sur la profondeur du trou, on sort du trou (on heurte sa paroi).
   {
     vec2 hv = btHoleVec( f, size );
-    if ( length( hv ) < uHoleR ) {
+    if ( length( hv ) < uHoleR && btHoleOK( p - hv ) > 0.5 ) {
       vec3 Lw = normalize( ( vec4( directionalLights[ 0 ].direction, 0.0 ) * viewMatrix ).xyz );
       float ln = dot( Lw, normalize( vBtWN ) );
       vec2 lp = vec2( dot( Lw, U ), dot( Lw, V ) );

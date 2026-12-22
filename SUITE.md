@@ -305,6 +305,39 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
 
+### Session du 22 décembre 2026 (soir) — mousse, murs, fumée vivante, dehors
+- **Mousse** : la lisière côté mur (ouest, à droite en entrant) fait
+  maintenant des langues et des baies comme côté allée (`loungeWestX`, sans
+  approcher des dalles). Plus d'escalier au bord : hors de la mousse, la
+  nappe plonge en continu avec la distance signée à la lisière
+  (`loungeSD`), le bord est donc interpolé entre les sommets. Même chose
+  pour les îlots de mousse des salles (forme plus organique). Mousse des
+  rochers (`addMossCap`) : grain continu au lieu d'un bruit en cases (les
+  « petits rectangles »).
+- **Trous de banche** : box() pose sur chaque face son rectangle
+  (`aBtFace`) ; un trou n'est dessiné que tout entier dans une face d'au
+  moins 1,2 m, à 12 cm des bords (plus de trous coupés par un angle ou une
+  ouverture, ni sur les tablettes, margelles, poutres, lèvres).
+- **La fumée réagit au visiteur** (comme le corps du domaine FUMÉE, mais
+  sans simulation) : `SMOKE.body(pieds, dt)` à chaque image ; dans chaque
+  boîte, la fumée s'écarte autour des jambes (creux + bourrelet), est
+  entraînée dans le sens de la marche, et 6 tourbillons alternés restent
+  dans le sillage (~2 s).
+- **Tous les ruisseaux sont praticables** : canaux du hall (−0,56 m),
+  ruisseau des couloirs (−0,44 m), rigoles des salles (−0,47 m), bassins,
+  ruisseau de l'entrée ; on en ressort par la règle du pas (0,78 m depuis
+  l'eau).
+- **Dehors (MOYEN / LÉGER)** : le panorama lointain n'était refait qu'à
+  ~3 i/s → chutes de fumée saccadées et îles proches qui sautaient en
+  marchant. Les chutes (`userData.farLive`) et les îles à moins de 110 m
+  (téléphone) / 170 m (ordinateur) sont maintenant dessinées en direct.
+- **Mesuré, PAS corrigé** : le hall lui-même est lourd en MOYEN (≈ 900–1100
+  appels de dessin, 2,4–3,3 M triangles, surtout des milliers de feuilles
+  en instances — plantes suspendues, végétation) ; ~20 i/s dans le
+  navigateur de test en regardant la galerie depuis la terrasse, déjà le
+  cas avant cette session. Chantier d'optimisation à faire (LOD / culling
+  des feuilles, fusion des petits objets).
+
 ## À FAIRE — bugs connus et améliorations (note du 21 décembre 2026, fin de session)
 
 ### Bugs à corriger
@@ -338,10 +371,11 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - **Dalles devant les œuvres** : propositions faites, à choisir — lumière qui
   respire, dalle qui s'enfonce sous le pas, numéro gravé, lumière à la
   couleur de l'œuvre, chemin de dalles entre les œuvres, dalle de mousse.
-- **Fumée** : reprendre davantage le domaine FUMÉE (smoke3d.js, simulation
-  GPU) en qualité ÉLEVÉ sur ordinateur — fumée qui réagit au passage du
-  visiteur, qui coule le long des murs ; garder la version légère sur
-  téléphone.
+- **Fumée** : (la réaction au passage du visiteur est faite, 22 décembre)
+  reprendre davantage le domaine FUMÉE (smoke3d.js, simulation GPU) en
+  qualité ÉLEVÉ sur ordinateur — fumée qui coule le long des murs ; garder
+  la version légère sur téléphone.
+- **Fluidité du hall** (MOYEN) : voir la mesure du 22 décembre au-dessus.
 - **Lumière** : régler finement à l'œil sur le vrai matériel (soleil ×0,48,
   spots de jour / soir), éventuellement une lumière de jour un peu plus
   présente sur les toiles du mur à l'ombre.

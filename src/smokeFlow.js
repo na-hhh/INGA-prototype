@@ -76,6 +76,10 @@ const volFrag = (steps, column) => `
   uniform sampler3D uN; uniform float uT, uDens, uLum;
   uniform vec3 uMin, uMax; uniform vec2 uFlow; uniform vec3 uSwirl; // (centre x, centre z, vitesse angulaire)
   uniform vec3 uCol;
+  // Le visiteur (comme le corps du domaine FUMÉE) : pieds (x, y, z) et
+  // vitesse (x, z), intensité ; et son sillage : 6 tourbillons laissés en
+  // marchant (x, z, force, angle de rotation, qui décroît avec l'âge).
+  uniform vec4 uBody; uniform vec2 uBodyV; uniform vec4 uWk[6];
   varying vec3 vWP;
   float h12(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   void main() {
@@ -108,10 +112,32 @@ const volFrag = (steps, column) => `
       // courant : rotation rigide (piscine) ou translation (ruisseau)
       if (uSwirl.z != 0.0) { vec2 r = p.xz - uSwirl.xy; float an = -uSwirl.z * uT; q.xz = uSwirl.xy + mat2(cos(an), -sin(an), sin(an), cos(an)) * r; }
       else q.xz -= uFlow * uT;
+      // Le visiteur dans la fumée : elle s'écarte autour des jambes (un creux
+      // qui remonte en bourrelet sur les bords), est entraînée dans le sens
+      // de la marche, et tourne en tourbillons alternés dans le sillage, qui
+      // se referment en deux ou trois secondes.
+      float carve = 0.0, lift = 0.0;
+      if (uBody.w > 0.0) {
+        float legs = smoothstep(uBody.y - 0.2, uBody.y + 0.02, p.y);
+        vec2 r = p.xz - uBody.xz; float r2 = dot(r, r);
+        float rl = sqrt(r2), g = (1.0 - smoothstep(0.22, 0.62, rl)) * uBody.w * legs;
+        q.xz -= uBodyV * 0.45 * exp(-r2 / 0.5) * legs;
+        q.xz -= r * 0.8 * g;
+        carve = g;
+        lift = smoothstep(0.3, 0.6, rl) * (1.0 - smoothstep(0.6, 1.1, rl)) * uBody.w * legs;
+        for (int k = 0; k < 6; k++) {
+          vec4 w = uWk[k];
+          vec2 rr = p.xz - w.xy; float e = exp(-dot(rr, rr) / 0.4) * w.z * legs;
+          float an = w.w * e, c = cos(an), sn = sin(an);
+          q.xz += mat2(c, -sn, sn, c) * rr - rr;
+          carve = max(carve, e * 0.85);
+          lift = max(lift, e * 0.6);
+        }
+      }
       vec3 qn = q * vec3(0.55, 0.9, 0.55) + vec3(0.0, -uT * 0.035, 0.0);
       float n = texture(uN, qn).r * 0.62 + texture(uN, qn * 2.3 + vec3(0.31, -uT * 0.05, 0.17)).r * 0.38;
       // lourde : pleine au fond, déchirée en surface
-      d = smoothstep(0.42, 0.72, n + (0.5 - h) * 0.75);
+      d = smoothstep(0.42, 0.72, n + (0.5 - h + 0.6 * lift) * 0.75) * (1.0 - carve);
       // (pas de fondu aux bords : là où deux boîtes se touchent — entrée et
       // canal, angles, T des salles — il laissait une bande transparente)
       `}
@@ -246,6 +272,33 @@ export function createSmokeFlow({ time, layers = 4, steps = 12 }) {
   const fallUv = (U) => { const a = new Float32Array(U.count * 2); for (let i = 0; i < U.count; i++) { a[i * 2] = U.getX(i); a[i * 2 + 1] = U.getY(i); } return new THREE.BufferAttribute(a, 2); };
   // Boîte de fumée [x0,x1] × [y0,y1] × [z0,z1] (monde, alignée sur les axes).
   const lum = { value: 1 };
+  // ---- Le visiteur et son sillage (partagés par toutes les boîtes) ----
+  const bodyU = { value: new THREE.Vector4(0, -99, 0, 0) }, bodyVU = { value: new THREE.Vector2() };
+  const wakeU = { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 0, 0)) };
+  const wake = Array.from({ length: 6 }, () => ({ x: 0, z: 0, k: 0, age: 9, spin: 1 }));
+  const last = new THREE.Vector3(), lastDrop = new THREE.Vector3(), vel = new THREE.Vector2();
+  let has = false, flip = 1;
+  // feet : position des pieds (monde) ; on = le visiteur marche (pas en vol libre).
+  function body(feet, dt, on = true) {
+    if (!has || feet.distanceToSquared(last) > 4) { last.copy(feet); lastDrop.copy(feet); has = true; vel.set(0, 0); }
+    const idt = 1 / Math.max(dt, 1e-3), a = 1 - Math.exp(-dt * 8);
+    vel.x += ((feet.x - last.x) * idt - vel.x) * a; vel.y += ((feet.z - last.z) * idt - vel.y) * a;
+    last.copy(feet);
+    const sp = vel.length();
+    bodyU.value.set(feet.x, feet.y, feet.z, on ? 1 : 0); bodyVU.value.copy(vel);
+    // un tourbillon tous les 35 cm, de sens alterné (allée de von Kármán)
+    if (on && Math.hypot(feet.x - lastDrop.x, feet.z - lastDrop.z) > 0.35) {
+      const w = wake.reduce((o, c) => (c.age > o.age ? c : o));
+      w.x = feet.x - vel.x * 0.12; w.z = feet.z - vel.y * 0.12; w.k = Math.min(1, sp / 1.4); w.age = 0; w.spin = (flip = -flip);
+      lastDrop.copy(feet);
+    }
+    for (let i = 0; i < 6; i++) {
+      const w = wake[i]; w.age += dt;
+      const k = w.k * Math.exp(-w.age / 2.0);
+      // l'angle monte vite puis se fige : la fumée tourne, ralentit et se referme
+      wakeU.value[i].set(w.x, w.z, k < 0.01 ? 0 : k, w.spin * 3.0 * (1 - Math.exp(-w.age * 2.5)));
+    }
+  }
   const volMat = (o, column) => {
     const m = new THREE.ShaderMaterial({
       uniforms: {
@@ -253,6 +306,7 @@ export function createSmokeFlow({ time, layers = 4, steps = 12 }) {
         uMin: { value: new THREE.Vector3(o.x0, o.y0, o.z0) }, uMax: { value: new THREE.Vector3(o.x1, o.y1, o.z1) },
         uFlow: { value: new THREE.Vector2(...(o.flow || [0, 0])) }, uSwirl: { value: new THREE.Vector3(...(o.swirl || [0, 0, 0])) },
         uCol: { value: new THREE.Color(SMOKE_COLOR) },
+        uBody: bodyU, uBodyV: bodyVU, uWk: wakeU,
       },
       vertexShader: VOL_VERT, fragmentShader: volFrag(steps, column),
       transparent: true, depthWrite: false, side: THREE.FrontSide, premultipliedAlpha: true, fog: false,
@@ -271,5 +325,5 @@ export function createSmokeFlow({ time, layers = 4, steps = 12 }) {
     m.renderOrder = 2;
     return m;
   }
-  return { sheet, spillFall, ceilingFall, layerMat, volume, column, lum };
+  return { sheet, spillFall, ceilingFall, layerMat, volume, column, lum, body };
 }

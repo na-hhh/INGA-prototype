@@ -1625,7 +1625,8 @@ const causticUniforms = { uCausticTime: { value: 0 } };
 // (smokeFlow.js) : une fumée lourde qui coule avec le courant.
 const SMOKE_STREAMS = true;
 const SMOKE = createSmokeFlow({ time: causticUniforms.uCausticTime, steps: isCoarse ? 8 : QUALITY === 'high' ? 16 : 12 });
-const SMOKE_V = 0.45; // vitesse du courant (m/s)
+const SMOKE_V = 0.45;
+const _smokeFeet = new THREE.Vector3(); // vitesse du courant (m/s)
 function addCaustics(mat, strength = 0.45) {
   if (SMOKE_STREAMS) return mat; // plus d'eau : plus de reflets dansants
   const prev = mat.onBeforeCompile;
@@ -1806,7 +1807,14 @@ function worldUVs(geo, w, h, d) {
   return geo;
 }
 function box(w, h, d, x, y, z, mat = concrete, shadow = true) {
-  const m = new THREE.Mesh(worldUVs(new THREE.BoxGeometry(w, h, d), w, h, d), mat);
+  const geo = worldUVs(new THREE.BoxGeometry(w, h, d), w, h, d);
+  // Rectangle de chaque face dans le plan du mur (voir aBtFace dans beton.js) :
+  // faces ±x → (z, y), ±y → (x, z), ±z → (x, y).
+  const rx = [z - d / 2, y - h / 2, z + d / 2, y + h / 2], ry = [x - w / 2, z - d / 2, x + w / 2, z + d / 2], rz = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+  const fr = [rx, rx, ry, ry, rz, rz], bf = new Float32Array(24 * 4);
+  for (let i = 0; i < 24; i++) bf.set(fr[i >> 2], i * 4);
+  geo.setAttribute('aBtFace', new THREE.BufferAttribute(bf, 4));
+  const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   m.castShadow = shadow;
   m.receiveShadow = true;
@@ -1842,7 +1850,8 @@ function addMossCap(mat) {
         '#include <roughnessmap_fragment>',
         '{ float up = smoothstep( 0.3, 0.85, normalize( vMcN ).y );',
         '  float nn = 0.5 + 0.5 * sin( vMcP.x * 3.1 + sin( vMcP.z * 2.3 ) * 1.7 ) * sin( vMcP.z * 2.7 + vMcP.y * 1.3 );',
-        '  float sp = fract( sin( dot( floor( vMcP.xz * 22.0 + vMcP.y * 9.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );',
+        // (grain doux et continu : l'ancien bruit en cases donnait des petits rectangles)
+        '  float sp = 0.5 + 0.25 * sin( vMcP.x * 41.0 + sin( vMcP.z * 37.0 + vMcP.y * 11.0 ) * 2.0 ) + 0.25 * sin( vMcP.z * 53.0 + sin( vMcP.x * 29.0 ) * 1.6 );',
         '  float m = up * smoothstep( 0.22, 0.55, nn ) * ( 0.75 + 0.25 * sp );',
         '  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.19, 0.29, 0.08 ) * ( 0.8 + 0.4 * sp ), m * 0.85 );',
         '  roughnessFactor = mix( roughnessFactor, 1.0, m ); }',
@@ -2678,8 +2687,17 @@ function loungeEdgeX(z) {
   const t = Math.min(1, Math.max(0, (a - 0.3) / 0.36));
   return -3.9 + 3.0 * t * t * (3 - 2 * t) + 0.25 * (b - 0.5);
 }
-function loungeFade(x, z) {
-  const dW = x - (LOUNGE.x0 + 0.5 * Math.max(0, rockFbm(z * 0.27 + 61, 5.1) - 0.3));
+// La lisière ouest (côté mur, à droite en entrant) : mêmes grandes langues
+// et baies que la lisière est (jusqu'à ~2,4 m de recul), sans jamais
+// s'approcher des dalles des œuvres (x0 reste la limite côté mur).
+function loungeWestX(z) {
+  const a = rockFbm(z * 0.23 + 61, 5.1), b = rockFbm(z * 0.8 + 3, 8.2);
+  const t = Math.min(1, Math.max(0, (a - 0.32) / 0.34));
+  return LOUNGE.x0 + 0.15 + 2.4 * t * t * (3 - 2 * t) + 0.25 * (b - 0.5);
+}
+// Distance signée à la lisière (m) : > 0 dans la mousse, < 0 dehors.
+function loungeSD(x, z) {
+  const dW = x - loungeWestX(z);
   const dE = loungeEdgeX(z) - x;
   const dS = z - (LOUNGE.z0 + 0.8 * Math.max(0, rockFbm(x * 0.35 + 22, 9) - 0.3));
   const dN = LOUNGE.z1 - 0.6 * Math.max(0, rockFbm(x * 0.35 + 6, 7) - 0.3) - z;
@@ -2689,7 +2707,10 @@ function loungeFade(x, z) {
   // lip and starts again on the terrace, beyond the glass.
   const dC = Math.max((HALL.north - HALL.channel - 0.05) - z, z - (HALL.north + HALL.wallT + 0.08));
   const dX2 = Math.min(dX, dC);
-  const d = Math.min(dW, dE, dS, dN, dX2);
+  return [Math.min(dW, dE, dS, dN, dX2), dX2];
+}
+function loungeFade(x, z) {
+  const [d, dX2] = loungeSD(x, z);
   if (d <= 0) return 0;
   // Softer, rounder lip where the moss meets the middle stream.
   return Math.sin(Math.min(1, d / (d === dX2 ? 0.22 : 0.45)) * Math.PI / 2);
@@ -2989,9 +3010,11 @@ await bootYield();
       // under the gravel so no green shows through the tile joints.
       let y = ROCK_BASE_Y + h;
       if (h <= 0.002) {
-        const r = 0.16;
-        const nearEdge = hf(x + r, z) + hf(x - r, z) + hf(x, z + r) + hf(x, z - r) > 0;
-        y = nearEdge ? -0.055 : -0.3;
+        // Hors de la mousse : la nappe plonge en continu avec la distance à
+        // la lisière, si bien que la ligne où elle sort du sol est
+        // interpolée entre les sommets (un tracé lisse, plus d'escalier).
+        const sd = lounge ? loungeSD(x, z)[0] : -1;
+        y = Math.max(-0.3, ROCK_BASE_Y + Math.min(0, sd) * 0.6);
         // Under a canal: tuck the sheet below the canal bed; on the terrace, into the slab.
         if (Math.abs(z - CROSS.zc) < HALL.channel / 2 + 0.03 || (z > CHANNEL.iz1 - 0.1 && z < HALL.north + 0.1)) y = CANAL_BED_Y - 0.15;
         else if (z > HALL.north) y = -0.06;
@@ -5293,19 +5316,21 @@ function buildRoom(R, opt) {
     const step = LITE ? 0.14 : 0.08, nX = Math.ceil(rx * 2 / step), nZ = Math.ceil(rz * 2 / step);
     const fade = (x, z) => {
       const dx = (x - mx) / rx, dz = (z - mz) / rz, a = Math.atan2(dz, dx);
-      const edge = 0.78 + 0.22 * rockFbm(Math.cos(a) * 1.7 + mx, Math.sin(a) * 1.7 + mz);
-      let f = (edge - Math.pow(dx ** 4 + dz ** 4, 0.25)) / 0.18; // (un rectangle aux coins ronds : la forme de l'îlot)
+      // (un rectangle aux coins bien arrondis, au bord en langues et en baies)
+      const edge = 0.7 + 0.22 * rockFbm(Math.cos(a) * 1.7 + mx, Math.sin(a) * 1.7 + mz) + 0.08 * rockFbm(Math.cos(a) * 5 + mz, Math.sin(a) * 5 + mx);
+      let f = (edge - Math.pow(Math.abs(dx) ** 2.6 + Math.abs(dz) ** 2.6, 1 / 2.6)) / 0.18;
       for (const av of [R.pool, ...R.stream.channels, ...R.stream.bridges]) { const [a0, a1, b0, b1] = av; const ox = Math.max(a0 - x, 0, x - a1), oz = Math.max(b0 - z, 0, z - b1); f = Math.min(f, Math.hypot(ox, oz) / 0.18 - 0.3); }
       if (x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15) f = Math.min(f, 0);
-      return Math.min(1, f);
+      return f;
     };
-    const hAt = (x, z) => { const f = fade(x, z); if (f <= 0) return 0; const t = rockFbm(x * 0.8 + 3, z * 0.8); return (0.03 + 0.09 * t * t + 0.03 * (rockFbm(x * 2.2, z * 2.2 + 9) - 0.5) + 0.01 * (rockFbm(x * 7, z * 7) - 0.5)) * Math.sin(Math.min(1, f) * Math.PI / 2); };
+    const hAt = (x, z) => { const f = Math.min(1, fade(x, z)); if (f <= 0) return 0; const t = rockFbm(x * 0.8 + 3, z * 0.8); return (0.03 + 0.09 * t * t + 0.03 * (rockFbm(x * 2.2, z * 2.2 + 9) - 0.5) + 0.01 * (rockFbm(x * 7, z * 7) - 0.5)) * Math.sin(Math.min(1, f) * Math.PI / 2); };
     R.mossH = hAt;
     const pos = [], col = [], uv = [], idx = [], inside = [], c = new THREE.Color(), deep = new THREE.Color(1.35, 0.82, 0.48), bright = new THREE.Color(2.2, 1.3, 0.75);
     for (let j = 0; j <= nZ; j++) for (let i = 0; i <= nX; i++) {
-      const x = mx - rx + i * step, z = mz - rz + j * step, h = hAt(x, z);
-      inside.push(h > 0.004);
-      pos.push(x, h > 0.004 ? h - 0.012 : -0.06, z); uv.push(x * 0.85, z * 0.85);
+      const x = mx - rx + i * step, z = mz - rz + j * step, h = hAt(x, z), fr = fade(x, z);
+      // (dehors, la nappe plonge en continu : lisière lisse, pas en escalier)
+      inside.push(fr > -0.5);
+      pos.push(x, fr > 0 ? h - 0.012 : Math.max(-0.06, -0.012 + fr * 0.18 * 0.5), z); uv.push(x * 0.85, z * 0.85);
       c.copy(deep).lerp(bright, rockFbm(x * 0.9, z * 0.9 + 17)).multiplyScalar(3.6 * (0.85 + 0.6 * Math.min(0.15, h)));
       col.push(c.r, c.g, c.b);
     }
@@ -6819,13 +6844,33 @@ const farView = (() => {
   function tag() {
     const keep = new Set();
     for (const it of isles.items.values()) if (it.P.kind === 'gallery') { keep.add(it.group); for (const lid of isles.linksOf(it.def.id)) { const l = isles.links.get(lid); if (l) keep.add(l.group); } }
-    const far = (o) => o.traverse((x) => x.layers.set(FAR_LAYER));
+    // (les chutes de fumée restent en direct : animées à chaque image)
+    const far = (o) => o.traverse((x) => x.layers.set(x.userData.farLive ? 0 : FAR_LAYER));
     for (const c of isles.root.children) if (!keep.has(c)) far(c);
+    liveSet.clear();
     far(sky);
     if (islandFog.mesh) far(islandFog.mesh);
     // Les lumières éclairent aussi le panorama (mêmes programmes qu'avant).
     scene.traverse((x) => { if (x.isLight) x.layers.enable(FAR_LAYER); });
     tagged = isles.root.children.length + (islandFog.mesh ? 1 : 0);
+  }
+  // Les îles proches du visiteur sont dessinées en vrai : dans le panorama,
+  // refait par morceaux, elles sautaient quand on marche (la parallaxe d'une
+  // île à 50 m se voit) et leurs chutes s'animaient par à-coups.
+  const NEAR = isCoarse ? 110 : 170, liveSet = new Set(), _ip = new THREE.Vector3();
+  let nearTick = 0;
+  function liveNear() {
+    if (nearTick++ % 15) return;
+    for (const it of isles.items.values()) {
+      if (it.P.kind === 'gallery') continue;
+      it.group.getWorldPosition(_ip);
+      const r = it.def.radius || 20, near = _ip.distanceTo(camera.position) - r < NEAR;
+      // (avec une marge : pas d'aller-retour au bord de la zone)
+      const was = liveSet.has(it.group);
+      if (near === was || (!near && _ip.distanceTo(camera.position) - r < NEAR + 25)) continue;
+      if (near) { liveSet.add(it.group); it.group.traverse((x) => x.layers.set(0)); }
+      else { liveSet.delete(it.group); it.group.traverse((x) => x.layers.set(x.userData.farLive ? 0 : FAR_LAYER)); }
+    }
   }
   const render = (rt, i) => { renderer.setRenderTarget(rt, i); renderer.render(scene, faces[i]); };
   return {
@@ -6835,6 +6880,7 @@ const farView = (() => {
       camera.layers.enable(FAR_LAYER);
       if (!on) return null;
       if (isles.root.children.length + (islandFog.mesh ? 1 : 0) !== tagged) tag();
+      liveNear();
       const prevRT = renderer.getRenderTarget();
       if (!ready) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); for (let i = 0; i < 6; i++) render(front, i); ready = true; face = 0; }
       renderer.setRenderTarget(prevRT);
@@ -7141,10 +7187,14 @@ function hallGround(x, z) {
     if (r) {
       if (r.stream.bridges.some((b) => inRect(b, x, z))) return { y: 0.06, surface: 'stone' };
       if (inRect(r.pool, x, z, -0.06)) return { y: POOL_BED_Y + 0.04, surface: 'water' };
+      // les rigoles : on y descend (le lit à −0,47 m, la fumée aux genoux)
+      if (r.stream.channels.some((c) => inRect(c, x, z, -0.04))) return { y: -0.47, surface: 'water' };
       const h = r.mossH ? r.mossH(x, z) : 0; return h > 0.012 ? { y: h, surface: 'moss' } : { y: 0, surface: 'stone' };
     }
   }
   const ax = Math.abs(x);
+  // (le ruisseau du couloir, côté nord : son lit, sous la fumée)
+  if (z > CORR.z0 && z < CORR.z1 && ax > HALL.x && z > CORR.z1 - CORR.stream + 0.02) return { y: -0.44, surface: 'water' };
   if (z > CORR.z0 && z < CORR.z1 && ax > CHANNEL.ix1 - 0.1) return { y: ax <= HALL.x ? 0.07 : 0, surface: 'stone' };
   if (z <= HALL.doorZ - 0.6) return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
   // Bridge decks first: exactly where the concrete is, you stand on it.
@@ -7187,7 +7237,7 @@ function walkGround(x, z) {
 function canOccupy(x, z, free = false) {
   if (walkMode) return domainOccupy(x, z);
   if (!free && door.angle > 0.05 && Math.abs(z - HALL.north) < DOOR_LEAF_W + 0.5 && doorLeafDist(x, z) < 0.32) return false;
-  if (z > CORR.z0 + 0.3 && z < CORR.z1 - CORR.stream - 0.35 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + 0.8) return true;
+  if (z > CORR.z0 + 0.3 && z < CORR.z1 - 0.22 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + 0.8) return true;
   // Salle papier : tout l'intérieur, sauf les présentoirs.
   for (const r of ROOMS) if (x > r.X0 + 0.3 && x < r.X1 - 0.3 && z > r.Z0 + 0.3 && z < r.Z1 - 0.3) return free || r.stream.bridges.some((b) => inRect(b, x, z)) || !r.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
   if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + (z > -13.55 && z < -11.35 ? 1.35 : 0.85) && z > -14.4 && z < -10.4); // (banc, caillebotis et chaussons)
@@ -7200,7 +7250,7 @@ function canOccupy(x, z, free = false) {
   // L'eau des canaux ne se traverse plus : on passe par les ponts (devant
   // chaque œuvre, à l'entrée).
   const onFloor = ax <= HALL.x - 0.3 && z >= HALL.doorZ + 0.3 && z <= HALL.north - 0.1
-    && (free || hallGround(x, z).surface !== 'water')
+    // (on peut descendre dans tous les ruisseaux : la fumée s'y écarte)
     && (free || !HALL_OBSTACLES.some(([a0, a1, b0, b1, top]) => top === undefined && x > a0 && x < a1 && z > b0 && z < b1));
   // Through the open sliding door and out onto the balcony.
   const onDoor = door.angle > DOOR_OPEN_ANGLE * 0.35 && ax <= DOOR_HALF - 0.3 && z >= WALK.floorZMax - 0.2 && z <= BAL.z0 + 0.2
@@ -10026,6 +10076,8 @@ function animate() {
   else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
   entryMirror.step(camera.position);
   slippers.step(dt);
+  // la fumée réagit au visiteur (pieds, vitesse, sillage) — pas en vol libre
+  SMOKE.body(_smokeFeet.set(camera.position.x, camera.position.y - 1.58, camera.position.z), dt, started && !godMode && !editor.isOpen);
   if (started && camera.position.z > HALL.doorZ + 0.5 && document.querySelector('#ctrlnote')) ctrlNoteOff();
   tpBegin(dt);
   const viewed = viewBegin(dt);

@@ -1269,6 +1269,9 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
     mesh.position.set(x, y + 0.4, z);
     mesh.rotation.y = Math.atan2(Math.cos(angle), Math.sin(angle));
     mesh.renderOrder = 3;
+    // (toujours dessinée en direct, même quand l'île passe dans le panorama
+    // lointain : sinon elle ne s'anime qu'à ~3 images par seconde)
+    mesh.userData.farLive = true;
     group.add(mesh);
     // Du volume : des bouffées tournées vers le regard le long de la chute,
     // de plus en plus larges, et un nuage là où la fumée se défait.
@@ -1282,6 +1285,7 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
       sp.scale.set(ww, ww * 0.75, 1);
       sp.renderOrder = 3;
       sp.userData.mist = { base: sp.position.clone(), ph: f * 9, sp: 0.04 };
+      sp.userData.farLive = true;
       group.add(sp);
     }
   }
