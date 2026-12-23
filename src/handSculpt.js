@@ -69,7 +69,7 @@ function concreteMaps() {
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const u = x / N, w = y / N, k = (y * N + x) * 4;
     const m = 0.55 * vn(u, w, 4, 1) + 0.3 * vn(u, w, 11, 2) + 0.15 * vn(u, w, 37, 3), gr = vn(u, w, 96, 4), po = pores[y * N + x];
-    const v = 0.6 + 0.16 * (m - 0.5) + 0.06 * (gr - 0.5) - 0.22 * po;
+    const v = 0.8 + 0.14 * (m - 0.5) + 0.06 * (gr - 0.5) - 0.24 * po;
     d[k] = v * 196; d[k + 1] = v * 197; d[k + 2] = v * 199; d[k + 3] = 255;
     const h = 0.5 + 0.18 * (m - 0.5) + 0.1 * (gr - 0.5) - 0.45 * po;
     bd[k] = bd[k + 1] = bd[k + 2] = Math.max(0, Math.min(255, h * 255)); bd[k + 3] = 255;
@@ -82,7 +82,8 @@ function concreteMaps() {
 }
 export function concreteMaterial() {
   const { map, bump } = concreteMaps();
-  return new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 1.2, roughness: 0.9, metalness: 0, color: '#ffffff' });
+  // (un peu de lumière propre : lisibles même à l'ombre sous les toiles)
+  return new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 1.2, roughness: 0.9, metalness: 0, color: '#ffffff', emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.1 });
 }
 // UV triplanaires (axe dominant de la normale), en mètres × échelle
 function triplanarUV(geo, scale) {

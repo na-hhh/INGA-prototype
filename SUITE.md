@@ -305,6 +305,24 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
 
+### Session du 23 décembre 2026 (nuit) — mains de béton en vraie 3D
+- Les corps « photo » (silhouettes gonflées, puis profondeur Depth Anything)
+  ne plaisaient pas : REMPLACÉS par de vraies mains 3D sculptées en béton
+  (`src/handSculpt.js`). Modèle : « generic-hand » de WebXR (Meta, licence
+  MIT, `public/assets/galerie/mains/`). Ses articulations ne sont PAS
+  chaînées (toutes filles de l'armature) : cinématique maison (plier une
+  phalange fait tourner toutes les suivantes autour de sa charnière).
+  Pose → forme figée → affinée (féminine : −10 % largeur, −12 % épaisseur) →
+  coupe au poignet → subdivision de Loop (2 niveaux, 1 sur téléphone) →
+  avant-bras (fût ovale le long d'un chemin, courbé pour rentrer dans le mur).
+  Béton poreux généré (texture + relief), projection triplanaire.
+- `oeuvres.json` → `mains: [{ pose: 'grip' | 'lift', bord, t, dir }]` :
+  visage = deux mains qui agrippent les côtés ; gris-blanc = deux mains
+  debout qui portent le bas de la toile ; jaune-bleu = une main dessous.
+  Page de test locale (non versionnée) : `handtest.html` → `show(pose, opts, vue)`.
+- À savoir : à l'échelle des toiles (× 3,6), une main fait ~65 cm : elle doit
+  rester parallèle au mur (sinon elle plonge dedans) — d'où les poses.
+
 ### Session du 23 décembre 2026 (suite) — domaines retirés, salles fluides
 - DOMAINES RETIRÉS (Léandre, pour la fluidité) : ÎLES FLOTTANTES (l'atelier
   reste vide, rien construit au chargement) et PLANTES (plus de lien) ne sont
