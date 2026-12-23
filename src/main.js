@@ -5181,7 +5181,7 @@ function hangPainting(o) {
   let cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
   // (un corps sous la toile — jambes, robe — : la toile monte pour qu'il
   // s'arrête au sol)
-  if (o.corps) cy = Math.max(cy, h / 2 + Math.max(0, o.corps.v1 - 1) * h - 0.03);
+  if (o.corps) cy = Math.max(cy, h / 2 + Math.max(0, (o.corps.vb ?? o.corps.v1) - 1) * h + 0.15);
   mesh.position.set(x, cy, o.z);
   mesh.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
   scene.add(mesh);
@@ -5247,7 +5247,7 @@ await bootYield();
     // (au plus deux spots par œuvre : chaque lumière pèse sur tous les pixels de la scène)
     const n = p.w > 5.5 ? 2 : 1, seg = p.w / n;
     // (une œuvre tenue par un corps : le spot couvre la toile ET le corps)
-    const c = p.o.corps, top = p.mesh.position.y + p.h / 2, bot = p.mesh.position.y - p.h / 2 - (c ? Math.max(0, c.v1 - 1) * p.h : 0);
+    const c = p.o.corps, top = p.mesh.position.y + p.h / 2, bot = p.mesh.position.y - p.h / 2 - (c ? Math.max(0, (c.vb ?? c.v1) - 1) * p.h : 0);
     const cy = (top + bot) / 2, ext = top - bot, wide = c ? (c.u1 - c.u0) * p.w / n : seg;
     for (let i = 0; i < n; i++) spot(p.mesh.position.x, cy, p.mesh.position.z - p.w / 2 + seg * (i + 0.5), p.side, Math.max(wide, ext) * 0.6 + 0.25, ext > 3 ? 3.6 : 2.6, n > 1);
   }

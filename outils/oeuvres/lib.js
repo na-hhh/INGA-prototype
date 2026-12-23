@@ -359,5 +359,7 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
     out['corps-n' + sfx] = await A.save(name + '/corps-n' + sfx + '.jpg', aw, ah, (d) => { const hh = (i, j) => at(Hs, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0012 * at(PO, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0003 * f3(at(m3, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j)))); for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, gx = (hh(i + 1, j) - hh(i - 1, j)) * 0.5 * kk, gy = (hh(i, j + 1) - hh(i, j - 1)) * 0.5 * kk, l = Math.hypot(gx, gy, 1); d[k2 * 4] = (-gx / l * 0.5 + 0.5) * 255; d[k2 * 4 + 1] = (gy / l * 0.5 + 0.5) * 255; d[k2 * 4 + 2] = (1 / l * 0.5 + 0.5) * 255; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
   }
   const v1n = v0 + OH / pxu;
-  return { u0: +u0.toFixed(4), u1: +u1.toFixed(4), v0: +v0.toFixed(4), v1: +v1n.toFixed(4), hmax: +hmax.toFixed(4), ow, oh: OH, ...out };
+  let jmax = 0; for (let k2 = 0; k2 < N2; k2++) if (M2[k2] && !BH[k2]) jmax = Math.max(jmax, (k2 / ow) | 0);
+  const vb = v0 + (jmax + 1) / pxu; // le vrai bas de la sculpture
+  return { u0: +u0.toFixed(4), u1: +u1.toFixed(4), v0: +v0.toFixed(4), v1: +v1n.toFixed(4), vb: +vb.toFixed(4), hmax: +hmax.toFixed(4), ow, oh: OH, ...out };
 };
