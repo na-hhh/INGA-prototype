@@ -235,7 +235,7 @@ A.offsetFill = (id, x0, y0, x1, y1, dx, dy, feather = 36) => {
 // selon sa largeur (distance au bord → profil circulaire), un peu de détail
 // des plis en plus. Hauteur en unités de hauteur de toile / HS.
 A.HS = 0.12;
-A.body = async (name, q, handTest, { pxu = 1100 } = {}) => {
+A.body = async (name, q, handTest, { pxu = 1100, legs = 0 } = {}) => {
   const id = A.imgData(await A.load('/in/' + name + '.png')), { width: W, height: H, data } = id;
   // homographie u,v → photo
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
@@ -279,32 +279,65 @@ A.body = async (name, q, handTest, { pxu = 1100 } = {}) => {
   { const tmp = new Float32Array(n); for (let j = 0; j < oh; j++) { for (let i = 0; i < ow; i++) { let m = 0; for (let t = Math.max(0, i - rr); t <= Math.min(ow - 1, i + rr); t += 2) m = Math.max(m, D[j * ow + t]); tmp[j * ow + i] = m; } }
     for (let i = 0; i < ow; i++) for (let j = 0; j < oh; j++) { let m = 0; for (let t = Math.max(0, j - rr); t <= Math.min(oh - 1, j + rr); t += 2) m = Math.max(m, tmp[t * ow + i]); R0[j * ow + i] = m; } }
   const R = A.blur(R0, ow, oh, rr * 0.5);
-  const L = new Float32Array(n); for (let k = 0; k < n; k++) L[k] = (rgba[k * 4] * 0.3 + rgba[k * 4 + 1] * 0.59 + rgba[k * 4 + 2] * 0.11) / 255;
-  const Lb = A.blur(L, ow, oh, pxu * 0.006), Lbb = A.blur(L, ow, oh, pxu * 0.03);
-  const Hh = new Float32Array(n); let hmax = 0;
-  for (let k = 0; k < n; k++) {
-    if (!mk[k]) continue;
-    const r = Math.max(R[k], D[k], 1), dd = Math.min(D[k], r);
-    let hu = Math.sqrt(Math.max(0, dd * (2 * r - dd))) / pxu; // profil circulaire (unités de toile)
-    hu = 0.1 * Math.tanh(hu / 0.1);                            // les grands volumes (buste) restent sobres
-    hu += (Lb[k] - Lbb[k]) * 0.012 * Math.min(1, dd / (pxu * 0.01)); // plis, doigts
-    if (onCanvas[k]) hu += 0.03;                              // la main est DEVANT la toile
-    if (behind[k]) hu = Math.min(hu, 0.008); // (derrière la toile : reste plus mince qu'elle)
-    Hh[k] = Math.max(0, hu); hmax = Math.max(hmax, Hh[k]);
+
+  // ---- SCULPTURE : silhouette lissée, jambes sculptées sous le short ----
+  // (le bas de la photo coupe le short : on y ajoute deux jambes jusqu'au sol,
+  // proportions humaines — cuisse, genou, mollet, cheville, pied)
+  let OW = ow, OH = oh, M2 = mk;
+  if (legs > 0) {
+    // la dernière ligne où le short est vraiment là (la marge du bas est vide)
+    const runAt = (jj) => { let b = [0, 0], a1 = -1; for (let i = 0; i <= ow; i++) { const on = i < ow && mk[jj * ow + i]; if (on && a1 < 0) a1 = i; if (!on && a1 >= 0) { if (i - a1 > b[1] - b[0]) b = [a1, i]; a1 = -1; } } return b; };
+    let jb = oh - 1; while (jb > 0 && runAt(jb)[1] - runAt(jb)[0] < ow * 0.12) jb--;
+    const best = runAt(jb);
+    const gw = best[1] - best[0], gc = (best[0] + best[1]) / 2, lp = Math.round(legs * pxu);
+    OH = jb + lp + Math.round(0.01 * pxu); M2 = new Uint8Array(ow * OH); M2.set(mk.subarray(0, Math.min(mk.length, ow * OH)));
+    const W = (t) => t < 0.45 ? 0.43 - (0.43 - 0.27) * (t / 0.45) : t < 0.6 ? 0.27 + 0.03 * Math.sin((t - 0.45) / 0.15 * Math.PI / 2) : t < 0.92 ? 0.30 - (0.30 - 0.17) * ((t - 0.6) / 0.32) : 0.17 + 0.09 * Math.sin(Math.min(1, (t - 0.92) / 0.06) * Math.PI / 2);
+    for (const sd of [-1, 1]) for (let j = -Math.round(0.03 * pxu); j < lp; j++) {
+      const t = Math.max(0, j / lp), hw = W(t) * gw * 0.5 * 0.98, cx = gc + sd * gw * (0.235 - 0.05 * Math.sin(Math.min(1, t / 0.5) * Math.PI / 2));
+      const y = jb + j; if (y < 0 || y >= OH) continue;
+      for (let i = Math.max(0, Math.floor(cx - hw)); i <= Math.min(ow - 1, Math.ceil(cx + hw)); i++) M2[y * ow + i] = 1;
+    }
   }
-  const HS = A.HS, Hb = A.blur(Hh, ow, oh, 1.2);
-  for (let k = 0; k < n; k++) rgba[k * 4 + 3] = mk[k] ? 255 : 0;
-  // fichiers : couleur + alpha (webp), hauteur, normales — pleine et -m
+  // lissage de la silhouette (contours de sculpture, pas de pixels)
+  { const f = new Float32Array(ow * OH); for (let k2 = 0; k2 < ow * OH; k2++) f[k2] = M2[k2]; const b2 = A.blur(f, ow, OH, pxu * 0.004); for (let k2 = 0; k2 < ow * OH; k2++) M2[k2] = b2[k2] > 0.5 ? 1 : 0; }
+  const N2 = ow * OH, OC = new Uint8Array(N2), BH = new Uint8Array(N2);
+  for (let k2 = 0; k2 < n; k2++) { OC[k2] = onCanvas[k2]; BH[k2] = behind[k2]; }
+  // distance au bord + rayon local → profil circulaire (volume rond)
+  const D2 = new Float32Array(N2); for (let k2 = 0; k2 < N2; k2++) D2[k2] = M2[k2] ? 1e9 : 0;
+  for (let j = 0; j < OH; j++) for (let i = 0; i < ow; i++) { const k2 = j * ow + i; if (!D2[k2]) continue; let m = D2[k2]; if (i > 0) m = Math.min(m, D2[k2 - 1] + 1); if (j > 0) { m = Math.min(m, D2[k2 - ow] + 1); if (i > 0) m = Math.min(m, D2[k2 - ow - 1] + 1.414); if (i < ow - 1) m = Math.min(m, D2[k2 - ow + 1] + 1.414); } D2[k2] = (j === 0 || i === 0 || i === ow - 1) ? Math.min(m, 1) : m; }
+  for (let j = OH - 1; j >= 0; j--) for (let i = ow - 1; i >= 0; i--) { const k2 = j * ow + i; if (!D2[k2]) continue; let m = D2[k2]; if (i < ow - 1) m = Math.min(m, D2[k2 + 1] + 1); if (j < OH - 1) { m = Math.min(m, D2[k2 + ow] + 1); if (i < ow - 1) m = Math.min(m, D2[k2 + ow + 1] + 1.414); if (i > 0) m = Math.min(m, D2[k2 + ow - 1] + 1.414); } D2[k2] = m; }
+  const rr2 = Math.round(pxu * 0.05), T2 = new Float32Array(N2), R2 = new Float32Array(N2);
+  for (let j = 0; j < OH; j++) for (let i = 0; i < ow; i++) { let m = 0; for (let t = Math.max(0, i - rr2); t <= Math.min(ow - 1, i + rr2); t += 2) m = Math.max(m, D2[j * ow + t]); T2[j * ow + i] = m; }
+  for (let i = 0; i < ow; i++) for (let j = 0; j < OH; j++) { let m = 0; for (let t = Math.max(0, j - rr2); t <= Math.min(OH - 1, j + rr2); t += 2) m = Math.max(m, T2[t * ow + i]); R2[j * ow + i] = m; }
+  const RB = A.blur(R2, ow, OH, rr2 * 0.5), H2 = new Float32Array(N2); let hmax = 0;
+  for (let k2 = 0; k2 < N2; k2++) {
+    if (!M2[k2]) continue;
+    const r = Math.max(RB[k2], D2[k2], 1), dd = Math.min(D2[k2], r);
+    let hu = Math.sqrt(Math.max(0, dd * (2 * r - dd))) / pxu;
+    hu = 0.15 * Math.tanh(hu / 0.15);
+    if (OC[k2]) hu += 0.03;
+    if (BH[k2]) hu = Math.min(hu, 0.008);
+    H2[k2] = hu; hmax = Math.max(hmax, hu);
+  }
+  const HS = A.HS, Hs = A.blur(H2, ow, OH, pxu * 0.0025);
+  // béton : marbrures douces (comme le sol), granulats, pores (cavités)
+  let seed = 1234; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const n1 = new Float32Array(N2), n2 = new Float32Array(N2), PO = new Float32Array(N2);
+  for (let k2 = 0; k2 < N2; k2++) { n1[k2] = rnd(); n2[k2] = rnd(); }
+  const m1 = A.blur(n1, ow, OH, pxu * 0.05), m2 = A.blur(n2, ow, OH, pxu * 0.012), m3 = A.blur(n2, ow, OH, pxu * 0.0015);
+  const np = Math.round(N2 / (pxu * pxu) * 2600); // ≈ 2 600 pores par m² de toile
+  for (let t = 0; t < np; t++) { const x = rnd() * ow, y = rnd() * OH, r = (0.6 + rnd() * rnd() * 3.2) * pxu * 0.0011; for (let j = Math.floor(y - r - 1); j <= y + r + 1; j++) for (let i = Math.floor(x - r - 1); i <= x + r + 1; i++) { if (i < 0 || j < 0 || i >= ow || j >= OH) continue; const d0 = Math.hypot(i - x, j - y) / r; if (d0 < 1) PO[j * ow + i] = Math.max(PO[j * ow + i], Math.sqrt(1 - d0 * d0)); } }
+  const lo = (a) => { let mn = 1, mx = 0; for (let k2 = 0; k2 < N2; k2 += 7) { mn = Math.min(mn, a[k2]); mx = Math.max(mx, a[k2]); } return (v) => (v - mn) / (mx - mn || 1); };
+  const f1 = lo(m1), f2 = lo(m2), f3 = lo(m3);
   const out = {};
   for (const [sfx, sc] of [['', 1], ['-m', 0.5]]) {
-    const aw = Math.round(ow * sc), ah = Math.round(oh * sc);
-    const cv = new OffscreenCanvas(ow, oh); cv.getContext('2d').putImageData(new ImageData(rgba, ow, oh), 0, 0);
-    const c2 = new OffscreenCanvas(aw, ah), g2 = c2.getContext('2d'); g2.imageSmoothingQuality = 'high'; g2.drawImage(cv, 0, 0, aw, ah);
-    const bl = await c2.convertToBlob({ type: 'image/webp', quality: 0.88 }); await fetch('/?n=' + encodeURIComponent(name + '/corps' + sfx + '.webp'), { method: 'POST', body: bl }); out['corps' + sfx] = bl.size;
-    const hs = new Float32Array(aw * ah); for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) hs[j * aw + i] = Hb[Math.min(oh - 1, Math.floor(j / sc)) * ow + Math.min(ow - 1, Math.floor(i / sc))];
-    out['corps-h' + sfx] = await A.save(name + '/corps-h' + sfx + '.jpg', aw, ah, (dd) => { for (let k = 0; k < aw * ah; k++) { const v = Math.round(Math.min(1, hs[k] / HS) * 255); dd[k * 4] = dd[k * 4 + 1] = dd[k * 4 + 2] = v; dd[k * 4 + 3] = 255; } }, 'image/jpeg', 0.95);
-    const kk = pxu * sc; // pente : hauteur (unités) par pixel × pixels par unité
-    out['corps-n' + sfx] = await A.save(name + '/corps-n' + sfx + '.jpg', aw, ah, (dd) => { for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k = j * aw + i, gx = (hs[j * aw + Math.min(aw - 1, i + 1)] - hs[j * aw + Math.max(0, i - 1)]) * 0.5 * kk, gy = (hs[Math.min(ah - 1, j + 1) * aw + i] - hs[Math.max(0, j - 1) * aw + i]) * 0.5 * kk, l = Math.hypot(gx, gy, 1); dd[k * 4] = (-gx / l * 0.5 + 0.5) * 255; dd[k * 4 + 1] = (gy / l * 0.5 + 0.5) * 255; dd[k * 4 + 2] = (1 / l * 0.5 + 0.5) * 255; dd[k * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
+    const aw = Math.round(ow * sc), ah = Math.round(OH * sc), at = (arr, i, j) => arr[Math.min(OH - 1, Math.floor(j / sc)) * ow + Math.min(ow - 1, Math.floor(i / sc))];
+    out['corps-a' + sfx] = await A.save(name + '/corps-a' + sfx + '.jpg', aw, ah, (d) => { for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, v = at(M2, i, j) ? 255 : 0; d[k2 * 4] = d[k2 * 4 + 1] = d[k2 * 4 + 2] = v; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.95);
+    out['corps-h' + sfx] = await A.save(name + '/corps-h' + sfx + '.jpg', aw, ah, (d) => { for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, v = Math.round(Math.min(1, at(Hs, i, j) / (HS * 1.4)) * 255); d[k2 * 4] = d[k2 * 4 + 1] = d[k2 * 4 + 2] = v; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.95);
+    out['corps-c' + sfx] = await A.save(name + '/corps-c' + sfx + '.jpg', aw, ah, (d) => { for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i; const a = f1(at(m1, i, j)), b = f2(at(m2, i, j)), c = f3(at(m3, i, j)), po = at(PO, i, j); let v = 0.6 + 0.12 * (a - 0.5) + 0.07 * (b - 0.5) + 0.06 * (c - 0.5) - 0.32 * po; const wa = 0.01 * (a - 0.5); d[k2 * 4] = Math.max(0, Math.min(255, (v + wa) * 205)); d[k2 * 4 + 1] = Math.max(0, Math.min(255, v * 200)); d[k2 * 4 + 2] = Math.max(0, Math.min(255, (v - wa) * 190)); d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
+    const kk = pxu * sc;
+    out['corps-n' + sfx] = await A.save(name + '/corps-n' + sfx + '.jpg', aw, ah, (d) => { const hh = (i, j) => at(Hs, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0012 * at(PO, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0003 * f3(at(m3, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j)))); for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, gx = (hh(i + 1, j) - hh(i - 1, j)) * 0.5 * kk, gy = (hh(i, j + 1) - hh(i, j - 1)) * 0.5 * kk, l = Math.hypot(gx, gy, 1); d[k2 * 4] = (-gx / l * 0.5 + 0.5) * 255; d[k2 * 4 + 1] = (gy / l * 0.5 + 0.5) * 255; d[k2 * 4 + 2] = (1 / l * 0.5 + 0.5) * 255; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
   }
-  return { u0: +u0.toFixed(4), u1: +u1.toFixed(4), v0: +v0.toFixed(4), v1: +v1.toFixed(4), hmax: +hmax.toFixed(4), ow, oh, ...out };
+  const v1n = v0 + OH / pxu;
+  return { u0: +u0.toFixed(4), u1: +u1.toFixed(4), v0: +v0.toFixed(4), v1: +v1n.toFixed(4), hmax: +hmax.toFixed(4), ow, oh: OH, ...out };
 };

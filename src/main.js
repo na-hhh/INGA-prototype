@@ -736,7 +736,7 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
 {
   const B = import.meta.env.BASE_URL + 'assets/';
   const urls = [];
-  for (const o of oeuvresData.oeuvres || []) for (const f of [...(isCoarse ? ['couleur-m', 'relief-m', 'hauteur-m'] : QUALITY === 'low' ? ['couleur', 'relief-m', 'hauteur-m'] : ['couleur', 'relief', 'hauteur']), ...(o.corps ? (isCoarse || QUALITY === 'low' ? ['corps-h-m', 'corps-n-m'] : ['corps-h', 'corps-n']) : [])]) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const o of oeuvresData.oeuvres || []) for (const f of [...(isCoarse ? ['couleur-m', 'relief-m', 'hauteur-m'] : QUALITY === 'low' ? ['couleur', 'relief-m', 'hauteur-m'] : ['couleur', 'relief', 'hauteur']), ...(o.corps ? (isCoarse || QUALITY === 'low' ? ['corps-h-m', 'corps-n-m', 'corps-a-m', 'corps-c-m'] : ['corps-h', 'corps-n', 'corps-a', 'corps-c']) : [])]) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
   for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
   for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
@@ -5098,24 +5098,25 @@ function artSurface(mat, w, h, d) {
   return lod;
 }
 // ---- Les corps qui tiennent les toiles (Léandre) ----
-// Les mains, le buste, les jambes des photos sortent du mur, là où ils sont
-// sur la photo, et tiennent la toile. En 3D : la silhouette découpée est
-// « gonflée » (chaque partie prend un volume arrondi selon sa largeur —
-// outils/oeuvres, A.body) ; ici une surface maillée collée au mur, soulevée
-// par cette hauteur (HS = 12 % de la hauteur de la toile au maximum), la
-// photo pour peau ; la main posée sur la toile passe devant elle.
-const BODY_HS = 0.12, BODY_VOL = 1.6; // (corps plus présents : volume × 1,6)
+// Les mains, bras, buste des photos, refaits EN BÉTON et en volume : la
+// silhouette exacte de la photo (corps-a), sculptée en profil rond selon la
+// largeur de chaque partie (corps-h, outils/oeuvres A.body), la matière un
+// béton coulé poreux — marbrures douces comme le sol, granulats, cavités
+// (corps-c, corps-n). Ils sortent du mur, là où ils sont sur la photo, et
+// tiennent la toile ; la main posée sur la toile passe devant elle.
+const BODY_HS = 0.12 * 1.4;
 function bodySurface(o, w, h, d, lite) {
   const c = o.corps, base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/', sfx = lite ? '-m' : '';
   const bw = (c.u1 - c.u0) * w, bh = (c.v1 - c.v0) * h;
-  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0, alphaTest: 0.5 });
+  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92, metalness: 0, alphaTest: 0.5, emissive: '#2a2824' });
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaTest: 0.5 });
   // (?v= : une version d'adresse — un « introuvable » mis en cache par Cloudflare
   // avant la mise en ligne cachait les corps)
-  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=2', (t) => { cb(t); done(); }, undefined, done)));
-  ld('corps' + sfx + '.webp', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; depth.map = t; mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = 0.3; mat.needsUpdate = depth.needsUpdate = true; }); // (un peu de lumière propre : lisible même à l'ombre du mur)
-  ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * BODY_VOL * h; m.needsUpdate = true; } });
-  ld('corps-n' + sfx + '.jpg', (t) => { mat.normalMap = t; mat.normalScale.set(1.15, 1.15); mat.needsUpdate = true; });
+  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=3', (t) => { cb(t); done(); }, undefined, done)));
+  ld('corps-c' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.needsUpdate = true; });
+  ld('corps-a' + sfx + '.jpg', (t) => { mat.alphaMap = t; depth.alphaMap = t; mat.needsUpdate = depth.needsUpdate = true; });
+  ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * h; m.needsUpdate = true; } });
+  ld('corps-n' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(1, 1); mat.needsUpdate = true; });
   const lod = new THREE.LOD();
   const seg = Math.round(ART_SEG * 1.1);
   const near = new THREE.Mesh(artGeo(bw, bh, seg), mat), mid = new THREE.Mesh(artGeo(bw, bh, Math.round(seg * 0.5)), mat), far = new THREE.Mesh(artGeo(bw, bh, 64), mat);
