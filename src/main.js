@@ -128,7 +128,7 @@ const LITE = QUALITY !== 'high';
 const Q = {
   low:    { minScale: 0.5,  maxScale: 1.6,  shadowMap: 1024, softShadows: false, bloom: false, smaa: false, shadowEvery: 3 },
   medium: { minScale: 0.6,  maxScale: 1.0,  shadowMap: 2048, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
-  high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
+  high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 3 },
 }[QUALITY];
 // Mode secours : rendu logiciel détecté, ou machine trop lente même en LÉGER
 // (retenu par calibrate) — petite résolution, ombres espacées.
@@ -154,7 +154,7 @@ else if (isCoarse) { Q.minScale = 0.8; Q.maxScale = 2.0; }
 // MOYEN et ÉLEVÉ seulement ; LÉGER garde le filtrage PCF, plus rapide.
 // Réglage : PCSS_SOFT ci-dessous (taille apparente du soleil).
 if (QUALITY !== 'low') {
-  const N = 12; // (20 en ÉLEVÉ : programmes bien plus longs à compiler, pour un gain à peine visible)
+  const N = QUALITY === 'high' ? 12 : 8; // (MOYEN : 8 — un tiers de lectures en moins par pixel ; 20 en ÉLEVÉ : programmes bien plus longs à compiler, pour un gain à peine visible)
   const pcss = `
   #define PCSS_N ${N}
   #define PCSS_DEPTH_M 99.0      // far - near de la caméra d'ombre (m)
@@ -880,7 +880,7 @@ if (!LITE) {
     groundReflector: null,
     selects: ssrSelects,
   });
-  ssrPass.maxDistance = 14;
+  ssrPass.maxDistance = 10;
   ssrPass.thickness = 0.02;
   ssrPass.opacity = 0.12; // réglé ensuite par le domaine BÉTON (reflets du sol)
   // Reflets calculés à demi-résolution (4× moins de pixels, 2× moins de pas
@@ -888,7 +888,9 @@ if (!LITE) {
   // et le béton est mat, la différence ne se voit pas ; le coût passe de
   // ~5-12 ms à ~1-3 ms en ÉLEVÉ.
   for (const rt of [ssrPass.ssrRenderTarget, ssrPass.blurRenderTarget, ssrPass.blurRenderTarget2]) rt.texture.minFilter = rt.texture.magFilter = THREE.LinearFilter;
-  if (!(import.meta.env.DEV && new URLSearchParams(location.search).has('nohalfssr'))) ssrPass.resolutionScale = 0.5;
+  // (35 % de la résolution : les reflets du sol, flous et atténués, n'ont pas
+  // besoin de plus — ils coûtaient plus que tout le reste de l'image)
+  if (!(import.meta.env.DEV && new URLSearchParams(location.search).has('nohalfssr'))) ssrPass.resolutionScale = 0.35;
   // SSRPass alloue un tampon de profondeur 16 bits ; avec near = 8 cm il ne
   // résout plus que ~8 cm à 20 m et ~50 cm à 50 m : toute la scène (rendue
   // dans cette cible), les reflets et le brouillard qui relisent la
@@ -960,7 +962,7 @@ if (!LITE) {
       // Rayon plafonné à SSR_MAX_PX pixels (de la demi-résolution) : au-delà,
       // reflets rasants et lointains, presque effacés par l'atténuation.
       const stepA = 'for(float i=0.;i<float(MAX_STEP);i++){', stepB = 'minThickness*=3.;';
-      m.defines.SSR_MAX_PX = '400.';
+      m.defines.SSR_MAX_PX = '220.';
       if (fs.includes(stepA) && fs.includes(stepB)) fs = fs.replace(stepA, 'for(float i=0.;i<min(float(MAX_STEP), SSR_MAX_PX);i+=2.){').replace(stepB, 'minThickness*=6.;');
       m.fragmentShader = fs;
       m.uniforms.uUpView = { value: new THREE.Vector3(0, 1, 0) };
@@ -6739,7 +6741,7 @@ function worldStep(dt) {
   birds.update(t, Math.min(1, skyLook.day * 1.4)); // ils se posent pour la nuit
   if (hall && started) plantClock += dt;
   hangingPlants.update(t, Math.min(1.12, (plantClock / PLANT_GROW_S) * 1.12));
-  if (QUALITY === 'medium' && ((plantCullTick = (plantCullTick + 1) & 7) === 0)) hangingPlants.cull(camera.position, 26); // (MOYEN : les touffes lointaines ne sont pas dessinées)
+  if (QUALITY !== 'low' && ((plantCullTick = (plantCullTick + 1) & 7) === 0)) hangingPlants.cull(camera.position, QUALITY === 'high' ? 34 : 26); // (MOYEN : les touffes lointaines ne sont pas dessinées)
   ivyPlants.update(t, Math.min(1.12, (plantClock / IVY_GROW_S) * 1.12));
   islandFog.update(t, skyLook);
   setIslesAtmosphere(skyLook, atmoIsles); atmoIsles = null;
@@ -7055,7 +7057,7 @@ const farView = (() => {
 // plafond (HANG_ANCHORS). Elles poussent sur leur propre horloge : dès
 // l'entrée, et tant que l'on reste dans la galerie, jusqu'aux fleurs.
 await bootYield();
-const hangingPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: QUALITY === 'high', mid: QUALITY === 'medium', planterMat: benchMat() });
+const hangingPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: QUALITY === 'high', mid: QUALITY !== 'low', thinK: QUALITY === 'high' ? 0.75 : 0.45, planterMat: benchMat() });
 await bootYield();
 // (réparties sur toute la galerie agrandie ; en qualité légère, les trois premières)
 const PLANTERS = [[-6.8, 2.2], [6.8, 13.2], [-6.8, 24.6], [6.8, 4.6], [-6.8, 13.6], [6.8, 22.4], [1.2, 18.5, 0]].slice(0, QUALITY === 'low' ? 3 : 7);

@@ -78,12 +78,12 @@ function flowerGeometry() {
   return g;
 }
 
-export function createHangingPlants({ scene, lite, shadows, planterMat, mid = false }) {
+export function createHangingPlants({ scene, lite, shadows, planterMat, mid = false, thinK = 0.6 }) {
   // mid (qualité MOYEN) : depuis l'agrandissement il y a deux fois plus de
   // fentes, donc de rideaux ; on garde l'allure mais avec moins de tiges,
   // des feuilles d'une facette pliée (4 triangles au lieu de 8) et des cases
   // plus grandes (moins d'appels de dessin).
-  const thin = mid ? 0.6 : 1;
+  const thin = mid ? thinK : 1;
   const U = { uTime: { value: 0 }, uGrow: { value: 0 } };
   const group = new THREE.Group();
   scene.add(group);
