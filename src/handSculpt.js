@@ -222,7 +222,7 @@ export function sculptHand(src, pose, { mirror = false, subdiv = 2, arm = 0.2, a
 // Poses
 export const POSES = {
   // agripper un bord : les doigts en crochet par-dessus, le pouce rentré
-  grip: { curl: [[1.0, 1.2, 0.55], [1.05, 1.25, 0.55], [1.05, 1.2, 0.5], [1.0, 1.15, 0.5]], thumb: [0.55, 0.45, 0.3], thumbIn: 0.35, spread: 0.03 },
+  grip: { curl: [[1.0, 1.2, 0.55], [1.05, 1.25, 0.55], [1.05, 1.2, 0.5], [1.0, 1.15, 0.5]], thumb: [0.85, 0.7, 0.45], thumbIn: 0.75, spread: 0.03 },
   // soutenir : la main debout contre le bas de la toile, paume contre la peinture,
   // les doigts un peu repliés (le bout appuie)
   lift: { curl: [[0.12, 0.25, 0.32], [0.1, 0.24, 0.3], [0.12, 0.25, 0.3], [0.16, 0.28, 0.3]], thumb: [0.15, 0.1, 0.1], thumbIn: -0.35, spread: 0.07 },
