@@ -260,7 +260,21 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
     if (inside && handTest) { const r = rgba[k * 4], gg = rgba[k * 4 + 1], bb = rgba[k * 4 + 2]; if (handTest(r, gg, bb, x, y)) { m = true; onCanvas[k] = 1; } }
     mask[k] = m ? 1 : 0;
   }
-  // nettoyage : ouverture (retire les grains isolés), puis fermeture
+  // SUR LA TOILE : avec la profondeur, la main posée dessus est ce qui dépasse
+  // la surface de la toile (plus fiable que la couleur de peau : peinture rose)
+  if (depth) {
+    const INS = new Uint8Array(n), Dv = new Float32Array(n), Wt = new Float32Array(n);
+    for (let j = 0; j < oh; j++) for (let i = 0; i < ow; i++) { const k = j * ow + i, u = u0 + (i + 0.5) / pxu, v = v0 + (j + 0.5) / pxu; if (u > 0.004 && u < 0.996 && v > 0.004 && v < 0.996 && DP[k] >= 0) { INS[k] = 1; Dv[k] = DP[k]; Wt[k] = 1; } }
+    // surface de la toile : moyenne large, la main exclue au 2e passage
+    let ref = null;
+    for (let pass = 0; pass < 2; pass++) {
+      const bD = A.blur(Dv, ow, oh, pxu * 0.06), bW = A.blur(Wt, ow, oh, pxu * 0.06); ref = new Float32Array(n);
+      for (let k = 0; k < n; k++) ref[k] = bW[k] > 0.01 ? bD[k] / bW[k] : 0;
+      if (pass === 0) for (let k = 0; k < n; k++) if (INS[k] && DP[k] - ref[k] > 0.05) { Dv[k] = 0; Wt[k] = 0; }
+    }
+    for (let k = 0; k < n; k++) if (INS[k]) { const on = DP[k] - ref[k] > 0.07; mask[k] = on ? 1 : 0; onCanvas[k] = on ? 1 : 0; }
+  }
+
   const morph = (src, grow) => { const o = src.slice(); for (let j = 1; j < oh - 1; j++) for (let i = 1; i < ow - 1; i++) { const k = j * ow + i, s = src[k - 1] + src[k + 1] + src[k - ow] + src[k + ow]; o[k] = grow ? (s > 0 ? 1 : src[k]) : (s < 4 ? 0 : src[k]); } return o; };
   let mk = mask; for (let t = 0; t < 2; t++) mk = morph(mk, false); for (let t = 0; t < 2; t++) mk = morph(mk, true);
   // MAINS SEULEMENT : on ne garde que la peau (mains, avant-bras) — plus de

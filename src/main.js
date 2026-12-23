@@ -20,6 +20,7 @@ import { createHangingPlants } from './hangingPlants.js';
 import { createProps } from './props.js';
 import { createEditor } from './editor.js';
 import { roomStreamLayout, GAP, POOL_WATER_Y, POOL_BED_Y } from './roomStream.js';
+import { loadHandModel, sculptHand, concreteMaterial, POSES } from './handSculpt.js';
 import { createFall } from './waterFall.js';
 import { createSmokeFlow } from './smokeFlow.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, initBetonQuality, betonQuality, setGalleryMoss } from './beton.js';
@@ -736,7 +737,7 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
 {
   const B = import.meta.env.BASE_URL + 'assets/';
   const urls = [];
-  for (const o of oeuvresData.oeuvres || []) for (const f of [...(isCoarse ? ['couleur-m', 'relief-m', 'hauteur-m'] : QUALITY === 'low' ? ['couleur', 'relief-m', 'hauteur-m'] : ['couleur', 'relief', 'hauteur']), ...(o.corps ? (isCoarse || QUALITY === 'low' ? ['corps-h-m', 'corps-n-m', 'corps-a-m', 'corps-c-m'] : ['corps-h', 'corps-n', 'corps-a', 'corps-c']) : [])]) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const o of oeuvresData.oeuvres || []) for (const f of [...(isCoarse ? ['couleur-m', 'relief-m', 'hauteur-m'] : QUALITY === 'low' ? ['couleur', 'relief-m', 'hauteur-m'] : ['couleur', 'relief', 'hauteur'])]) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
   for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
   for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
@@ -5099,46 +5100,53 @@ function artSurface(mat, w, h, d) {
   lod.position.z = d / 2 + 0.001;
   return lod;
 }
-// ---- Les corps qui tiennent les toiles (Léandre) ----
-// Les mains, bras, buste des photos, refaits EN BÉTON et en volume : la
-// silhouette exacte de la photo (corps-a), sculptée en profil rond selon la
-// largeur de chaque partie (corps-h, outils/oeuvres A.body), la matière un
-// béton coulé poreux — marbrures douces comme le sol, granulats, cavités
-// (corps-c, corps-n). Ils sortent du mur, là où ils sont sur la photo, et
-// tiennent la toile ; la main posée sur la toile passe devant elle.
-const BODY_HS = 0.12 * 1.4 * 1.6; // (mains : volume × 1,6)
-function bodySurface(o, w, h, d, lite) {
-  const c = o.corps, base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/', sfx = lite ? '-m' : '';
-  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92, metalness: 0, alphaTest: 0.5, emissive: '#2a2824' });
-  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaTest: 0.5 });
-  // (?v= : une version d'adresse — un « introuvable » mis en cache par Cloudflare
-  // avant la mise en ligne cachait les corps)
-  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=7', (t) => { cb(t); done(); }, undefined, done)));
-  ld('corps-c' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.needsUpdate = true; });
-  ld('corps-a' + sfx + '.jpg', (t) => { mat.alphaMap = t; depth.alphaMap = t; mat.needsUpdate = depth.needsUpdate = true; });
-  ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * h; m.needsUpdate = true; } });
-  ld('corps-n' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(1, 1); mat.needsUpdate = true; });
-  // Un maillage DENSE par main (c.pieces : rectangles en unités de toile),
-  // qui lit sa part des cartes : les doigts ont assez de points pour leur forme.
-  const grp = new THREE.Group();
-  const dens = isCoarse || QUALITY === 'low' ? 70 : QUALITY === 'high' ? 160 : 120; // points par mètre
-  for (const [pu0, pu1, pv0, pv1] of c.pieces || [[c.u0, c.u1, c.v0, c.v1]]) {
-    const pw = (pu1 - pu0) * w, ph = (pv1 - pv0) * h;
-    const mk = (perM) => {
-      const g = new THREE.PlaneGeometry(pw, ph, Math.max(4, Math.min(320, Math.round(pw * perM))), Math.max(4, Math.min(320, Math.round(ph * perM))));
-      const uv = g.attributes.uv, ua = (pu0 - c.u0) / (c.u1 - c.u0), ub = (pu1 - c.u0) / (c.u1 - c.u0), va = 1 - (pv1 - c.v0) / (c.v1 - c.v0), vb2 = 1 - (pv0 - c.v0) / (c.v1 - c.v0);
-      for (let k = 0; k < uv.count; k++) uv.setXY(k, ua + uv.getX(k) * (ub - ua), va + uv.getY(k) * (vb2 - va));
-      return g;
-    };
-    const lod = new THREE.LOD();
-    const near = new THREE.Mesh(mk(dens), mat), mid = new THREE.Mesh(mk(dens * 0.45), mat), far = new THREE.Mesh(mk(dens * 0.15), mat);
-    for (const m of [near, mid, far]) { m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = depth; }
-    lod.addLevel(near, 0); lod.addLevel(mid, 4 + h * 0.9); lod.addLevel(far, 10 + h * 2.2);
-    // (repère de la toile : x vers la droite, y vers le haut ; collé au mur)
-    lod.position.set(((pu0 + pu1) / 2 - 0.5) * w, -(((pv0 + pv1) / 2) - 0.5) * h, -d / 2 - 0.013);
-    grp.add(lod);
-  }
-  return grp;
+// ---- Les mains de béton (Léandre) : de vraies mains 3D féminines, posées
+// pour tenir les toiles (agripper un côté, soutenir par-dessous), lissées,
+// en béton poreux — voir handSculpt.js. o.mains : [{ pose, bord, t }] (bord :
+// 'gauche' | 'droite' | 'bas' ; t : position le long du bord, 0..1).
+let handConcrete = null;
+function concreteHands(o, w, h, d, parent) {
+  if (!o.mains?.length) return;
+  const s = h / (o.hauteur_cm / 100); // mètres du monde par mètre réel
+  handConcrete ||= concreteMaterial();
+  const subdiv = isCoarse || QUALITY === 'low' ? 1 : 2;
+  gltfLoaderP ??= import('three/examples/jsm/loaders/GLTFLoader.js').then((m) => new m.GLTFLoader());
+  artLoads.push(gltfLoaderP.then((l) => loadHandModel(l, import.meta.env.BASE_URL + 'assets/galerie/mains/main-droite.glb')).then((src) => {
+    for (const m of o.mains) {
+      const side = m.bord === 'droite' ? 1 : m.bord === 'gauche' ? -1 : 0;
+      // main droite / gauche : sur un côté, la main de ce côté ; dessous, selon
+      // le sens des doigts (dir = +1 : les doigts vers la droite)
+      const dir = side ? side : (m.dir ?? (m.t < 0.5 ? 1 : -1));
+      // l'avant-bras : sur un côté, droit dans le mur ; dessous, il descend puis
+      // se courbe vers le mur (côté paume = vers la toile = +Z de la main)
+      const armPath = side ? null : [[0, 0.03, 0], [0, -0.07, 0.0], [0, -0.13, 0.03], [0, -0.17, 0.11], [0, -0.19, 0.3]];
+      const g = sculptHand(src, POSES[m.pose] || POSES.grip, { mirror: side ? side < 0 : dir < 0, subdiv, arm: side ? 0.16 : 0.3, armPath });
+      g.scale(s, s, s);
+      // orientation : doigts (F), normale de la paume (N), pouce (X = F × N)
+      let F, N;
+      if (side) { F = new THREE.Vector3(0, 0, 1); N = new THREE.Vector3(-side, 0, 0); }
+      else { F = new THREE.Vector3(dir * 0.08, 1, 0).normalize(); N = new THREE.Vector3(0, 0, -1); }
+      const X = new THREE.Vector3().crossVectors(F, N).normalize();
+      g.applyMatrix4(new THREE.Matrix4().makeBasis(X, F, N));
+      const P = g.attributes.position, over = 0.04 * s;
+      if (side) {
+        // le crochet des doigts (l'extrême vers la toile) se pose sur la face avant
+        let best = -1e9, bi = 0; for (let i = 0; i < P.count; i++) { const v = -side * P.getX(i); if (v > best) { best = v; bi = i; } }
+        const ex = new THREE.Vector3(P.getX(bi), P.getY(bi), P.getZ(bi));
+        g.translate(side * (w / 2 - over) - ex.x, (0.5 - m.t) * h - ex.y, d / 2 + 0.012 * s - ex.z);
+      } else {
+        // la main debout : le bout des doigts monte sur le bas de la toile, la
+        // paume (la face la plus proche du mur, au-dessus du poignet) contre la peinture
+        let ymax = -1e9; for (let i = 0; i < P.count; i++) ymax = Math.max(ymax, P.getY(i));
+        let zmin = 1e9, sx2 = 0, n2 = 0; for (let i = 0; i < P.count; i++) { const y = P.getY(i); if (y > ymax - 0.1 * s) { zmin = Math.min(zmin, P.getZ(i)); sx2 += P.getX(i); n2++; } }
+        g.translate((m.t - 0.5) * w - sx2 / n2, -h / 2 + 0.07 * s - ymax, d / 2 + 0.006 * s - zmin);
+      }
+      const mesh = new THREE.Mesh(g, handConcrete);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      parent.add(mesh);
+      if (import.meta.env.DEV) (window.__hands ||= []).push({ id: o.id, m, mesh });
+    }
+  }).catch((e) => console.warn('mains', e)));
 }
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
@@ -5187,7 +5195,7 @@ function hangPainting(o) {
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, artNoFace, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
   mesh.add(artSurface(mat, w, h, d));
-  if (o.corps) mesh.add(bodySurface(o, w, h, d, lite));
+  concreteHands(o, w, h, d, mesh);
   // Accrochée à 1,5 cm du mur (l'ombre portée la décolle).
   const x = side * (HALL.x - d / 2 - 0.015);
   // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
@@ -5195,7 +5203,8 @@ function hangPainting(o) {
   let cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
   // (un corps sous la toile — jambes, robe — : la toile monte pour qu'il
   // s'arrête au sol)
-  if (o.corps) cy = Math.max(cy, h / 2 + Math.max(0, (o.corps.vb ?? o.corps.v1) - 1) * h + 0.15);
+  // (des mains dessous : la toile monte un peu pour leur laisser la place)
+  if (o.mains?.some((m) => m.bord === 'bas')) cy = Math.max(cy, h / 2 + 0.9);
   mesh.position.set(x, cy, o.z);
   mesh.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
   scene.add(mesh);
@@ -5261,7 +5270,7 @@ await bootYield();
     // (au plus deux spots par œuvre : chaque lumière pèse sur tous les pixels de la scène)
     const n = p.w > 5.5 ? 2 : 1, seg = p.w / n;
     // (une œuvre tenue par un corps : le spot couvre la toile ET le corps)
-    const c = p.o.corps, top = p.mesh.position.y + p.h / 2, bot = p.mesh.position.y - p.h / 2 - (c ? Math.max(0, (c.vb ?? c.v1) - 1) * p.h : 0);
+    const c = null, top = p.mesh.position.y + p.h / 2, bot = p.mesh.position.y - p.h / 2 - (p.o.mains?.some((m) => m.bord === 'bas') ? 0.7 : 0);
     const cy = (top + bot) / 2, ext = top - bot, wide = c ? (c.u1 - c.u0) * p.w / n : seg;
     for (let i = 0; i < n; i++) spot(p.mesh.position.x, cy, p.mesh.position.z - p.w / 2 + seg * (i + 0.5), p.side, Math.max(wide, ext) * 0.6 + 0.25, ext > 3 ? 3.6 : 2.6, n > 1);
   }
