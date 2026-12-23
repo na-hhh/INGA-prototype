@@ -5109,24 +5109,36 @@ function artSurface(mat, w, h, d) {
 const BODY_HS = 0.12 * 1.4 * 1.6; // (mains : volume × 1,6)
 function bodySurface(o, w, h, d, lite) {
   const c = o.corps, base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/', sfx = lite ? '-m' : '';
-  const bw = (c.u1 - c.u0) * w, bh = (c.v1 - c.v0) * h;
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92, metalness: 0, alphaTest: 0.5, emissive: '#2a2824' });
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaTest: 0.5 });
   // (?v= : une version d'adresse — un « introuvable » mis en cache par Cloudflare
   // avant la mise en ligne cachait les corps)
-  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=6', (t) => { cb(t); done(); }, undefined, done)));
+  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=7', (t) => { cb(t); done(); }, undefined, done)));
   ld('corps-c' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.needsUpdate = true; });
   ld('corps-a' + sfx + '.jpg', (t) => { mat.alphaMap = t; depth.alphaMap = t; mat.needsUpdate = depth.needsUpdate = true; });
   ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * h; m.needsUpdate = true; } });
   ld('corps-n' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(1, 1); mat.needsUpdate = true; });
-  const lod = new THREE.LOD();
-  const seg = Math.round(ART_SEG * 1.1);
-  const near = new THREE.Mesh(artGeo(bw, bh, seg), mat), mid = new THREE.Mesh(artGeo(bw, bh, Math.round(seg * 0.5)), mat), far = new THREE.Mesh(artGeo(bw, bh, 64), mat);
-  for (const m of [near, mid, far]) { m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = depth; }
-  lod.addLevel(near, 0); lod.addLevel(mid, 5 + h * 1.2); lod.addLevel(far, 12 + h * 2.6);
-  // (dans le repère de la toile : x vers la droite, y vers le haut ; collé au mur)
-  lod.position.set(((c.u0 + c.u1) / 2 - 0.5) * w, -(((c.v0 + c.v1) / 2) - 0.5) * h, -d / 2 - 0.013);
-  return lod;
+  // Un maillage DENSE par main (c.pieces : rectangles en unités de toile),
+  // qui lit sa part des cartes : les doigts ont assez de points pour leur forme.
+  const grp = new THREE.Group();
+  const dens = isCoarse || QUALITY === 'low' ? 70 : QUALITY === 'high' ? 160 : 120; // points par mètre
+  for (const [pu0, pu1, pv0, pv1] of c.pieces || [[c.u0, c.u1, c.v0, c.v1]]) {
+    const pw = (pu1 - pu0) * w, ph = (pv1 - pv0) * h;
+    const mk = (perM) => {
+      const g = new THREE.PlaneGeometry(pw, ph, Math.max(4, Math.min(320, Math.round(pw * perM))), Math.max(4, Math.min(320, Math.round(ph * perM))));
+      const uv = g.attributes.uv, ua = (pu0 - c.u0) / (c.u1 - c.u0), ub = (pu1 - c.u0) / (c.u1 - c.u0), va = 1 - (pv1 - c.v0) / (c.v1 - c.v0), vb2 = 1 - (pv0 - c.v0) / (c.v1 - c.v0);
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, ua + uv.getX(k) * (ub - ua), va + uv.getY(k) * (vb2 - va));
+      return g;
+    };
+    const lod = new THREE.LOD();
+    const near = new THREE.Mesh(mk(dens), mat), mid = new THREE.Mesh(mk(dens * 0.45), mat), far = new THREE.Mesh(mk(dens * 0.15), mat);
+    for (const m of [near, mid, far]) { m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = depth; }
+    lod.addLevel(near, 0); lod.addLevel(mid, 4 + h * 0.9); lod.addLevel(far, 10 + h * 2.2);
+    // (repère de la toile : x vers la droite, y vers le haut ; collé au mur)
+    lod.position.set(((pu0 + pu1) / 2 - 0.5) * w, -(((pv0 + pv1) / 2) - 0.5) * h, -d / 2 - 0.013);
+    grp.add(lod);
+  }
+  return grp;
 }
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les

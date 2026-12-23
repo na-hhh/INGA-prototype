@@ -378,9 +378,18 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
     out['corps-n' + sfx] = await A.save(name + '/corps-n' + sfx + '.jpg', aw, ah, (d) => { const hh = (i, j) => at(Hs, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0006 * at(PO, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0003 * f3(at(m3, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j)))); for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, gx = (hh(i + 1, j) - hh(i - 1, j)) * 0.5 * kk, gy = (hh(i, j + 1) - hh(i, j - 1)) * 0.5 * kk, l = Math.hypot(gx, gy, 1); d[k2 * 4] = (-gx / l * 0.5 + 0.5) * 255; d[k2 * 4 + 1] = (gy / l * 0.5 + 0.5) * 255; d[k2 * 4 + 2] = (1 / l * 0.5 + 0.5) * 255; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
   }
   const v1n = v0 + OH / pxu;
+  // MORCEAUX : un rectangle par main (composantes proches fusionnées), pour un
+  // maillage dense là où il y a de la matière (u, v en unités de toile)
+  const pieces = [];
+  { const g = 8, gw2 = Math.ceil(ow / g), gh2 = Math.ceil(OH / g), occ = new Uint8Array(gw2 * gh2);
+    for (let k2 = 0; k2 < N2; k2++) if (M2[k2] && !BH[k2]) occ[((k2 / ow / g) | 0) * gw2 + (((k2 % ow) / g) | 0)] = 1;
+    const seen = new Uint8Array(gw2 * gh2);
+    for (let c0 = 0; c0 < gw2 * gh2; c0++) if (occ[c0] && !seen[c0]) { let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1; const st = [c0]; seen[c0] = 1; while (st.length) { const c1 = st.pop(), x = c1 % gw2, y = (c1 / gw2) | 0; bx0 = Math.min(bx0, x); by0 = Math.min(by0, y); bx1 = Math.max(bx1, x); by1 = Math.max(by1, y); for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= gw2 || yy >= gh2) continue; const c2 = yy * gw2 + xx; if (occ[c2] && !seen[c2]) { seen[c2] = 1; st.push(c2); } } } pieces.push([bx0 * g, by0 * g, (bx1 + 1) * g, (by1 + 1) * g]); }
+  }
+  const mg = pxu * 0.02, piecesU = pieces.filter((r) => (r[2] - r[0]) * (r[3] - r[1]) > 60 * 60).map(([x0p, y0p, x1p, y1p]) => [u0 + Math.max(0, x0p - mg) / pxu, u0 + Math.min(ow, x1p + mg) / pxu, v0 + Math.max(0, y0p - mg) / pxu, v0 + Math.min(OH, y1p + mg) / pxu].map((v) => +v.toFixed(4)));
   let jmax = 0; for (let k2 = 0; k2 < N2; k2++) if (M2[k2] && !BH[k2]) jmax = Math.max(jmax, (k2 / ow) | 0);
   const vb = v0 + (jmax + 1) / pxu; // le vrai bas de la sculpture
-  return { u0: +u0.toFixed(4), u1: +u1.toFixed(4), v0: +v0.toFixed(4), v1: +v1n.toFixed(4), vb: +vb.toFixed(4), hmax: +hmax.toFixed(4), ow, oh: OH, ...out };
+  return { u0: +u0.toFixed(4), u1: +u1.toFixed(4), v0: +v0.toFixed(4), v1: +v1n.toFixed(4), vb: +vb.toFixed(4), pieces: piecesU, hmax: +hmax.toFixed(4), ow, oh: OH, ...out };
 };
 // ---- Profondeur estimée (Depth Anything V2 small, Apache-2.0, Transformers.js) ----
 // Pour un rectangle de la photo : une carte de profondeur relative (plus grand =
