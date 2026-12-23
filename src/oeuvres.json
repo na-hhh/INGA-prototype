@@ -1,5 +1,5 @@
 {
-  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; images dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = relief de la matière, brillance.jpg = satiné/mat). Dimensions réelles en cm (largeur_cm, hauteur_cm). Accrochage : mur (est, ouest, ou salle-papier), z = centre le long du mur (m), hauteur_m = hauteur affichée dans la galerie (m ; sinon dimensions réelles × echelle), centre = hauteur du centre (m). relief : force du relief (0 = plat). a_confirmer : valeurs estimées d'après les photos. mains : des mains de béton (vraie main 3D posée, handSculpt.js) qui tiennent la toile — [{ pose: 'grip' | 'support', bord: 'gauche' | 'droite' | 'bas', t: 0..1 le long du bord, gauche: true pour une main gauche dessous }].",
+  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; images dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = relief de la matière, brillance.jpg = satiné/mat). Dimensions réelles en cm (largeur_cm, hauteur_cm). Accrochage : mur (est, ouest, ou salle-papier), z = centre le long du mur (m), hauteur_m = hauteur affichée dans la galerie (m ; sinon dimensions réelles × echelle), centre = hauteur du centre (m). relief : force du relief (0 = plat). a_confirmer : valeurs estimées d'après les photos. Chaque toile des murs est/ouest est encastrée dans une niche du mur (main.js, ART_NICHES). Les mains de béton (handSculpt.js, champ mains) sont retirées ; le code reste.",
   "echelle": 3.2,
   "oeuvres": [
     {
@@ -104,18 +104,6 @@
         "dimensions",
         "technique",
         "annee"
-      ],
-      "mains": [
-        {
-          "pose": "cradle",
-          "bord": "bas",
-          "t": 0.27
-        },
-        {
-          "pose": "cradle",
-          "bord": "bas",
-          "t": 0.73
-        }
       ]
     },
     {
@@ -137,18 +125,6 @@
         "dimensions",
         "technique",
         "annee"
-      ],
-      "mains": [
-        {
-          "pose": "grip",
-          "bord": "gauche",
-          "t": 0.5
-        },
-        {
-          "pose": "grip",
-          "bord": "droite",
-          "t": 0.52
-        }
       ]
     },
     {
@@ -170,18 +146,6 @@
         "dimensions",
         "technique",
         "annee"
-      ],
-      "mains": [
-        {
-          "pose": "cradle",
-          "bord": "bas",
-          "t": 0.27
-        },
-        {
-          "pose": "cradle",
-          "bord": "bas",
-          "t": 0.73
-        }
       ]
     }
   ]

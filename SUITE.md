@@ -305,6 +305,15 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
 
+### Session du 23 décembre 2026 (fin) — mains RETIRÉES, toiles encastrées
+- Léandre n'aime pas les mains : retirées de `oeuvres.json` (plus de champ
+  `mains`). Le code (`handSculpt.js`, `concreteHands`) reste, inactif.
+- Toiles des murs est/ouest ENCASTRÉES : `ART_NICHES` (main.js) creuse dans
+  le mur latéral une niche = toile + 6 cm de jour tout autour (`NICHE_JOUR`),
+  la face de la toile 1,5 cm en retrait (`NICHE_RETRAIT`). Le mur est
+  découpé en blocs (`sideWall`) ; pas de trous de banche dans/près des niches.
+  `artDims(o)` donne taille, épaisseur, hauteur du centre (partagé).
+
 ### Session du 23 décembre 2026 (nuit, suite) — mains affinées, toiles posées dedans
 - Doigts affinés et effilés (`slimFingers` : chaque sommet ramené vers l'axe
   de sa phalange, k = 0,78, rien à la jointure, plus fin vers le bout).

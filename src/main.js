@@ -2293,10 +2293,39 @@ await bootYield();
 const outerX = HALL.x + HALL.wallT / 2;
 // Side walls, opened near the south corners for the two corridors.
 await bootYield();
+// Chaque toile est ENCASTRÉE : le mur est creusé d'une niche un peu plus
+// grande qu'elle (le jour tout autour dessine un cadre de béton), la toile
+// posée au fond, sa face 1,5 cm en retrait du mur.
+const NICHE_JOUR = 0.06, NICHE_RETRAIT = 0.015;
+function artDims(o) {
+  const k = o.hauteur_m ? o.hauteur_m / (o.hauteur_cm / 100) : o.echelle ?? oeuvresData.echelle ?? 1;
+  const w = o.largeur_cm / 100 * k, h = o.hauteur_cm / 100 * k, d = (o.epaisseur_cm || 3.5) / 100 * Math.sqrt(k);
+  const cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
+  return { w, h, d, cy, depth: d + NICHE_RETRAIT + 0.015 };
+}
+const ART_NICHES = (oeuvresData.oeuvres || []).filter((o) => o.mur === 'est' || o.mur === 'ouest').map((o) => {
+  const a = artDims(o);
+  return { sx: o.mur === 'ouest' ? -1 : 1, z0: o.z - a.w / 2 - NICHE_JOUR, z1: o.z + a.w / 2 + NICHE_JOUR, y0: a.cy - a.h / 2 - NICHE_JOUR, y1: a.cy + a.h / 2 + NICHE_JOUR, depth: a.depth };
+});
+// un pan de mur latéral (za..zb), creusé des niches qui s'y trouvent
+function sideWall(sx, za, zb) {
+  const y0 = wallY - wallH / 2, y1 = wallY + wallH / 2;
+  const holes = ART_NICHES.filter((n) => n.sx === sx && n.z0 > za && n.z1 < zb).sort((a, b) => a.z0 - b.z0);
+  let z = za;
+  for (const n of holes) {
+    if (n.z0 > z) box(HALL.wallT, wallH, n.z0 - z, sx * outerX, wallY, (z + n.z0) / 2, hallConcrete);
+    const L = n.z1 - n.z0, zm = (n.z0 + n.z1) / 2;
+    box(HALL.wallT, n.y0 - y0, L, sx * outerX, (y0 + n.y0) / 2, zm, hallConcrete); // dessous
+    box(HALL.wallT, y1 - n.y1, L, sx * outerX, (n.y1 + y1) / 2, zm, hallConcrete); // dessus
+    box(HALL.wallT - n.depth, n.y1 - n.y0, L, sx * (outerX + n.depth / 2), (n.y0 + n.y1) / 2, zm, hallConcrete); // fond
+    z = n.z1;
+  }
+  if (zb > z) box(HALL.wallT, wallH, zb - z, sx * outerX, wallY, (z + zb) / 2, hallConcrete);
+}
 for (const sx of [-1, 1]) {
   const za = sideZ0, zb = CORR.z0, zc2 = CORR.z1, zd = sideZ1;
-  box(HALL.wallT, wallH, zb - za, sx * outerX, wallY, (za + zb) / 2, hallConcrete);
-  box(HALL.wallT, wallH, zd - zc2, sx * outerX, wallY, (zc2 + zd) / 2, hallConcrete);
+  sideWall(sx, za, zb);
+  sideWall(sx, zc2, zd);
   // Sous l'ouverture du couloir, le mur reste plein jusqu'au sol : c'est la
   // paroi du canal (sans elle, on voyait le vide à travers l'eau, comme par
   // une plaque de verre).
@@ -2409,7 +2438,7 @@ await bootYield();
   for (const y of tieRows) {
     for (let z = HALL.doorZ + 0.9; z < HALL.north - 0.45; z += tieBay) {
       if (z > CORR.z0 - 0.1 && z < CORR.z1 + 0.1 && y < HALL.wallTop) continue; // l'ouverture du couloir : pas de mur
-      tiePos.push([-HALL.x + 0.004, y, z, 0], [HALL.x - 0.004, y, z, 0]);
+      for (const sx of [-1, 1]) if (!ART_NICHES.some((n) => n.sx === sx && z > n.z0 - 0.15 && z < n.z1 + 0.15 && y > n.y0 - 0.15 && y < n.y1 + 0.15)) tiePos.push([sx * (HALL.x - 0.004), y, z, 0]);
     }
   }
   await bootYield();
@@ -5167,8 +5196,7 @@ function concreteHands(o, w, h, d, parent, out) {
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
   // murs font 7,4 m de haut ; à taille réelle les toiles s'y perdaient).
-  const k = o.hauteur_m ? o.hauteur_m / (o.hauteur_cm / 100) : o.echelle ?? oeuvresData.echelle ?? 1;
-  const w = o.largeur_cm / 100 * k, h = o.hauteur_cm / 100 * k, d = (o.epaisseur_cm || 3.5) / 100 * Math.sqrt(k);
+  const { w, h, d, cy } = artDims(o);
   const side = o.mur === 'ouest' ? -1 : 1; // +1 : mur est (x > 0)
   const geo = new THREE.BoxGeometry(w, h, d);
   // Tranches : une fine bande du bord de l'image étirée sur l'épaisseur.
@@ -5211,24 +5239,13 @@ function hangPainting(o) {
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, artNoFace, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
   mesh.add(artSurface(mat, w, h, d));
-  // Accrochée à 1,5 cm du mur (l'ombre portée la décolle) ; tenue par des
-  // mains, elle s'en écarte pour que les avant-bras sortent du mur.
-  const out = handStandoff(o, w, h, d);
-  concreteHands(o, w, h, d, mesh, out);
-  // posée sur des mains (dessous seulement) : la toile penche, le haut
-  // appuyé contre le mur
-  const lean = out > 0.02 && o.mains.every((m) => m.bord === 'bas') ? Math.asin((out - 0.015) / h) : 0;
-  const x = side * (HALL.x - (lean ? out - (h / 2) * Math.sin(lean) + (d / 2) * Math.cos(lean) : d / 2 + out));
-  // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
-  // le bas de la toile reste à 45 cm du sol au moins.
-  let cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
-  // (un corps sous la toile — jambes, robe — : la toile monte pour qu'il
-  // s'arrête au sol)
-  // (des mains dessous : la toile monte un peu pour leur laisser la place)
-  if (o.mains?.some((m) => m.bord === 'bas')) cy = Math.max(cy, h / 2 + 0.9);
+  concreteHands(o, w, h, d, mesh, 0.015);
+  // Encastrée dans sa niche (voir ART_NICHES) : la face 1,5 cm en retrait du mur.
+  const x = side * (HALL.x + NICHE_RETRAIT + d / 2);
+  // (centre à 1,55 m, hauteur des musées, relevé pour les grands formats :
+  // le bas de la toile reste à 45 cm du sol au moins — voir artDims)
   mesh.position.set(x, cy, o.z);
   mesh.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
-  if (lean) mesh.rotateX(-lean);
   scene.add(mesh);
   artPieces.push({ o, mesh, w, h, side });
   const meta = [o.annee, o.technique, `${String(o.largeur_cm).replace('.', ',')} × ${String(o.hauteur_cm).replace('.', ',')} cm`].filter(Boolean).join(' · ');
