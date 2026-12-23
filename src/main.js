@@ -5105,27 +5105,41 @@ function artSurface(mat, w, h, d) {
 // en béton poreux — voir handSculpt.js. o.mains : [{ pose, bord, t }] (bord :
 // 'gauche' | 'droite' | 'bas' ; t : position le long du bord, 0..1).
 let handConcrete = null;
-function concreteHands(o, w, h, d, parent) {
+// Où se trouve le poignet (repère de la toile, z = profondeur) : sur un côté,
+// 4,6 cm (taille réelle) derrière le crochet des doigts posé sur la face
+// avant ; dessous, la toile posée au milieu de la paume, 4,5 cm devant le
+// poignet. La toile se décolle du mur pour que l'avant-bras en sorte (ARM_OUT).
+const HAND_WRIST = { side: 0.046, cradle: 0.045 }, ARM_OUT = 0.075;
+const handWristZ = (m, d, s) => (m.bord === 'bas' ? -HAND_WRIST.cradle * s : d / 2 + 0.012 * s - HAND_WRIST.side * s);
+// recul de la toile (dos de la toile → mur) que demandent ses mains
+function handStandoff(o, w, h, d) {
+  if (!o.mains?.length) return 0.015;
+  const s = h / (o.hauteur_cm / 100);
+  let zw = 1e9; for (const m of o.mains) zw = Math.min(zw, handWristZ(m, d, s));
+  return Math.max(0.015, -(zw - ARM_OUT * s) - d / 2);
+}
+function concreteHands(o, w, h, d, parent, out) {
   if (!o.mains?.length) return;
   const s = h / (o.hauteur_cm / 100); // mètres du monde par mètre réel
+  const wallZ = -d / 2 - out;
   handConcrete ||= concreteMaterial();
   const subdiv = isCoarse || QUALITY === 'low' ? 1 : 2;
   gltfLoaderP ??= import('three/examples/jsm/loaders/GLTFLoader.js').then((m) => new m.GLTFLoader());
   artLoads.push(gltfLoaderP.then((l) => loadHandModel(l, import.meta.env.BASE_URL + 'assets/galerie/mains/main-droite.glb')).then((src) => {
     for (const m of o.mains) {
       const side = m.bord === 'droite' ? 1 : m.bord === 'gauche' ? -1 : 0;
-      // main droite / gauche : sur un côté, la main de ce côté ; dessous, selon
-      // le sens des doigts (dir = +1 : les doigts vers la droite)
-      const dir = side ? side : (m.dir ?? (m.t < 0.5 ? 1 : -1));
-      // l'avant-bras : sur un côté, droit dans le mur ; dessous, il descend puis
-      // se courbe vers le mur (côté paume = vers la toile = +Z de la main)
-      const armPath = side ? null : [[0, 0.03, 0], [0, -0.07, 0.0], [0, -0.13, 0.03], [0, -0.17, 0.11], [0, -0.19, 0.3]];
-      const g = sculptHand(src, POSES[m.pose] || POSES.grip, { mirror: side ? side < 0 : dir < 0, subdiv, arm: side ? 0.16 : 0.3, armPath });
+      // l'avant-bras sort du mur et rentre dedans (on le prolonge d'une marge)
+      const arm = (handWristZ(m, d, s) - wallZ) / s + 0.08;
+      // dessous : main droite à gauche, main gauche à droite (les pouces vers
+      // l'extérieur, comme quelqu'un derrière le mur qui tend les mains)
+      const mirror = side ? side < 0 : m.t > 0.5;
+      const pose = POSES[m.pose] || (side ? POSES.grip : POSES.cradle);
+      const g = sculptHand(src, pose, { mirror, subdiv, arm });
       g.scale(s, s, s);
       // orientation : doigts (F), normale de la paume (N), pouce (X = F × N)
       let F, N;
       if (side) { F = new THREE.Vector3(0, 0, 1); N = new THREE.Vector3(-side, 0, 0); }
-      else { F = new THREE.Vector3(dir * 0.08, 1, 0).normalize(); N = new THREE.Vector3(0, 0, -1); }
+      else { F = new THREE.Vector3(0, 0.1, 1).normalize(); N = new THREE.Vector3(0, 1, -0.1).normalize(); }
       const X = new THREE.Vector3().crossVectors(F, N).normalize();
       g.applyMatrix4(new THREE.Matrix4().makeBasis(X, F, N));
       const P = g.attributes.position, over = 0.04 * s;
@@ -5135,11 +5149,13 @@ function concreteHands(o, w, h, d, parent) {
         const ex = new THREE.Vector3(P.getX(bi), P.getY(bi), P.getZ(bi));
         g.translate(side * (w / 2 - over) - ex.x, (0.5 - m.t) * h - ex.y, d / 2 + 0.012 * s - ex.z);
       } else {
-        // la main debout : le bout des doigts monte sur le bas de la toile, la
-        // paume (la face la plus proche du mur, au-dessus du poignet) contre la peinture
-        let ymax = -1e9; for (let i = 0; i < P.count; i++) ymax = Math.max(ymax, P.getY(i));
-        let zmin = 1e9, sx2 = 0, n2 = 0; for (let i = 0; i < P.count; i++) { const y = P.getY(i); if (y > ymax - 0.1 * s) { zmin = Math.min(zmin, P.getZ(i)); sx2 += P.getX(i); n2++; } }
-        g.translate((m.t - 0.5) * w - sx2 / n2, -h / 2 + 0.07 * s - ymax, d / 2 + 0.006 * s - zmin);
+        // la paume ouverte, la toile posée dedans : le dessus de la main sous
+        // l'épaisseur de la toile touche son bord bas (elle s'y enfonce à peine)
+        const zw = handWristZ(m, d, s);
+        g.translate(0, 0, zw);
+        let ytop = -1e9, sx = 0, n = 0;
+        for (let i = 0; i < P.count; i++) { const z = P.getZ(i); if (z > -d / 2 && z < d / 2) { const y = P.getY(i); if (y > ytop) ytop = y; sx += P.getX(i); n++; } }
+        g.translate((m.t - 0.5) * w - sx / n, -h / 2 + 0.004 * s - ytop, 0);
       }
       const mesh = new THREE.Mesh(g, handConcrete);
       mesh.castShadow = true; mesh.receiveShadow = true;
@@ -5195,9 +5211,14 @@ function hangPainting(o) {
   const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, artNoFace, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
   mesh.add(artSurface(mat, w, h, d));
-  concreteHands(o, w, h, d, mesh);
-  // Accrochée à 1,5 cm du mur (l'ombre portée la décolle).
-  const x = side * (HALL.x - d / 2 - 0.015);
+  // Accrochée à 1,5 cm du mur (l'ombre portée la décolle) ; tenue par des
+  // mains, elle s'en écarte pour que les avant-bras sortent du mur.
+  const out = handStandoff(o, w, h, d);
+  concreteHands(o, w, h, d, mesh, out);
+  // posée sur des mains (dessous seulement) : la toile penche, le haut
+  // appuyé contre le mur
+  const lean = out > 0.02 && o.mains.every((m) => m.bord === 'bas') ? Math.asin((out - 0.015) / h) : 0;
+  const x = side * (HALL.x - (lean ? out - (h / 2) * Math.sin(lean) + (d / 2) * Math.cos(lean) : d / 2 + out));
   // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
   // le bas de la toile reste à 45 cm du sol au moins.
   let cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
@@ -5207,6 +5228,7 @@ function hangPainting(o) {
   if (o.mains?.some((m) => m.bord === 'bas')) cy = Math.max(cy, h / 2 + 0.9);
   mesh.position.set(x, cy, o.z);
   mesh.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
+  if (lean) mesh.rotateX(-lean);
   scene.add(mesh);
   artPieces.push({ o, mesh, w, h, side });
   const meta = [o.annee, o.technique, `${String(o.largeur_cm).replace('.', ',')} × ${String(o.hauteur_cm).replace('.', ',')} cm`].filter(Boolean).join(' · ');

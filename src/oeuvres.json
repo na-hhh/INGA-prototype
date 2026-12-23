@@ -107,16 +107,14 @@
       ],
       "mains": [
         {
-          "pose": "lift",
+          "pose": "cradle",
           "bord": "bas",
-          "t": 0.3,
-          "dir": 1
+          "t": 0.27
         },
         {
-          "pose": "lift",
+          "pose": "cradle",
           "bord": "bas",
-          "t": 0.7,
-          "dir": -1
+          "t": 0.73
         }
       ]
     },
@@ -175,10 +173,14 @@
       ],
       "mains": [
         {
-          "pose": "lift",
+          "pose": "cradle",
           "bord": "bas",
-          "t": 0.56,
-          "dir": -1
+          "t": 0.27
+        },
+        {
+          "pose": "cradle",
+          "bord": "bas",
+          "t": 0.73
         }
       ]
     }

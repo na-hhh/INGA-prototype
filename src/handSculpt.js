@@ -6,7 +6,7 @@
 // subdivision (Loop) : une sculpture sans facettes. Un avant-bras qui sort du
 // mur. Matière : béton coulé, poreux (texture générée, projection triplanaire).
 import * as THREE from 'three';
-import { mergeVertices, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const FINGERS = ['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
 const PHAL = ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal'];
@@ -163,8 +163,88 @@ function bakePose(src, pose) {
   // sommets « peau » appliquée, dans le repère du monde de la scène source
   const P = mesh.geometry.attributes.position, out = new Float32Array(P.count * 3), v = new THREE.Vector3();
   for (let i = 0; i < P.count; i++) { mesh.getVertexPosition(i, v); v.applyMatrix4(mesh.matrixWorld); out[i * 3] = v.x; out[i * 3 + 1] = v.y; out[i * 3 + 2] = v.z; }
+  if (pose.slim !== 0) slimFingers(out, bones, pose.slim ?? 0.78);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out, 3)); g.setIndex(mesh.geometry.index.clone());
   return { geo: g, frame: { wrist, F, Pn, S } };
+}
+
+// Des doigts plus fins, effilés : chaque sommet d'un doigt est ramené vers
+// l'axe de sa phalange (le segment d'os le plus proche), d'autant plus qu'on
+// va vers le bout ; près des jointures, à peine (la paume reste entière).
+function slimFingers(out, bones, k) {
+  const at = (n) => new THREE.Vector3().setFromMatrixPosition(bones[n].matrixWorld);
+  const segs = [];
+  for (const f of FINGERS) {
+    const ch = [f + '-phalanx-proximal', f + '-phalanx-intermediate', f + '-phalanx-distal', f + '-tip'].map(at);
+    for (let s = 0; s < 3; s++) segs.push({ a: ch[s], b: ch[s + 1], s, thumb: false });
+  }
+  { const ch = ['thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'].map(at); for (let s = 0; s < 2; s++) segs.push({ a: ch[s], b: ch[s + 1], s: s + 1, thumb: true }); }
+  // (le métacarpe : un segment « paume » pour que la paume reste la plus proche de ses sommets)
+  const palm = [];
+  for (const f of FINGERS) palm.push({ a: at(f + '-metacarpal'), b: at(f + '-phalanx-proximal') });
+  palm.push({ a: at('thumb-metacarpal'), b: at('thumb-phalanx-proximal') });
+  const v = new THREE.Vector3(), c = new THREE.Vector3(), ab = new THREE.Vector3();
+  const near = (sg) => { ab.subVectors(sg.b, sg.a); const L2 = ab.lengthSq(); const t = Math.max(0, Math.min(1, c.subVectors(v, sg.a).dot(ab) / L2)); c.copy(sg.a).addScaledVector(ab, t); return [v.distanceToSquared(c), t]; };
+  for (let i = 0; i < out.length; i += 3) {
+    v.set(out[i], out[i + 1], out[i + 2]);
+    let best = 1e9, bs = null, bt = 0;
+    for (const sg of segs) { const [d2, t] = near(sg); if (d2 < best) { best = d2; bs = sg; bt = t; } }
+    let pb = 1e9; for (const sg of palm) pb = Math.min(pb, near(sg)[0]);
+    if (pb <= best) continue;
+    // fondu : nul à la jointure de la phalange proximale, plein au-delà ;
+    // effilé vers le bout (k plus fort sur la dernière phalange)
+    const along = bs.s + bt; // 0 (jointure) .. 3 (bout)
+    const w = Math.min(1, along / 0.6), kk = 1 - (1 - k * (1 - 0.04 * along)) * w * w * (3 - 2 * w);
+    near(bs); // c = point de l'axe
+    out[i] = c.x + (v.x - c.x) * kk; out[i + 1] = c.y + (v.y - c.y) * kk; out[i + 2] = c.z + (v.z - c.z) * kk;
+  }
+}
+
+function addForearm(g, arm, armPath) {
+  g = g.index ? g : mergeVertices(g, 1e-5);
+  const P = g.attributes.position, I = g.index.array;
+  // arêtes de bord (une seule face) : la boucle du poignet
+  const key = (a, b) => a + ',' + b, half = new Set();
+  for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++) half.add(key(I[t + e], I[t + (e + 1) % 3]));
+  const nextOf = new Map();
+  for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++) { const a = I[t + e], b = I[t + (e + 1) % 3]; if (!half.has(key(b, a))) nextOf.set(a, b); }
+  // la plus longue boucle (le poignet)
+  let loop = [], seen = new Set();
+  for (const s0 of nextOf.keys()) {
+    if (seen.has(s0)) continue;
+    const L = []; let v = s0;
+    while (v !== undefined && !seen.has(v)) { seen.add(v); L.push(v); v = nextOf.get(v); }
+    if (L.length > loop.length) loop = L;
+  }
+  const M = loop.length, ring0 = loop.map((i) => new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)));
+  const c0 = ring0.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / M);
+  let rx = 0, rz = 0; for (const v of ring0) { rx = Math.max(rx, Math.abs(v.x - c0.x)); rz = Math.max(rz, Math.abs(v.z - c0.z)); }
+  rx *= 0.96; rz *= 0.96;
+  const pts = (armPath || [[0, 0, 0], [0, -arm * 0.5, 0], [0, -arm, 0]]).map((p, k) => k === 0 ? c0.clone() : new THREE.Vector3(c0.x + p[0], c0.y + p[1], c0.z + p[2]));
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+  const NS = 40, down = new THREE.Vector3(0, -1, 0), q = new THREE.Quaternion(), o = new THREE.Vector3();
+  const pos = Array.from(P.array), idx = Array.from(I), base = P.count;
+  for (let k = 1; k <= NS; k++) {
+    const t = k / NS, C = curve.getPointAt(t), T = curve.getTangentAt(t).normalize();
+    q.setFromUnitVectors(down, T);
+    const b = Math.min(1, t / 0.14), bl = b * b * (3 - 2 * b), sc = 1 + 0.22 * t;
+    for (let r = 0; r < M; r++) {
+      const v = ring0[r], dx = v.x - c0.x, dz = v.z - c0.z, a = Math.atan2(dz / rz, dx / rx);
+      const ex = Math.cos(a) * rx * sc, ez = Math.sin(a) * rz * sc;
+      o.set(dx + (ex - dx) * bl, 0, dz + (ez - dz) * bl).applyQuaternion(q).add(C);
+      pos.push(o.x, o.y, o.z);
+    }
+  }
+  // faces : le bord a→b de la main (sens de la main) donne le sens du fût
+  const id = (k, r) => (k === 0 ? loop[r % M] : base + (k - 1) * M + (r % M));
+  for (let k = 0; k < NS; k++) for (let r = 0; r < M; r++) {
+    const a = id(k, r), b = id(k, r + 1), c = id(k + 1, r), d = id(k + 1, r + 1);
+    idx.push(b, a, c, b, c, d);
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setIndex(idx);
+  return out;
 }
 
 // Une main de béton, prête à poser. Repère de sortie : poignet à l'origine,
@@ -190,29 +270,16 @@ export function sculptHand(src, pose, { mirror = false, subdiv = 2, arm = 0.2, a
   }
   let g = geo;
   for (let s = 0; s < subdiv; s++) g = loopSubdivide(g);
-  // avant-bras : un fût ovale qui part du poignet et file vers −Y
-  if (arm > 0) {
-    const P = g.attributes.position; let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
-    for (let i = 0; i < P.count; i++) { const y = P.getY(i); if (y > CUT && y < CUT + 0.012) { minX = Math.min(minX, P.getX(i)); maxX = Math.max(maxX, P.getX(i)); minZ = Math.min(minZ, P.getZ(i)); maxZ = Math.max(maxZ, P.getZ(i)); } }
-    const rx = Math.max(0.018, (maxX - minX) / 2), rz = Math.max(0.012, (maxZ - minZ) / 2), cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
-    // L'avant-bras : un fût ovale le long d'un chemin (repère de la main),
-    // qui démarre DANS la main (pas de couture au poignet) — droit vers −Y,
-    // ou courbé (armPath : points) pour rentrer dans le mur comme un coude.
-    const pts = (armPath || [[0, 0.03, 0], [0, -arm * 0.5, 0], [0, -arm, 0]]).map((p, k) => k === 0 ? [p[0], CUT + 0.016, p[2]] : p).map((p) => new THREE.Vector3(cx + p[0], p[1], cz + p[2]));
-    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    const NS = 48, NR = 36, fr = curve.computeFrenetFrames(NS, false), lp = [], li = [];
-    for (let k = 0; k <= NS; k++) {
-      const t = k / NS, c0 = curve.getPointAt(t), Nn = fr.normals[k], Bn = fr.binormals[k];
-      // (au poignet, un peu plus large que la coupe de la main : il la recouvre)
-      const sc = (t < 0.06 ? 0.97 + 0.11 * (t / 0.06) : t < 0.14 ? 1.06 - 0.06 * ((t - 0.06) / 0.08) : 1) * (1 + 0.14 * t);
-      for (let r = 0; r <= NR; r++) { const a = r / NR * Math.PI * 2; lp.push(c0.x + (Math.cos(a) * Nn.x * rx + Math.sin(a) * Bn.x * rz) * sc, c0.y + (Math.cos(a) * Nn.y * rx + Math.sin(a) * Bn.y * rz) * sc, c0.z + (Math.cos(a) * Nn.z * rx + Math.sin(a) * Bn.z * rz) * sc); }
-    }
-    for (let k = 0; k < NS; k++) for (let r = 0; r < NR; r++) { const a = k * (NR + 1) + r, b = a + NR + 1; li.push(a, b, a + 1, a + 1, b, b + 1); }
-    const lathe = new THREE.BufferGeometry(); lathe.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3)); lathe.setIndex(li);
-    const gi = g.index ? g : g;
-    g = mergeGeometries([gi.index ? gi.toNonIndexed() : gi, lathe.toNonIndexed()]);
+  // avant-bras : un fût qui part EXACTEMENT du bord coupé du poignet (les
+  // mêmes sommets : aucune couture), s'arrondit en ovale et file le long d'un
+  // chemin — droit, ou courbé (armPath) pour rentrer dans le mur.
+  if (arm > 0) g = addForearm(g, arm, armPath);
+  if (mirror) {
+    g.applyMatrix4(new THREE.Matrix4().makeScale(-1, 1, 1));
+    if (!g.index) g = mergeVertices(g, 1e-5);
+    const I = g.index.array; for (let t = 0; t < I.length; t += 3) { const a = I[t + 1]; I[t + 1] = I[t + 2]; I[t + 2] = a; }
+    g.index.needsUpdate = true;
   }
-  if (mirror) { g.applyMatrix4(new THREE.Matrix4().makeScale(-1, 1, 1)); const p = g.attributes.position; for (let i = 0; i < p.count; i += 3) { for (let c = 0; c < 3; c++) { const a = p.getComponent(i + 1, c); p.setComponent(i + 1, c, p.getComponent(i + 2, c)); p.setComponent(i + 2, c, a); } } }
   g = g.index ? g : mergeVertices(g, 1e-5);
   g.computeVertexNormals();
   triplanarUV(g, 7);
@@ -226,6 +293,9 @@ export const POSES = {
   // soutenir : la main debout contre le bas de la toile, paume contre la peinture,
   // les doigts un peu repliés (le bout appuie)
   lift: { curl: [[0.12, 0.25, 0.32], [0.1, 0.24, 0.3], [0.12, 0.25, 0.3], [0.16, 0.28, 0.3]], thumb: [0.15, 0.1, 0.1], thumbIn: -0.35, spread: 0.07 },
+  // porter : la paume ouverte vers le haut, la toile posée dedans, les doigts
+  // qui se relèvent doucement devant elle (comme on porte un plateau, un livre)
+  cradle: { curl: [[0.18, 0.32, 0.3], [0.16, 0.34, 0.3], [0.2, 0.36, 0.3], [0.26, 0.4, 0.32]], thumb: [0.05, 0.12, 0.14], thumbIn: -0.15, spread: 0.06 },
   // soutenir par-dessous : la paume ouverte vers le haut, les doigts à peine relevés
   support: { curl: [[0.2, 0.3, 0.18], [0.22, 0.32, 0.18], [0.24, 0.32, 0.18], [0.28, 0.34, 0.18]], thumb: [0.35, 0.2, 0.12], spread: 0.05 },
 };

@@ -305,6 +305,20 @@ Les tests de cette session ont été faits en rendu logiciel (Brave headless) :
 - Soleil adouci (×0,48) et sol moins brillant (clearcoat ×0,7, rugosité 0,5) :
   les bandes de soleil sur le béton ne brûlent plus au blanc.
 
+### Session du 23 décembre 2026 (nuit, suite) — mains affinées, toiles posées dedans
+- Doigts affinés et effilés (`slimFingers` : chaque sommet ramené vers l'axe
+  de sa phalange, k = 0,78, rien à la jointure, plus fin vers le bout).
+- Avant-bras refait (`addForearm`) : il part des sommets mêmes du bord coupé
+  du poignet (aucune couture), devient ovale, s'élargit vers le coude.
+- Nouvelle pose `cradle` (porter) : paume vers le haut, avant-bras qui SORT
+  DU MUR, la toile posée au milieu de la paume (elle s'y enfonce de 4 mm :
+  plus d'écart), doigts qui se relèvent devant. gris-blanc et jaune-bleu :
+  deux mains (t 0,27 / 0,73, pouces vers l'extérieur).
+- Les toiles tenues par des mains s'écartent du mur (`handStandoff` :
+  l'avant-bras visible = ARM_OUT × échelle, ≈ 27 cm) ; posées dessous, elles
+  PENCHENT, le haut appuyé contre le mur (`lean`). Le visage (deux mains qui
+  agrippent les côtés) est décollé de ~33 cm : on voit les bras sortir du mur.
+
 ### Session du 23 décembre 2026 (nuit) — mains de béton en vraie 3D
 - Les corps « photo » (silhouettes gonflées, puis profondeur Depth Anything)
   ne plaisaient pas : REMPLACÉS par de vraies mains 3D sculptées en béton
