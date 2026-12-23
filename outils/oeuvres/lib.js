@@ -235,7 +235,7 @@ A.offsetFill = (id, x0, y0, x1, y1, dx, dy, feather = 36) => {
 // selon sa largeur (distance au bord → profil circulaire), un peu de détail
 // des plis en plus. Hauteur en unités de hauteur de toile / HS.
 A.HS = 0.12;
-A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, skinTest = null } = {}) => {
+A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, skinTest = null, depth = null } = {}) => {
   const id = A.imgData(await A.load('/in/' + name + '.png')), { width: W, height: H, data } = id;
   // homographie u,v → photo
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
@@ -250,9 +250,9 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
   u0 -= 0.01; u1 += 0.01; v0 -= 0.01; v1 += 0.01;
   const ow = Math.round((u1 - u0) * pxu), oh = Math.round((v1 - v0) * pxu), n = ow * oh;
   const rgba = new Uint8ClampedArray(n * 4), mask = new Uint8Array(n), onCanvas = new Uint8Array(n);
-  const PX = new Float32Array(n), PY = new Float32Array(n);
+  const PX = new Float32Array(n), PY = new Float32Array(n), DP = new Float32Array(n).fill(-1), DB = new Int8Array(n).fill(-1);
   for (let j = 0; j < oh; j++) for (let i = 0; i < ow; i++) {
-    const u = u0 + (i + 0.5) / pxu, v = v0 + (j + 0.5) / pxu, [x, y] = M(u, v), k = j * ow + i; PX[k] = x; PY[k] = y;
+    const u = u0 + (i + 0.5) / pxu, v = v0 + (j + 0.5) / pxu, [x, y] = M(u, v), k = j * ow + i; PX[k] = x; PY[k] = y; if (depth) for (let zb = 0; zb < depth.length; zb++) { const [bx0, by0, bx1, by1] = depth[zb].box; if (x >= bx0 && x < bx1 && y >= by0 && y < by1) { DP[k] = A.depthAt([depth[zb]], x, y); DB[k] = zb; break; } }
     const xi = Math.min(W - 2, Math.max(0, Math.floor(x))), yi = Math.min(H - 2, Math.max(0, Math.floor(y))), fx = x - xi, fy = y - yi;
     for (let c = 0; c < 4; c++) { const p = (yi * W + xi) * 4 + c; rgba[k * 4 + c] = (data[p] * (1 - fx) + data[p + 4] * fx) * (1 - fy) + (data[p + W * 4] * (1 - fx) + data[p + W * 4 + 4] * fx) * fy; }
     const inside = u > -0.014 && u < 1.014 && v > -0.014 && v < 1.014; // (avec le liseré du bord de la toile)
@@ -281,7 +281,7 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
   // derrière la toile : ce qui touche son bas (robe, main, bras) est prolongé
   // vers le haut de 4 % (caché par la toile) — pas de jour entre les deux
   const behind = new Uint8Array(n);
-  { const jb = Math.round((1.016 - v0) * pxu), jt = Math.round((0.96 - v0) * pxu);
+  if (!skinOnly) { const jb = Math.round((1.016 - v0) * pxu), jt = Math.round((0.96 - v0) * pxu);
     for (let i = 0; i < ow; i++) { const ks = jb * ow + i; if (jb >= oh || !mk[ks]) continue;
       for (let j = jt; j < jb; j++) { const k = j * ow + i; if (mk[k]) continue; mk[k] = 1; behind[k] = 1; for (let c = 0; c < 4; c++) rgba[k * 4 + c] = rgba[ks * 4 + c]; } } }
   // distance au bord (chanfrein 3-4, deux passes)
@@ -326,6 +326,20 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
   for (let j = 0; j < OH; j++) for (let i = 0; i < ow; i++) { let m = 0; for (let t = Math.max(0, i - rr2); t <= Math.min(ow - 1, i + rr2); t += 2) m = Math.max(m, D2[j * ow + t]); T2[j * ow + i] = m; }
   for (let i = 0; i < ow; i++) for (let j = 0; j < OH; j++) { let m = 0; for (let t = Math.max(0, j - rr2); t <= Math.min(OH - 1, j + rr2); t += 2) m = Math.max(m, T2[t * ow + i]); R2[j * ow + i] = m; }
   const RB = A.blur(R2, ow, OH, rr2 * 0.5), H2 = new Float32Array(N2); let hmax = 0;
+  // PROFONDEUR ESTIMÉE (Depth Anything) : normalisée main par main (5e–95e
+  // centile dans la silhouette), plus son détail fin (phalanges, articulations)
+  let DN = null, DD = null;
+  if (depth) {
+    DN = new Float32Array(N2).fill(-1); DD = new Float32Array(N2);
+    for (let zb = 0; zb < depth.length; zb++) {
+      const vals = []; for (let k2 = 0; k2 < n; k2++) if (M2[k2] && DB[k2] === zb && DP[k2] >= 0) vals.push(DP[k2]);
+      if (vals.length < 50) continue; vals.sort((a1, b1) => a1 - b1);
+      const lo2 = vals[(vals.length * 0.05) | 0], hi2 = vals[(vals.length * 0.97) | 0];
+      for (let k2 = 0; k2 < n; k2++) if (M2[k2] && DB[k2] === zb && DP[k2] >= 0) DN[k2] = Math.min(1, Math.max(0, (DP[k2] - lo2) / (hi2 - lo2 || 1)));
+    }
+    const Dm = new Float32Array(N2); for (let k2 = 0; k2 < N2; k2++) Dm[k2] = DN[k2] >= 0 ? DN[k2] : 0;
+    const Db = A.blur(Dm, ow, OH, pxu * 0.008); for (let k2 = 0; k2 < N2; k2++) DD[k2] = DN[k2] >= 0 ? DN[k2] - Db[k2] : 0;
+  }
   // détail des mains (articulations, plis, ongles) tiré des ombres de la photo
   let LD = null;
   if (skinOnly) { const Lm = new Float32Array(N2); for (let k2 = 0; k2 < n; k2++) Lm[k2] = (rgba[k2 * 4] * 0.3 + rgba[k2 * 4 + 1] * 0.59 + rgba[k2 * 4 + 2] * 0.11) / 255; const a1 = A.blur(Lm, ow, OH, pxu * 0.002), a2b = A.blur(Lm, ow, OH, pxu * 0.012); LD = new Float32Array(N2); for (let k2 = 0; k2 < N2; k2++) LD[k2] = (a1[k2] - a2b[k2]) * 0.035; }
@@ -334,7 +348,12 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
     const r = Math.max(RB[k2], D2[k2], 1), dd = Math.min(D2[k2], r);
     let hu = Math.sqrt(Math.max(0, dd * (2 * r - dd))) / pxu;
     hu = 0.15 * Math.tanh(hu / 0.15);
-    if (skinOnly && LD) hu += LD[k2] * Math.min(1, dd / (pxu * 0.006));
+    if (DN && DN[k2] >= 0) {
+      // le gonflement garde les bords au mur ; la profondeur fait avancer ce qui
+      // est devant (doigts, pouce, dos de la main) ; son détail creuse les plis
+      const edge = Math.min(1, dd / (pxu * 0.004));
+      hu = hu * (0.45 + 0.95 * DN[k2]) + DD[k2] * 0.022 * edge;
+    } else if (skinOnly && LD) hu += LD[k2] * Math.min(1, dd / (pxu * 0.006));
     if (OC[k2]) hu += 0.017; // (× 1,6 dans la galerie : juste devant la toile)
     if (BH[k2]) hu = Math.min(hu, 0.008);
     H2[k2] = hu; hmax = Math.max(hmax, hu);
@@ -345,8 +364,8 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
   const n1 = new Float32Array(N2), n2 = new Float32Array(N2), PO = new Float32Array(N2);
   for (let k2 = 0; k2 < N2; k2++) { n1[k2] = rnd(); n2[k2] = rnd(); }
   const m1 = A.blur(n1, ow, OH, pxu * 0.05), m2 = A.blur(n2, ow, OH, pxu * 0.012), m3 = A.blur(n2, ow, OH, pxu * 0.0015);
-  const np = Math.round(N2 / (pxu * pxu) * 2600); // ≈ 2 600 pores par m² de toile
-  for (let t = 0; t < np; t++) { const x = rnd() * ow, y = rnd() * OH, r = (0.6 + rnd() * rnd() * 3.2) * pxu * 0.0011; for (let j = Math.floor(y - r - 1); j <= y + r + 1; j++) for (let i = Math.floor(x - r - 1); i <= x + r + 1; i++) { if (i < 0 || j < 0 || i >= ow || j >= OH) continue; const d0 = Math.hypot(i - x, j - y) / r; if (d0 < 1) PO[j * ow + i] = Math.max(PO[j * ow + i], Math.sqrt(1 - d0 * d0)); } }
+  const np = Math.round(N2 / (pxu * pxu) * 1500); // (pores plus rares et plus fins : sur une main, de grosses taches)
+  for (let t = 0; t < np; t++) { const x = rnd() * ow, y = rnd() * OH, r = (0.5 + rnd() * rnd() * 2.0) * pxu * 0.0009; for (let j = Math.floor(y - r - 1); j <= y + r + 1; j++) for (let i = Math.floor(x - r - 1); i <= x + r + 1; i++) { if (i < 0 || j < 0 || i >= ow || j >= OH) continue; const d0 = Math.hypot(i - x, j - y) / r; if (d0 < 1) PO[j * ow + i] = Math.max(PO[j * ow + i], Math.sqrt(1 - d0 * d0)); } }
   const lo = (a) => { let mn = 1, mx = 0; for (let k2 = 0; k2 < N2; k2 += 7) { mn = Math.min(mn, a[k2]); mx = Math.max(mx, a[k2]); } return (v) => (v - mn) / (mx - mn || 1); };
   const f1 = lo(m1), f2 = lo(m2), f3 = lo(m3);
   const out = {};
@@ -354,12 +373,37 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, ski
     const aw = Math.round(ow * sc), ah = Math.round(OH * sc), at = (arr, i, j) => arr[Math.min(OH - 1, Math.floor(j / sc)) * ow + Math.min(ow - 1, Math.floor(i / sc))];
     out['corps-a' + sfx] = await A.save(name + '/corps-a' + sfx + '.jpg', aw, ah, (d) => { for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, v = at(M2, i, j) ? 255 : 0; d[k2 * 4] = d[k2 * 4 + 1] = d[k2 * 4 + 2] = v; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.95);
     out['corps-h' + sfx] = await A.save(name + '/corps-h' + sfx + '.jpg', aw, ah, (d) => { for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, v = Math.round(Math.min(1, at(Hs, i, j) / (HS * 1.4)) * 255); d[k2 * 4] = d[k2 * 4 + 1] = d[k2 * 4 + 2] = v; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.95);
-    out['corps-c' + sfx] = await A.save(name + '/corps-c' + sfx + '.jpg', aw, ah, (d) => { for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i; const a = f1(at(m1, i, j)), b = f2(at(m2, i, j)), c = f3(at(m3, i, j)), po = at(PO, i, j); let v = 0.6 + 0.12 * (a - 0.5) + 0.07 * (b - 0.5) + 0.06 * (c - 0.5) - 0.32 * po; const wa = 0.01 * (a - 0.5); d[k2 * 4] = Math.max(0, Math.min(255, (v + wa) * 205)); d[k2 * 4 + 1] = Math.max(0, Math.min(255, v * 200)); d[k2 * 4 + 2] = Math.max(0, Math.min(255, (v - wa) * 190)); d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
+    out['corps-c' + sfx] = await A.save(name + '/corps-c' + sfx + '.jpg', aw, ah, (d) => { for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i; const a = f1(at(m1, i, j)), b = f2(at(m2, i, j)), c = f3(at(m3, i, j)), po = at(PO, i, j); let v = 0.62 + 0.10 * (a - 0.5) + 0.06 * (b - 0.5) + 0.05 * (c - 0.5) - 0.16 * po; const wa = 0.01 * (a - 0.5); d[k2 * 4] = Math.max(0, Math.min(255, (v + wa) * 188)); d[k2 * 4 + 1] = Math.max(0, Math.min(255, v * 192)); d[k2 * 4 + 2] = Math.max(0, Math.min(255, (v - wa) * 198)); d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
     const kk = pxu * sc;
-    out['corps-n' + sfx] = await A.save(name + '/corps-n' + sfx + '.jpg', aw, ah, (d) => { const hh = (i, j) => at(Hs, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0012 * at(PO, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0003 * f3(at(m3, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j)))); for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, gx = (hh(i + 1, j) - hh(i - 1, j)) * 0.5 * kk, gy = (hh(i, j + 1) - hh(i, j - 1)) * 0.5 * kk, l = Math.hypot(gx, gy, 1); d[k2 * 4] = (-gx / l * 0.5 + 0.5) * 255; d[k2 * 4 + 1] = (gy / l * 0.5 + 0.5) * 255; d[k2 * 4 + 2] = (1 / l * 0.5 + 0.5) * 255; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
+    out['corps-n' + sfx] = await A.save(name + '/corps-n' + sfx + '.jpg', aw, ah, (d) => { const hh = (i, j) => at(Hs, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0006 * at(PO, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j))) - 0.0003 * f3(at(m3, Math.min(aw - 1, Math.max(0, i)), Math.min(ah - 1, Math.max(0, j)))); for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) { const k2 = j * aw + i, gx = (hh(i + 1, j) - hh(i - 1, j)) * 0.5 * kk, gy = (hh(i, j + 1) - hh(i, j - 1)) * 0.5 * kk, l = Math.hypot(gx, gy, 1); d[k2 * 4] = (-gx / l * 0.5 + 0.5) * 255; d[k2 * 4 + 1] = (gy / l * 0.5 + 0.5) * 255; d[k2 * 4 + 2] = (1 / l * 0.5 + 0.5) * 255; d[k2 * 4 + 3] = 255; } }, 'image/jpeg', 0.92);
   }
   const v1n = v0 + OH / pxu;
   let jmax = 0; for (let k2 = 0; k2 < N2; k2++) if (M2[k2] && !BH[k2]) jmax = Math.max(jmax, (k2 / ow) | 0);
   const vb = v0 + (jmax + 1) / pxu; // le vrai bas de la sculpture
   return { u0: +u0.toFixed(4), u1: +u1.toFixed(4), v0: +v0.toFixed(4), v1: +v1n.toFixed(4), vb: +vb.toFixed(4), hmax: +hmax.toFixed(4), ow, oh: OH, ...out };
 };
+// ---- Profondeur estimée (Depth Anything V2 small, Apache-2.0, Transformers.js) ----
+// Pour un rectangle de la photo : une carte de profondeur relative (plus grand =
+// plus proche). Sert à sculpter les mains avec leur vrai relief (doigts,
+// articulations, creux de la paume) au lieu d'un simple gonflement.
+A.depthPipe = null;
+A.depth = async (name, box) => {
+  if (!A.depthPipe) {
+    const T = await import('/node_modules/@huggingface/transformers/dist/transformers.min.js');
+    T.env.allowLocalModels = false;
+    let dev = 'webgpu'; try { if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) dev = 'wasm'; } catch { dev = 'wasm'; }
+    A.depthPipe = await T.pipeline('depth-estimation', 'onnx-community/depth-anything-v2-small', { device: dev, dtype: 'fp32' });
+    A.depthDev = dev; A.T = T;
+  }
+  const im = await A.load('/in/' + name + '.png');
+  const [x0, y0, x1, y1] = box.map(Math.round), w = x1 - x0, h = y1 - y0;
+  const c = new OffscreenCanvas(w, h), g = c.getContext('2d');
+  g.fillStyle = '#7a7670'; g.fillRect(0, 0, w, h); g.drawImage(im, -x0, -y0);
+  const blob = await c.convertToBlob({ type: 'image/png' }), url = URL.createObjectURL(blob);
+  const out = await A.depthPipe(url);
+  const d = out.depth; // RawImage niveaux de gris, à la taille de l'entrée
+  const data = new Float32Array(d.width * d.height), ch = d.channels || 1;
+  for (let i = 0; i < d.width * d.height; i++) data[i] = d.data[i * ch] / 255;
+  return { box: [x0, y0, x1, y1], w: d.width, h: d.height, data, dev: A.depthDev };
+};
+A.depthAt = (D, x, y) => { if (!D) return null; for (const z of D) { const [x0, y0, x1, y1] = z.box; if (x >= x0 && x < x1 && y >= y0 && y < y1) { const i = Math.min(z.w - 1, Math.floor((x - x0) / (x1 - x0) * z.w)), j = Math.min(z.h - 1, Math.floor((y - y0) / (y1 - y0) * z.h)); return z.data[j * z.w + i]; } } return null; };
