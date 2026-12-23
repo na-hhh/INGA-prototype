@@ -5104,7 +5104,7 @@ function artSurface(mat, w, h, d) {
 // béton coulé poreux — marbrures douces comme le sol, granulats, cavités
 // (corps-c, corps-n). Ils sortent du mur, là où ils sont sur la photo, et
 // tiennent la toile ; la main posée sur la toile passe devant elle.
-const BODY_HS = 0.12 * 1.4;
+const BODY_HS = 0.12 * 1.4 * 1.6; // (mains : volume × 1,6)
 function bodySurface(o, w, h, d, lite) {
   const c = o.corps, base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/', sfx = lite ? '-m' : '';
   const bw = (c.u1 - c.u0) * w, bh = (c.v1 - c.v0) * h;
@@ -5112,7 +5112,7 @@ function bodySurface(o, w, h, d, lite) {
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaTest: 0.5 });
   // (?v= : une version d'adresse — un « introuvable » mis en cache par Cloudflare
   // avant la mise en ligne cachait les corps)
-  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=3', (t) => { cb(t); done(); }, undefined, done)));
+  const ld = (f, cb) => artLoads.push(new Promise((done) => artTexLoader.load(base + f + '?v=4', (t) => { cb(t); done(); }, undefined, done)));
   ld('corps-c' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.needsUpdate = true; });
   ld('corps-a' + sfx + '.jpg', (t) => { mat.alphaMap = t; depth.alphaMap = t; mat.needsUpdate = depth.needsUpdate = true; });
   ld('corps-h' + sfx + '.jpg', (t) => { for (const m of [mat, depth]) { m.displacementMap = t; m.displacementScale = BODY_HS * h; m.needsUpdate = true; } });

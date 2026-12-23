@@ -235,7 +235,7 @@ A.offsetFill = (id, x0, y0, x1, y1, dx, dy, feather = 36) => {
 // selon sa largeur (distance au bord → profil circulaire), un peu de détail
 // des plis en plus. Hauteur en unités de hauteur de toile / HS.
 A.HS = 0.12;
-A.body = async (name, q, handTest, { pxu = 1100, legs = 0 } = {}) => {
+A.body = async (name, q, handTest, { pxu = 1100, legs = 0, skinOnly = false, skinTest = null } = {}) => {
   const id = A.imgData(await A.load('/in/' + name + '.png')), { width: W, height: H, data } = id;
   // homographie u,v → photo
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
@@ -250,8 +250,9 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0 } = {}) => {
   u0 -= 0.01; u1 += 0.01; v0 -= 0.01; v1 += 0.01;
   const ow = Math.round((u1 - u0) * pxu), oh = Math.round((v1 - v0) * pxu), n = ow * oh;
   const rgba = new Uint8ClampedArray(n * 4), mask = new Uint8Array(n), onCanvas = new Uint8Array(n);
+  const PX = new Float32Array(n), PY = new Float32Array(n);
   for (let j = 0; j < oh; j++) for (let i = 0; i < ow; i++) {
-    const u = u0 + (i + 0.5) / pxu, v = v0 + (j + 0.5) / pxu, [x, y] = M(u, v), k = j * ow + i;
+    const u = u0 + (i + 0.5) / pxu, v = v0 + (j + 0.5) / pxu, [x, y] = M(u, v), k = j * ow + i; PX[k] = x; PY[k] = y;
     const xi = Math.min(W - 2, Math.max(0, Math.floor(x))), yi = Math.min(H - 2, Math.max(0, Math.floor(y))), fx = x - xi, fy = y - yi;
     for (let c = 0; c < 4; c++) { const p = (yi * W + xi) * 4 + c; rgba[k * 4 + c] = (data[p] * (1 - fx) + data[p + 4] * fx) * (1 - fy) + (data[p + W * 4] * (1 - fx) + data[p + W * 4 + 4] * fx) * fy; }
     const inside = u > -0.014 && u < 1.014 && v > -0.014 && v < 1.014; // (avec le liseré du bord de la toile)
@@ -262,6 +263,21 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0 } = {}) => {
   // nettoyage : ouverture (retire les grains isolés), puis fermeture
   const morph = (src, grow) => { const o = src.slice(); for (let j = 1; j < oh - 1; j++) for (let i = 1; i < ow - 1; i++) { const k = j * ow + i, s = src[k - 1] + src[k + 1] + src[k - ow] + src[k + ow]; o[k] = grow ? (s > 0 ? 1 : src[k]) : (s < 4 ? 0 : src[k]); } return o; };
   let mk = mask; for (let t = 0; t < 2; t++) mk = morph(mk, false); for (let t = 0; t < 2; t++) mk = morph(mk, true);
+  // MAINS SEULEMENT : on ne garde que la peau (mains, avant-bras) — plus de
+  // robe ni de short — et les bijoux pris entre deux doigts (fermeture).
+  if (skinOnly) {
+    // la silhouette d'origine, seulement dans les zones des mains / avant-bras
+    // (skinTest(r, g, b, x, y) : zone de la photo + teinte), sans éroder les
+    // doigts ; une fermeture légère recolle bagues et bracelet
+    let sk = new Uint8Array(n);
+    for (let k = 0; k < n; k++) if (mk[k] && skinTest(rgba[k * 4], rgba[k * 4 + 1], rgba[k * 4 + 2], PX[k], PY[k])) sk[k] = 1;
+    for (let t = 0; t < 3; t++) sk = morph(sk, true);
+    for (let t = 0; t < 3; t++) sk = morph(sk, false);
+    for (let k = 0; k < n; k++) mk[k] = mk[k] && sk[k] ? 1 : 0;
+    const lab = new Int32Array(n), sizes = [0]; let L0 = 0;
+    for (let k = 0; k < n; k++) if (mk[k] && !lab[k]) { L0++; let cnt = 0; const st = [k]; lab[k] = L0; while (st.length) { const c0 = st.pop(); cnt++; const x = c0 % ow, y = (c0 / ow) | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= ow || yy >= oh) continue; const c1 = yy * ow + xx; if (mk[c1] && !lab[c1]) { lab[c1] = L0; st.push(c1); } } } sizes.push(cnt); }
+    for (let k = 0; k < n; k++) if (mk[k] && sizes[lab[k]] < n * 0.00015) mk[k] = 0;
+  }
   // derrière la toile : ce qui touche son bas (robe, main, bras) est prolongé
   // vers le haut de 4 % (caché par la toile) — pas de jour entre les deux
   const behind = new Uint8Array(n);
@@ -310,12 +326,16 @@ A.body = async (name, q, handTest, { pxu = 1100, legs = 0 } = {}) => {
   for (let j = 0; j < OH; j++) for (let i = 0; i < ow; i++) { let m = 0; for (let t = Math.max(0, i - rr2); t <= Math.min(ow - 1, i + rr2); t += 2) m = Math.max(m, D2[j * ow + t]); T2[j * ow + i] = m; }
   for (let i = 0; i < ow; i++) for (let j = 0; j < OH; j++) { let m = 0; for (let t = Math.max(0, j - rr2); t <= Math.min(OH - 1, j + rr2); t += 2) m = Math.max(m, T2[t * ow + i]); R2[j * ow + i] = m; }
   const RB = A.blur(R2, ow, OH, rr2 * 0.5), H2 = new Float32Array(N2); let hmax = 0;
+  // détail des mains (articulations, plis, ongles) tiré des ombres de la photo
+  let LD = null;
+  if (skinOnly) { const Lm = new Float32Array(N2); for (let k2 = 0; k2 < n; k2++) Lm[k2] = (rgba[k2 * 4] * 0.3 + rgba[k2 * 4 + 1] * 0.59 + rgba[k2 * 4 + 2] * 0.11) / 255; const a1 = A.blur(Lm, ow, OH, pxu * 0.002), a2b = A.blur(Lm, ow, OH, pxu * 0.012); LD = new Float32Array(N2); for (let k2 = 0; k2 < N2; k2++) LD[k2] = (a1[k2] - a2b[k2]) * 0.035; }
   for (let k2 = 0; k2 < N2; k2++) {
     if (!M2[k2]) continue;
     const r = Math.max(RB[k2], D2[k2], 1), dd = Math.min(D2[k2], r);
     let hu = Math.sqrt(Math.max(0, dd * (2 * r - dd))) / pxu;
     hu = 0.15 * Math.tanh(hu / 0.15);
-    if (OC[k2]) hu += 0.03;
+    if (skinOnly && LD) hu += LD[k2] * Math.min(1, dd / (pxu * 0.006));
+    if (OC[k2]) hu += 0.017; // (× 1,6 dans la galerie : juste devant la toile)
     if (BH[k2]) hu = Math.min(hu, 0.008);
     H2[k2] = hu; hmax = Math.max(hmax, hu);
   }
