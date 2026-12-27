@@ -1,5 +1,59 @@
 # Suite du travail — note pour la prochaine session
 
+## ▶ REPRISE SUR LE PC NIXOS (note du 27 décembre 2026, écrite depuis le Mac)
+
+État de référence : `origin/inga-lele-dev` = `origin/main` = commit `7141bee`
+(« Mains retirées ; toiles encastrées… »), au moins. Tout ce qui a été fait
+sur le Mac est poussé.
+
+À faire en arrivant sur le PC NixOS, DANS L'ORDRE :
+1. `git fetch origin` puis `git status` / `git log --oneline -5` : regarder
+   ce que le PC a en local qui n'est PAS sur GitHub. Le travail « miroir /
+   passage secret » fait sur ce PC n'a jamais été poussé (voir la session du
+   21 décembre plus bas).
+2. Avant toute fusion, mettre ce travail local à l'abri :
+   `git branch sauvegarde-nixos-$(date +%F)` puis
+   `git push origin sauvegarde-nixos-$(date +%F)`.
+3. Fusionner avec le travail du Mac : `git merge origin/inga-lele-dev`
+   (plutôt qu'un rebase : l'historique reste lisible). Conflits attendus
+   surtout dans `src/main.js` (fichier énorme, ~10 000 lignes) et `SUITE.md` :
+   garder LES DEUX côtés (le miroir du PC + tout ce qui suit).
+4. Vérifier : `npm run dev -- --port 5180` → la galerie démarre, le miroir est
+   là, les toiles des murs est/ouest sont dans leurs niches ; `node --test
+   tests/` passe.
+5. Pousser : `git push origin HEAD:inga-lele-dev`, puis, avec l'accord de
+   Léandre, `git push origin HEAD:main`. `main` = le site public
+   inga-proto.art, reconstruit par le NAS d'une amie (avec du retard ;
+   l'action GitHub « Deploy » échoue, secrets Tailscale absents : normal).
+
+Ce qui a été fait sur le Mac depuis le 21 décembre (détails dans les sessions
+plus bas) :
+- Fumée plus fluide ; deux ruisseaux de fumée dans l'entrée et les couloirs,
+  qui longent les murs des salles et plongent dans les bassins (bassins
+  d'équerre) ; jointures de l'entrée et petit pont réparés.
+- Bancs, jardinières, etc. replacés après l'agrandissement du hall.
+- Fluidité : hall et salles (résolution qui ne change plus sans arrêt,
+  ombres et plantes allégées, plus de recompilations de matériaux en cours de
+  route). Marche dans le hall : p50 ≈ 18 ms, p95 ≈ 35–40 ms.
+- 3 nouvelles œuvres (gris-blanc, visage, jaune-bleu : titres, dimensions,
+  années À CONFIRMER par Léandre) ; VRAI RELIEF 3D sur toutes les toiles
+  (surface déplacée par la carte de hauteur, 3 niveaux de détail) ;
+  couleurs FIDÈLES à la toile (`artTrue` : pas de tone mapping sur les toiles).
+- Domaines (îles flottantes, plantes) retirés pour la fluidité ; leur code
+  est gardé dans la branche `sauvegarde-domaines`.
+- Corps puis mains de béton qui tenaient les toiles : essayés, puis RETIRÉS à
+  la demande de Léandre (code inactif gardé : `src/handSculpt.js`).
+- DERNIER ÉTAT : chaque toile des murs est/ouest est ENCASTRÉE dans une
+  niche du mur de béton (6 cm de jour autour = un cadre, face 1,5 cm en
+  retrait). Réglages : `NICHE_JOUR`, `NICHE_RETRAIT` dans `src/main.js`.
+
+Reste à faire / idées en attente :
+- Titres, dimensions, années des 3 nouvelles œuvres.
+- Peut-être un cadre plus large ou une toile plus enfoncée (à voir avec
+  Léandre).
+- Le petit à-coup au premier geste (création du contexte audio).
+
+
 Dernière session : 22 novembre 2026. Prochaine étape : la 3 (textures en relief). Aussi fait depuis : néons au sol en rubans de lumière, poussière dans les rayons, archipel aléatoire, oiseaux, brouillard des îles, boule du temps, balcon, plantes suspendues qui poussent jusqu'aux fleurs (voir README). Branche de travail : `inga-lele-dev`
 (poussée aussi sur `main`). Le site public (inga-proto.art) est servi par le
 NAS d'une amie : il ne se met à jour que lorsqu'elle le reconstruit depuis
