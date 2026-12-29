@@ -627,7 +627,7 @@ class Atlas {
   dispose() { this.rt.dispose(); }
 }
 
-export function createSmoke3D(renderer, { domain, solidGLSL, sunDir, velConfig, depthTexture = null, uniforms = {}, spawnCenter = null, shadow = null, defaults = {}, overlay = false }) {
+export function createSmoke3D(renderer, { domain, solidGLSL, sunDir, velConfig, depthTexture = null, uniforms = {}, spawnCenter = null, shadow = null, defaults = {}, overlay = false, bufferHeight = null }) {
   MAX_TEX = renderer.capabilities.maxTextureSize;
   const DOM_MIN = new THREE.Vector3().fromArray(domain.min), DOM_SIZE = new THREE.Vector3().fromArray(domain.size);
   const params = {
@@ -1183,7 +1183,7 @@ export function createSmoke3D(renderer, { domain, solidGLSL, sunDir, velConfig, 
     }
     if (params.mode === 'particles') {
       points.visible = active;
-      points.material.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+      points.material.uniforms.uScale.value = (bufferHeight ? bufferHeight() : renderer.domElement.height) / (2 * Math.tan(camera.fov * Math.PI / 360));
       if (active) particleFrame(Math.min(frameDt, 1 / 30));
     }
     if (!active) return;

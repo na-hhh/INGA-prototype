@@ -5,6 +5,8 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
+import { FsrPass } from './fsr.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { SSRPass } from 'three/examples/jsm/postprocessing/SSRPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -130,6 +132,10 @@ if (QUALITY !== 'low') {
 }
 // Résolution interne = taille CSS × renderScale (≤ devicePixelRatio).
 let renderScale = Math.min(devicePixelRatio, Q.maxScale);
+// Hauteur (px) de l'image interne : c'est elle que voient les points (taille
+// des sprites), pas celle du canevas, plus grand quand la reconstruction FSR
+// est active.
+const internalHeight = () => Math.floor(innerHeight * renderScale);
 
 const app = document.querySelector('#app');
 app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Posez le pouce et glissez pour marcher</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p style="font-size:11px;opacity:.6">Œuvre provisoire — à remplacer par une création originale.</p></div>`;
@@ -676,7 +682,63 @@ if (Q.bloom) {
   composer.addPass(bloomPass);
 }
 composer.addPass(new OutputPass());
-if (Q.smaa) composer.addPass(new SMAAPass());
+
+// ---- Anticrénelage et reconstruction --------------------------------------
+// Mode d'anticrénelage, au choix dans RÉGLAGES et gardé par niveau de qualité :
+//   'none' : rien ;
+//   'fxaa' : FXAA, une passe légère (le défaut en LÉGER) ;
+//   'smaa' : SMAA, trois passes, contours plus propres (défaut MOYEN / ÉLEVÉ) ;
+//   'msaa' : MSAA 4× du rendu de la scène, puis SMAA pour ce que le MSAA ne
+//            voit pas (découpes alpha, reflets, bords des effets).
+// Le MSAA suréchantillonne la cible où la scène est dessinée : les tampons du
+// composeur en LÉGER / MOYEN (RenderPass), la cible « beauty » de SSRPass en
+// ÉLEVÉ (profondeur résolue avec elle : SSR, peinture et brouillard la
+// relisent comme avant).
+// Reconstruction (fsr) : FSR 1 d'AMD — voir fsr.js. Les passes lourdes restent
+// à la résolution interne (renderScale) ; la dernière passe reconstruit
+// l'image à la résolution de sortie du canevas (FSR_OUT), au lieu de
+// l'étirement bilinéaire du navigateur. Ce n'est pas le DLSS de NVIDIA,
+// inaccessible depuis un navigateur.
+const AA_MODES = [['none', 'AUCUN'], ['fxaa', 'FXAA'], ['smaa', 'SMAA'], ['msaa', 'MSAA 4× + SMAA']];
+const AA_KEY = 'ingaAA-' + QUALITY;
+const AA = {
+  mode: { low: 'fxaa', medium: 'smaa', high: 'smaa' }[QUALITY],
+  fsr: QUALITY === 'high', // en ÉLEVÉ elle ne s'active que si la résolution interne baisse
+  sharp: 0.8,
+};
+try { Object.assign(AA, JSON.parse(localStorage.getItem(AA_KEY)) || {}); } catch { /* réglages illisibles */ }
+if (!AA_MODES.some(([id]) => id === AA.mode)) AA.mode = 'smaa';
+// Résolution de sortie (× taille CSS) quand la reconstruction est active.
+const FSR_OUT = { low: 1, medium: 1.5, high: 2 }[QUALITY];
+const fsrPass = new FsrPass(AA.sharp);
+composer.addPass(fsrPass);
+let fxaaPass = null, smaaPass = null;
+const outputScale = () => (AA.fsr ? Math.max(renderScale, Math.min(devicePixelRatio, FSR_OUT)) : renderScale);
+// Applique renderScale : le composeur (toutes les passes) à la résolution
+// interne, le canevas à la résolution de sortie. Sans écart entre les deux, la
+// passe FSR est coupée et la passe précédente écrit droit dans le canevas.
+function applyRenderScale() {
+  const out = outputScale();
+  if (renderer.getPixelRatio() !== out) renderer.setPixelRatio(out);
+  composer.setPixelRatio(renderScale);
+  fsrPass.enabled = AA.fsr && renderScale < out - 0.01;
+}
+function applyAA(save = true) {
+  const samples = AA.mode === 'msaa' ? 4 : 0;
+  for (const rt of ssrPass ? [ssrPass.beautyRenderTarget] : [composer.renderTarget1, composer.renderTarget2]) {
+    if (rt.samples !== samples) { rt.samples = samples; rt.dispose(); } // réallouée au prochain rendu
+  }
+  const wantFxaa = AA.mode === 'fxaa', wantSmaa = AA.mode === 'smaa' || AA.mode === 'msaa';
+  // Passes créées à la demande, juste avant la reconstruction.
+  if (wantFxaa && !fxaaPass) composer.insertPass(fxaaPass = new FXAAPass(), composer.passes.indexOf(fsrPass));
+  if (wantSmaa && !smaaPass) composer.insertPass(smaaPass = new SMAAPass(), composer.passes.indexOf(fsrPass));
+  if (fxaaPass) fxaaPass.enabled = wantFxaa;
+  if (smaaPass) smaaPass.enabled = wantSmaa;
+  fsrPass.sharpness = AA.sharp;
+  applyRenderScale();
+  if (save) try { localStorage.setItem(AA_KEY, JSON.stringify(AA)); } catch { /* quota */ }
+}
+applyAA(false);
 
 // ---- Fog brush (F): paint fog density with a sphere, god mode (G) to fly ----
 const fogBrush = { open: false, radius: 12, strength: 4, dist: 18, btn: -1, dirty: false };
@@ -4858,6 +4920,7 @@ const smoke3d = createSmoke3D(renderer, {
   sunDir: SUN_DIR,
   velConfig: () => ({ min: FL_DOMAINS.bac.min, size: FL_DOMAINS.bac.size, geom: { kind: 'bac', cx: BAC.cx, cz: BAC.cz, half: BAC.half, wallT: BAC.wallT, wallH: BAC.wallH, open: BAC.open } }),
   depthTexture: () => (ssrPass ? ssrPass.beautyRenderTarget.depthTexture : null),
+  bufferHeight: internalHeight,
 });
 smoke3d.pass.camera = camera;
 sandboxRoot.add(smoke3d.points);
@@ -4877,6 +4940,7 @@ const smoke3dHall = ssrPass ? createSmoke3D(renderer, {
   depthTexture: () => ssrPass.beautyRenderTarget.depthTexture,
   shadow: () => (sun.castShadow && sun.shadow.map ? { map: sun.shadow.map.texture, matrix: sun.shadow.matrix } : null),
   defaults: { focus: true, follow: true },
+  bufferHeight: internalHeight,
 }) : null;
 if (smoke3dHall) {
   smoke3dHall.pass.camera = camera;
@@ -5673,7 +5737,7 @@ function sparksStep(dt) {
   sparkGeo.attributes.position.needsUpdate = true;
   sparkGeo.attributes.aLife.needsUpdate = true;
   sparkGeo.setDrawRange(0, sparks.n);
-  sparkPoints.material.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+  sparkPoints.material.uniforms.uScale.value = internalHeight() / (2 * Math.tan(camera.fov * Math.PI / 360));
 }
 function fireHadoken() {
   const o = muzzle().clone().addScaledVector(_gd, 0.3), d = _gd.clone();
@@ -8080,7 +8144,7 @@ function sunDustStep() {
   if (!U.tShadow.value && sun.shadow.map) U.tShadow.value = sun.shadow.map.texture;
   U.uCol.value.copy(sun.color);
   U.uGain.value = Math.min(1, sun.intensity / 3.6) * 0.85;
-  U.uScale.value = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  U.uScale.value = internalHeight() / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
 }
 const worldApi = { clock: worldClock, look: WORLD, celestial, skyLook, saveLook: saveWorldLook, applyTone };
 
@@ -10217,6 +10281,15 @@ let menuIsOpen = () => false;
       refreshers.push(slider(body, 'Force', 0, 4, 0.05, () => AO.strength, (v) => { AO.strength = v; applyAO(); }));
       refreshers.push(slider(body, 'Rayon (m)', 0.3, 6, 0.05, () => AO.radius, (v) => { AO.radius = v; applyAO(); }));
     }
+    sec('ANTICRÉNELAGE');
+    const aaRow = mk('div', 'im-row', body);
+    for (const [id, name] of AA_MODES) btn(aaRow, name, () => { AA.mode = id; applyAA(); render(); }, AA.mode === id ? 'on' : '');
+    note('FXAA : le plus léger. SMAA : contours plus propres. MSAA 4× : le plus net sur la géométrie, le plus coûteux.').style.marginTop = '6px';
+    sec('RECONSTRUCTION');
+    const fsrRow = mk('div', 'im-row', body);
+    for (const [on, name] of [[false, 'AUCUNE'], [true, 'FSR 1']]) btn(fsrRow, name, () => { AA.fsr = on; applyAA(); render(); }, AA.fsr === on ? 'on' : '');
+    if (AA.fsr) refreshers.push(slider(body, 'Netteté', 0, 1, 0.05, () => AA.sharp, (v) => { AA.sharp = v; applyAA(); }));
+    note('La scène est calculée à la résolution interne, puis l\'image est reconstruite à celle de l\'écran (AMD FSR 1 : agrandissement qui suit les contours + accentuation). Le DLSS de NVIDIA n\'existe pas dans un navigateur ; FSR 1 en est l\'équivalent sans réseau de neurones.').style.marginTop = '6px';
     if (bloomPass || fogPass) sec('EFFETS');
     if (bloomPass) refreshers.push(check(body, 'Bloom', () => bloomPass.enabled, (v) => { bloomPass.enabled = v; }));
     if (fogPass) refreshers.push(check(body, 'Brouillard volumétrique', () => fogPass.enabled, (v) => { fogPass.enabled = v; }));
@@ -10228,7 +10301,8 @@ let menuIsOpen = () => false;
       const c = camera.position;
       g.innerHTML = [
         ['Domaine', (stationOf(level)?.name || level) + (level === 'hall' ? ' · ' + modeName() : '')], ['Qualité', QUALITY_LABEL[QUALITY]], ['Images / s', fpsNow || '…'],
-        ['Résolution interne', `${renderScale.toFixed(2)} × (${renderer.domElement.width} × ${renderer.domElement.height} px)`],
+        ['Résolution interne', `${renderScale.toFixed(2)} × (${composer.renderTarget1.width} × ${composer.renderTarget1.height} px)`],
+        ['Sortie', `${renderer.domElement.width} × ${renderer.domElement.height} px${fsrPass.enabled ? ' · FSR 1' : ''}`],
         ['Appels de dessin (dernière passe)', ri.calls], ['Triangles (dernière passe)', Math.round(ri.triangles / 1000) + ' k'],
         ['Géométries · textures', `${mem.geometries} · ${mem.textures}`],
         ['Caméra', `${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)}`],
@@ -10338,12 +10412,12 @@ function adaptResolution(now) {
   else if (fps > 57) next = Math.min(cap, renderScale * 1.08);
   if (Math.abs(next - renderScale) > 0.02) {
     renderScale = next;
-    renderer.setPixelRatio(renderScale);
-    composer.setPixelRatio(renderScale);
+    applyRenderScale();
   }
 }
 
 if (import.meta.env.DEV) window.__inga = { get seated() { return !!seated; }, setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, world: worldApi, craft, setWalk, toggleCraft, get walkMode() { return walkMode; }, plantVine, vines, vineAim, throwTornado, tornados, throwGum, gums, fireGun, fireHadoken, shots, paintDecals, renderer, gtaoPass, GTAOPass, sun, mannequin, placeDummy, shootPaint, paintSplats, builder, vacs: smokeVacs, throwBall, throwAir, airBalls, setTool, balls, smoke: { get hall3d() { return roomSmoke(); }, s3d: smoke3d, setAlgo: bacSetAlgo, spawn: bacSpawn, s2d: smoke2d, bac2d, ms: () => bacMs, sources: smokeSources, ui: smokeSrcUI, FL, tick: bacFluidTick, density: () => bacD0 }, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+if (import.meta.env.DEV) Object.assign(window.__inga, { aa: AA, applyAA, fsrPass, setScale: (v) => { scaleLock = v; renderScale = v; applyRenderScale(); } });
 
 function animate() {
   requestAnimationFrame(animate);
@@ -10471,7 +10545,7 @@ function animate() {
   canalNormal.offset.set(t * 0.012, -t * 0.009);
   vineUniforms.uTime.value = t;
   bayDust.material.uniforms.uTime.value = t;
-  bayDust.material.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  bayDust.material.uniforms.uScale.value = internalHeight() / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
   if (level === 'isles') labIsles.update(t, camera); else isles.update(t, camera);
   editor.update(dt);
   waterNormal.offset.x = t * 0.0085;
@@ -10574,7 +10648,7 @@ function animate() {
       smoke3d.params.gain = BAC_VIEW.gain; smoke3d.params.lum = BAC_VIEW.lum;
       smoke3d.step(dt, camera);
     } else if (flAlgo.particles || fogOn) bacFluidTick(dt);
-    if (pt.points) pt.points.material.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+    if (pt.points) pt.points.material.uniforms.uScale.value = internalHeight() / (2 * Math.tan(camera.fov * Math.PI / 360));
   } else if (fogOn) {
     fogSimTick();
     if (inRoom() && !(roomSmoke() && SMOKE_VIEW.gpu)) bacFluidTick(dt);
@@ -10905,6 +10979,7 @@ addEventListener('resize', () => {
   updateCamFov(level);
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
+  applyRenderScale(); // devicePixelRatio a pu changer (zoom, autre écran)
 });
 
 // ---- Entrée directe : /?station (dernière station) ou /?station=smoke ------
