@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>INGA · atelier de scan</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="marque">INGA <span>atelier de scan</span></div>
+  <nav id="etapes"></nav>
+</header>
+<main>
+
+<!-- 0. L'œuvre -->
+<section data-etape="0">
+  <h1>L'œuvre</h1>
+  <div class="types">
+    <label class="type choisi"><input type="radio" name="type" value="toile" checked><b>Toile, peinture, papier</b><span>Relief de la matière mesuré sur les ombres (photométrie) : 6 à 8 photos, une lampe qui tourne.</span></label>
+    <label class="type bientot"><input type="radio" name="type" value="sculpture" disabled><b>Sculpture, volume</b><span>Bientôt : l'objet en 3D, photographié tout autour.</span></label>
+  </div>
+  <p class="aide" id="majAide">Nouvelle œuvre, ou mise à jour d'une œuvre déjà dans la galerie :</p>
+  <select id="majOeuvre"><option value="">— nouvelle œuvre —</option></select>
+  <div class="grille">
+    <label>Titre <input type="text" id="titre" placeholder="ex. Étranger"></label>
+    <label>Identifiant <input type="text" id="oid" placeholder="ex. etranger"><small>minuscules, chiffres, tirets — le nom du dossier dans la galerie</small></label>
+    <label>Technique <input type="text" id="technique" placeholder="ex. Acrylique sur papier"></label>
+    <label>Année <input type="number" id="annee" placeholder="ex. 2026"></label>
+    <label>Largeur (cm) <input type="number" id="lcm" min="1" step="0.1"></label>
+    <label>Hauteur (cm) <input type="number" id="hcm" min="1" step="0.1"></label>
+    <label>Épaisseur (cm) <input type="number" id="ecm" min="0" step="0.1" value="3.5"><small>châssis, panneau (0,5 pour un papier)</small></label>
+    <label class="large">Texte (facultatif) <textarea id="texte" rows="2"></textarea></label>
+  </div>
+</section>
+
+<!-- 1. Les photos -->
+<section data-etape="1">
+  <h1>Les photos</h1>
+  <div class="conseils">
+    <div><b>Installer</b><br>Téléphone <b>fixe</b> (pied, ou calé sur des livres), face à la toile, toute la toile dans l'image. Pièce <b>dans le noir</b>. Ni zoom ni flash.</div>
+    <div><b>Éclairer</b><br>Une seule lampe (lampe de poche, autre téléphone), tenue <b>basse</b> : la lumière rase la peinture (20 à 30° au-dessus), à 1–2 m.</div>
+    <div><b>Photographier</b><br><b>8 photos</b>, en ne bougeant <b>que la lampe</b> : à droite, en haut à droite, en haut, en haut à gauche, à gauche, en bas à gauche, en bas, en bas à droite.</div>
+    <div><b>Astuces</b><br>Appui long sur l'écran avant la 1re photo (mise au point et exposition bloquées). iPhone : Réglages › Appareil photo › Formats › « Le plus compatible » (JPEG).</div>
+  </div>
+  <label class="depot" id="depot"><input type="file" id="fichiers" accept="image/jpeg,image/png,image/webp,.heic,.heif" multiple>Déposer les photos ici, ou cliquer pour les choisir</label>
+  <p id="photosInfo" class="aide"></p>
+</section>
+
+<!-- 2. Cadrage -->
+<section data-etape="2">
+  <h1>Les coins de la toile</h1>
+  <p class="aide" id="coinsAide"></p>
+  <div class="cadre"><canvas id="vue"></canvas><canvas id="loupe" width="170" height="170"></canvas></div>
+  <p><button class="sec" id="coinsReset">Recommencer les coins</button> <span class="aide">On peut déplacer un coin en le faisant glisser.</span></p>
+</section>
+
+<!-- 3. Lampes -->
+<section data-etape="3">
+  <h1>D'où venait la lampe ?</h1>
+  <p class="aide">Deviné en comparant les photos entre elles (le côté que la lampe éclaire plus fort). Corriger si besoin.</p>
+  <label>Hauteur de la lampe au-dessus de la toile (°) <input type="number" id="elev" value="25" min="5" max="80"></label>
+  <div class="photos" id="photos"></div>
+</section>
+
+<!-- 4. Relief -->
+<section data-etape="4">
+  <h1>Le relief</h1>
+  <p><button id="calculer">Calculer le relief</button></p>
+  <div class="apercus" id="apercus" hidden>
+    <figure><canvas id="cLum"></canvas><figcaption>lampe virtuelle : <input type="range" id="azVirt" min="0" max="359" value="135"></figcaption></figure>
+    <figure><canvas id="cHaut"></canvas><figcaption>hauteur (clair = la matière monte)</figcaption></figure>
+    <figure><canvas id="cNorm"></canvas><figcaption>normales mesurées</figcaption></figure>
+  </div>
+  <div id="reliefRes" hidden>
+    <p>Épaisseur de la matière mesurée : <b id="epMm"></b> (du creux à la crête, 99 % des points).</p>
+    <label>Relief dans la galerie : <input type="range" id="force" min="0.25" max="3" step="0.05" value="1"> <b id="forceVal">× 1 (réel)</b></label>
+  </div>
+</section>
+
+<!-- 5. Couleur -->
+<section data-etape="5">
+  <h1>La photo couleur</h1>
+  <div class="choix">
+    <label><input type="radio" name="coul" value="moyenne" checked> Moyenne des prises <small>(éclairage égal de tous les côtés)</small></label>
+    <label><input type="radio" name="coul" value="prise"> Une des prises : <select id="coulPrise"></select></label>
+    <label><input type="radio" name="coul" value="autre"> Une autre photo (en lumière du jour, par exemple) : <input type="file" id="coulFichier" accept="image/jpeg,image/png,image/webp"></label>
+  </div>
+  <div id="coulCadre" hidden>
+    <p class="aide" id="coul2Aide"></p>
+    <div class="cadre"><canvas id="vue2"></canvas><canvas id="loupe2" width="170" height="170"></canvas></div>
+  </div>
+  <canvas id="cCoul" class="apercuCoul"></canvas>
+</section>
+
+<!-- 6. Accrochage -->
+<section data-etape="6">
+  <h1>L'accrochage dans la galerie</h1>
+  <p class="aide" id="galerieInfo"></p>
+  <label id="garderBox" hidden><input type="checkbox" id="garder" checked> garder l'accrochage actuel de cette œuvre</label>
+  <div class="grille" id="accrochage">
+    <label>Mur <select id="mur"><option value="est">est</option><option value="ouest">ouest</option><option value="salle-papier">salle papier</option></select></label>
+    <label>Position le long du mur (m) <input type="number" id="z" value="10" step="0.5"></label>
+    <label>Hauteur affichée (m) <input type="number" id="hm" value="2.7" step="0.1"><small>les toiles des murs : 2,7 m</small></label>
+  </div>
+</section>
+
+<!-- 7. Fichier fini -->
+<section data-etape="7">
+  <h1>Le fichier fini</h1>
+  <p><button id="fabriquer">Fabriquer le fichier de l'œuvre</button></p>
+  <div id="fini" hidden>
+    <p>Fichier prêt : <b id="finiNom"></b> (<span id="finiTaille"></span>), gardé dans <code id="finiChemin"></code>.</p>
+    <p><a id="telecharger" class="bouton">Télécharger</a> <button id="installer">Installer dans la galerie</button></p>
+    <p class="aide">Galerie : <input type="text" id="galerie" size="48"> <button class="sec" id="galerieOk">Changer</button></p>
+    <p id="installRes"></p>
+  </div>
+</section>
+
+<footer>
+  <button class="sec" id="prec">← Précédent</button>
+  <span id="journal"></span>
+  <button id="suiv">Suivant →</button>
+</footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

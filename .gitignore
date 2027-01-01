@@ -1,0 +1,4 @@
+# paquets fabriqués et réglage local (chemin de la galerie)
+sorties/
+atelier.config.json
+node_modules/
