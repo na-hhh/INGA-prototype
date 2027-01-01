@@ -57,6 +57,13 @@
   2 images en marchant, / 8 à l'arrêt, îles en direct à 25 m (dedans) et 110 m
   (dehors). Mesuré (moyenne ms, même vue, cette machine) : LÉGER hall 5,47 vs
   5,71 sur l'ancien main ; téléphone simulé (`?q=medium&touch`) 6,09 vs 6,48.
+- **Atelier de scan** (à part, PAS sur `main` — demande de Léandre) : branche
+  indépendante `atelier-scan`, dossier `~/projets/INGA-atelier-scan`
+  (`npm start` → http://localhost:5198/). Des photos d'une œuvre (6 à 8,
+  lampe rasante qui tourne, appareil fixe) au fichier fini `<id>.oeuvre.zip`
+  (fiche + cartes + compte rendu), installé dans la galerie (bouton ou
+  `node outils/installer.mjs`). La galerie lit `"scan": true` (main.js,
+  `artNormalK`). Prochaine étape prévue : les sculptures (sculpture/PLAN.md).
 - Poussé sur `main` avec l’accord de Léandre (1er janvier 2027). Reste : avis sur le pont de jour (encore un peu pâle sur ciel
   clair).
 
