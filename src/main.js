@@ -25,7 +25,7 @@ import { createFall } from './waterFall.js';
 import { createSmokeFlow } from './smokeFlow.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, initBetonQuality, betonQuality, setGalleryMoss } from './beton.js';
 import { createClock, skyState, newSkyState, hourLabel, DAWN_HOUR } from './worldTime.js';
-import { createCelestialSky, SUN2_COL } from './sky.js';
+import { createCelestialSky, SUN2_COL, sun2Dir } from './sky.js';
 import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { makeWorld, createPresetStore } from './worlds.js';
 import './style.css';
@@ -1441,6 +1441,20 @@ sun.shadow.normalBias = 0.045;
 sun.shadow.camera.updateProjectionMatrix();
 await bootYield();
 scene.add(sun);
+// Le second soleil (Tatooine), en ÉLEVÉ seulement : une lumière orangée avec
+// sa propre ombre — la double ombre, décalée et colorée. Son ombre est refaite
+// sur une autre image que celle du premier soleil (voir la boucle).
+const sun2 = QUALITY === 'high' ? new THREE.DirectionalLight(0xffffff, 0) : null;
+const SUN2_DIR = new THREE.Vector3(0, 1, 0);
+if (sun2) {
+  sun2.shadow.autoUpdate = false;
+  sun2.castShadow = true;
+  sun2.shadow.mapSize.set(2048, 2048);
+  sun2.shadow.bias = -0.00035;
+  sun2.shadow.normalBias = 0.045;
+  scene.add(sun2.target);
+  scene.add(sun2);
+}
 // Live reference: three updates this matrix whenever the shadow renders.
 if (fogPass) fogPass.uniforms.uShadowMatrix.value = sun.shadow.matrix;
 await bootYield();
@@ -1996,6 +2010,10 @@ await bootYield();
 // a walk along a thin stream under light slots, then stepping slabs over
 // the canal through a curtain of vines.
 await bootYield();
+// Les chaussons du dépôt, à l'entrée : chaque paire donne une allure dans la
+// galerie (on s'approche, E ou un toucher pour les enfiler). Remplie plus bas.
+const SLIPPER_PAIRS = [];
+let slipperPace = 1, slipperWorn = -1;
 const ENTRY = { x0: -2.7, x1: 2.7, z0: -17.6, z1: HALL.doorZ - HALL.wallT, ceil: 4.2, chX0: 1.8, chX1: 2.55 };
 // Le mur gauche de l'entrée (à gauche en arrivant, au-dessus du ruisseau) :
 // le miroir galet à la place de la première niche, puis la porte de béton
@@ -2127,6 +2145,7 @@ await bootYield();
   await bootYield();
   box(x1 - x0, slab, z1 - zs, 0, ceil + slab / 2, (zs + z1) / 2, hallConcrete);
   // ---- Le dépôt : on se met à l'aise avant d'entrer ----
+  // (les trois paires de chaussons donnent chacune une allure : voir SLIPPER_PAIRS)
   // Banc de pierre ; au-dessus, une étagère de chêne avec des serviettes
   // d'éponge pliées ; au bout du banc, des serviettes roulées sur un plateau ;
   // devant, un caillebotis de chêne et des chaussons fourrés (daim, col et
@@ -2267,16 +2286,19 @@ await bootYield();
     };
     const PARTS = { [-1]: slipperParts(-1), [1]: slipperParts(1) };
     // Trois paires, posées comme par un hôte (pas alignées au cordeau).
-    const PAIRS = [['#9a5e2e', -13.1, 0.0, 0.0], ['#cf9f68', -12.45, 0.05, 0.12], ['#e6cfa8', -11.8, -0.03, -0.08]];
-    for (const [col, pz, dx, dyaw] of PAIRS) {
+    // (brun : allure vive ; fauve : normale ; crème : lente)
+    const PAIRS = [['#9a5e2e', -13.1, 0.0, 0.0, 1.5, 'Chaussons du marcheur pressé · allure vive'], ['#cf9f68', -12.45, 0.05, 0.12, 1, 'Chaussons du promeneur · allure normale'], ['#e6cfa8', -11.8, -0.03, -0.08, 0.65, 'Chaussons du flâneur · allure lente']];
+    for (const [col, pz, dx, dyaw, pace, name] of PAIRS) {
       const yaw = dyaw + (Math.random() - 0.5) * 0.06;
+      const pair = { col, pace, name, meshes: [], pos: new THREE.Vector3(RX + dx, 0.05, pz) };
+      SLIPPER_PAIRS.push(pair);
       for (const side of [-1, 1]) {
         const P = PARTS[side], g = new THREE.Group();
         g.add(new THREE.Mesh(P.sole, soleMat), new THREE.Mesh(P.bed, teddy), new THREE.Mesh(P.upper, suede(col)), new THREE.Mesh(P.upper, teddyIn), new THREE.Mesh(P.collar, teddyTube));
         g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
         g.position.set(RX + 0.005 + dx + (side > 0 ? 0.012 : 0), 0.042, pz + side * 0.068);
         g.rotation.y = yaw + side * 0.05;
-        scene.add(g);
+        scene.add(g); pair.meshes.push(g);
       }
     }
   }
@@ -6375,15 +6397,19 @@ await bootYield();
 const _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sd = new THREE.Vector3(), _sUp = new THREE.Vector3(0, 1, 0);
 let sunBox = null;
 function fitSunShadow(x0, x1, y0, y1, z0, z1) {
-  const c = sun.shadow.camera, D = 80;
-  sun.target.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-  sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, D);
-  _sx.crossVectors(Math.abs(SUN_DIR.y) > 0.98 ? _sd.set(0, 0, 1) : _sUp, SUN_DIR).normalize();
-  _sy.crossVectors(SUN_DIR, _sx);
+  fitShadow(sun, SUN_DIR, x0, x1, y0, y1, z0, z1);
+  if (sun2) fitShadow(sun2, SUN2_DIR, x0, x1, y0, y1, z0, z1);
+}
+function fitShadow(L, DIR, x0, x1, y0, y1, z0, z1) {
+  const c = L.shadow.camera, D = 80;
+  L.target.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  L.position.copy(L.target.position).addScaledVector(DIR, D);
+  _sx.crossVectors(Math.abs(DIR.y) > 0.98 ? _sd.set(0, 0, 1) : _sUp, DIR).normalize();
+  _sy.crossVectors(DIR, _sx);
   let l = 1e9, r = -1e9, b = 1e9, t = -1e9, n = 1e9, f = -1e9;
   for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
-    _sd.set(x, y, z).sub(sun.target.position);
-    const lx = _sd.dot(_sx), ly = _sd.dot(_sy), lz = _sd.dot(SUN_DIR);
+    _sd.set(x, y, z).sub(L.target.position);
+    const lx = _sd.dot(_sx), ly = _sd.dot(_sy), lz = _sd.dot(DIR);
     l = Math.min(l, lx); r = Math.max(r, lx); b = Math.min(b, ly); t = Math.max(t, ly); n = Math.min(n, D - lz); f = Math.max(f, D - lz);
   }
   c.left = l - 0.5; c.right = r + 0.5; c.bottom = b - 0.5; c.top = t + 0.5; c.near = Math.max(0.5, n - 2); c.far = f + 2;
@@ -6838,6 +6864,7 @@ function worldStep(dt) {
   islandFog.update(t, skyLook);
   setIslesAtmosphere(skyLook, atmoIsles); atmoIsles = null;
   if (!hall) {
+    if (sun2) sun2.intensity = 0;
     if (scene.environment !== roomEnvTex) scene.environment = roomEnvTex;
     setIslesDaylight(1);
     return;
@@ -6857,6 +6884,15 @@ function worldStep(dt) {
   SUN_DIR.copy(moonLit ? L.moonDir : L.sunDir);
   if (SUN_DIR.y < 0.05) SUN_DIR.y = 0.05; // une lumière rasante, jamais par en dessous
   SUN_DIR.normalize();
+  if (sun2) {
+    sun2Dir(L.sunDir, SUN2_DIR);
+    const up2 = THREE.MathUtils.smoothstep(SUN2_DIR.y, -0.03, 0.16);
+    if (SUN2_DIR.y < 0.05) SUN2_DIR.y = 0.05;
+    SUN2_DIR.normalize();
+    // (plus petit, moins fort que le premier : une ombre plus claire, orangée)
+    sun2.intensity = moonLit ? 0 : up2 * 3.6 * 0.48 * 0.42 * WORLD.sunGain;
+    sun2.color.copy(SUN2_COL).lerp(_skyWhite, 0.3);
+  }
   SUN_SLOPE_X = SUN_DIR.x / Math.max(SUN_DIR.y, 0.2);
   SUN_SLOPE_Z = SUN_DIR.z / Math.max(SUN_DIR.y, 0.2);
   if (!sunBox) setSunRig();
@@ -6865,7 +6901,8 @@ function worldStep(dt) {
   sun.intensity = moonLit ? L.moonI * 0.6 : L.sunI * 3.6 * 0.48 * WORLD.sunGain;
   sun.color.copy(moonLit ? MOON_COL : L.sunCol);
   // Le second soleil réchauffe la lumière du jour (un peu d'orangé en plus).
-  if (!moonLit) sun.color.lerp(SUN2_COL, 0.16 * L.day);
+  // (en ÉLEVÉ, c'est sa propre lumière qui s'en charge)
+  if (!moonLit && !sun2) sun.color.lerp(SUN2_COL, 0.16 * L.day);
   const amb = 0.1 + 0.9 * L.day;
   // Une seule lumière d'hémisphère (moins de code dans chaque shader) : le
   // ciel, le remplissage et le rebond s'y additionnent, couleurs pondérées.
@@ -8073,9 +8110,36 @@ function touchCamera(dt) {
     lastLook = performance.now();
   }
 }
+// La paire de chaussons visée : à moins de 1,7 m, dans l'axe du regard (le
+// banc est juste à côté : on choisit ce que l'on regarde).
+const _slD = new THREE.Vector3(), _slF = new THREE.Vector3();
+function nearSlippers() {
+  if (level !== 'hall' || seated || camera.position.z > HALL.doorZ) return null;
+  camera.getWorldDirection(_slF);
+  let best = null, bestDot = 0.82;
+  for (const pr of SLIPPER_PAIRS) {
+    if (!pr.meshes[0]?.visible) continue;
+    _slD.copy(pr.pos).sub(camera.position);
+    if (Math.hypot(_slD.x, _slD.z) > 1.7) continue;
+    const d = _slD.normalize().dot(_slF);
+    if (d > bestDot) { bestDot = d; best = pr; }
+  }
+  return best;
+}
+// Enfiler une paire : elle quitte le caillebotis (la précédente y revient),
+// les chaussons aux pieds prennent sa couleur, l'allure change.
+function wearSlippers(i, save = true) {
+  const pr = SLIPPER_PAIRS[i];
+  if (!pr) return;
+  for (const [k, q] of SLIPPER_PAIRS.entries()) for (const m of q.meshes) m.visible = k !== i;
+  slipperWorn = i; slipperPace = pr.pace;
+  slippers.setColor(pr.col);
+  if (save) { try { localStorage.setItem('inga-chaussons', String(i)); } catch { /* stockage indisponible */ } }
+}
 function interact() {
   if (seated) { standUp(); return; }
   if (nearDialNow()) return; // la boule se tient (maintenir), elle ne se clique pas
+  { const sl = nearSlippers(); if (sl) { wearSlippers(SLIPPER_PAIRS.indexOf(sl)); return; } }
   if (level === 'hall') { const ns = nearestSeat(); if (ns) { sitDown(ns); return; } }
   if (level === 'hall' && camera.position.distanceTo(door.pos) < 3.4) {
     door.open = !door.open;
@@ -9087,7 +9151,7 @@ await bootYield();
       slider(body, 'Soleil', 0, 7, 0.05, () => sun.intensity, (v) => { sun.intensity = v; }),
       slider(body, 'Ciel (hémisphérique)', 0, 3, 0.02, () => skyHemi.intensity, (v) => { skyHemi.intensity = v; }),
       slider(body, 'Ambiance (envmap)', 0, 1, 0.01, () => scene.environmentIntensity, (v) => { scene.environmentIntensity = v; }),
-      check(body, 'Ombres du soleil', () => sun.castShadow, (v) => { sun.castShadow = v; }),
+      check(body, 'Ombres du soleil', () => sun.castShadow, (v) => { sun.castShadow = v; if (sun2) sun2.castShadow = v; }),
     );
     if (gtaoPass) {
       sec('OCCLUSION AMBIANTE');
@@ -9366,6 +9430,7 @@ const slippers = (() => {
   const STANCE = 0.55;
   return {
     group: g,
+    setColor(c) { suede.color.set(c); suede.sheenColor.set(c).lerp(new THREE.Color(0xffffff), 0.45); },
     step(dt) {
       const on = started && !godMode && !tpActive && !seated && !thirdPerson && !editor.isOpen;
       g.visible = on;
@@ -9414,7 +9479,8 @@ const slippers = (() => {
     },
   };
 })();
-if (import.meta.env.DEV) window.__inga = { slippers, get farView() { return farView; }, entryMirrorObj: () => entryMirror, works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, V3: THREE.Vector3, rayHitsOn: (m, o, d) => { const rc = new THREE.Raycaster(o, d, 0, 2000); m.material.side = THREE.DoubleSide; const h = rc.intersectObject(m, false); return h; }, rayHits: (o, d) => Object.assign(new THREE.Raycaster(o, d.normalize(), 0, 12), { camera }).intersectObjects(scene.children, true).filter((h) => h.object.isMesh && h.object.visible && !(h.object.material && h.object.material.transparent)).map((h) => ({ name: h.object.name || h.object.geometry.type, isArt: artPieces.some((p) => p.mesh === h.object), x: h.point.x })), setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+{ let i = -1; try { i = parseInt(localStorage.getItem('inga-chaussons') ?? '-1', 10); } catch { /* stockage indisponible */ } if (i >= 0) wearSlippers(i, false); }
+if (import.meta.env.DEV) window.__inga = { slippers, sun2, wearSlippers, nearSlippers, get slipperPace() { return slipperPace; }, get slipperWorn() { return slipperWorn; }, get farView() { return farView; }, entryMirrorObj: () => entryMirror, works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, V3: THREE.Vector3, rayHitsOn: (m, o, d) => { const rc = new THREE.Raycaster(o, d, 0, 2000); m.material.side = THREE.DoubleSide; const h = rc.intersectObject(m, false); return h; }, rayHits: (o, d) => Object.assign(new THREE.Raycaster(o, d.normalize(), 0, 12), { camera }).intersectObjects(scene.children, true).filter((h) => h.object.isMesh && h.object.visible && !(h.object.material && h.object.material.transparent)).map((h) => ({ name: h.object.name || h.object.geometry.type, isArt: artPieces.some((p) => p.mesh === h.object), x: h.point.x })), setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -10337,7 +10403,7 @@ function animate() {
     const surfSlow = level === 'hall' ? (playerSurface === 'water' ? 0.62 : playerSurface === 'moss' ? 0.88 : 1) : 1;
     // Marche fluide : on accélère et on freine en ~0,1 s ; en l'air on garde
     // son élan (le saut porte), avec un peu de contrôle seulement.
-    const runSp = (keys.ShiftLeft || keys.ShiftRight || pad.run ? 4.3 : 2.8) * (joyRun ? 1.4 : 1) * surfSlow;
+    const runSp = (keys.ShiftLeft || keys.ShiftRight || pad.run ? 4.3 : 2.8) * (joyRun ? 1.4 : 1) * surfSlow * (level === 'hall' ? slipperPace : 1);
     _walkWant.set(Math.cos(yaw) * move.x - Math.sin(yaw) * move.y, 0, -Math.sin(yaw) * move.x - Math.cos(yaw) * move.y).multiplyScalar(runSp);
     const moving = _walkWant.lengthSq() > 0;
     // Départ et arrêt coulés (une glisse courte, pas un arrêt sec) ; en l'air
@@ -10408,11 +10474,13 @@ function animate() {
   const nearWin = level === 'hall' && camera.position.distanceTo(winMesh.position) < 2.4;
   const nearDoor = level === 'hall' && camera.position.distanceTo(door.pos) < 3.4;
   const nearDial = nearDialNow();
-  const nearSeat = level === 'hall' && !seated && !nearDial ? nearestSeat() : null;
-  hint.classList.toggle('visible', (!!nearest || nearWin || nearDoor || nearDial || !!nearSeat || !!seated) && panel.style.display !== 'block' && started);
+  const nearSlip = nearDial ? null : nearSlippers();
+  const nearSeat = level === 'hall' && !seated && !nearDial && !nearSlip ? nearestSeat() : null;
+  hint.classList.toggle('visible', (!!nearest || nearWin || nearDoor || nearDial || !!nearSeat || !!seated || !!nearSlip) && panel.style.display !== 'block' && started);
   const tap = matchMedia('(pointer:coarse)').matches;
   const doorVerb = door.open ? 'fermer' : 'ouvrir';
   const hintText = seated ? `Assis · ${tap ? 'Touchez pour vous lever' : 'E pour vous lever'}`
+    : nearSlip ? `${nearSlip.name} · ${tap ? 'Touchez pour les enfiler' : 'E pour les enfiler'}`
     : nearSeat ? `Banc · ${tap ? 'Touchez pour vous asseoir' : 'E pour vous asseoir'}`
     : nearDial
     ? `Le temps · ${tap ? 'Maintenez le doigt : le temps défile' : 'Maintenez E : le temps défile'}`
@@ -10431,6 +10499,8 @@ function animate() {
   // deux sur la même image. Le décor est presque immobile : rien ne se voit.
   const shTurn = frameCount % Q.shadowEvery;
   if (shTurn === 0) { sun.shadow.needsUpdate = true; renderer.shadowMap.needsUpdate = true; }
+  // (le second soleil, sur sa propre image : jamais deux grandes ombres à la fois)
+  else if (sun2 && shTurn === Q.shadowEvery - 1 && sun2.intensity > 0.01 && sun2.castShadow) { sun2.shadow.needsUpdate = true; renderer.shadowMap.needsUpdate = true; }
   else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
   entryMirror.step(camera.position);
   secretPassage.step(camera.position);
