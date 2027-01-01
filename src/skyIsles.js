@@ -1372,9 +1372,9 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
         vec3 d = normalize( vDir );
         if ( d.y < 0.0 ) discard;
         vec2 uv = d.xz / ( d.y + 0.12 );
-        float n = texture2D( uNoise, uv * 0.11 + vec2( uTime * 0.0015, 0.0 ) ).r * 0.6
-                + texture2D( uNoise, uv * 0.31 - vec2( 0.0, uTime * 0.002 ) ).r * 0.3
-                + texture2D( uNoise, uv * 0.9 + uTime * 0.003 ).r * 0.1;
+        float n = texture2D( uNoise, uv * 0.11 + vec2( uTime * 0.0045, 0.0 ) ).r * 0.6
+                + texture2D( uNoise, uv * 0.31 - vec2( 0.0, uTime * 0.006 ) ).r * 0.3
+                + texture2D( uNoise, uv * 0.9 + uTime * 0.009 ).r * 0.1;
         float th = mix( 0.78, 0.3, uCover );
         float cover = smoothstep( th, th + 0.26, n );
         // Épaisseur : le cœur du nuage est sombre, ses bords prennent la lumière.
@@ -1393,6 +1393,13 @@ export function createSkyIsles({ lite = false, sunDir, gallery = null, doc = nul
   const cloudDome = new THREE.Mesh(new THREE.SphereGeometry(395, 40, 16), cloudDomeMat);
   cloudDome.renderOrder = -8;
   cloudDome.frustumCulled = false;
+  // Le ciel est autonome : ses nuages sont dessinés en direct à chaque image
+  // (jamais dans le panorama lointain, où ils montraient les arêtes du cube
+  // quand le temps change), juste après le ciel et avant tout le reste —
+  // d'où la passe opaque avec un mélange explicite.
+  cloudDome.userData.farLive = true;
+  cloudDomeMat.transparent = false;
+  cloudDomeMat.blending = THREE.CustomBlending;
   root.add(cloudDome);
   const cloudMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,

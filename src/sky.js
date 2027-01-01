@@ -19,6 +19,25 @@ void main() {
   gl_Position.z = gl_Position.w; // toujours au fond
 }`;
 const SKY_FRAG = `
+uniform vec3 uGiantRingN;
+// Anneaux de la géante : des bandes nettes séparées par des vides (anneau
+// intérieur ténu, anneau large et dense strié, grande division sombre, anneau
+// extérieur coupé d'une fine division, puis un anneau mince et brillant).
+// w : taille d'un pixel en x (les stries fines s'effacent au loin).
+float ringBand( float x, float a, float b, float w ) { return smoothstep( a - w, a + w, x ) * ( 1.0 - smoothstep( b - w, b + w, x ) ); }
+float ringAlpha( float x, float w ) {
+  if ( x < -0.02 || x > 1.02 ) return 0.0;
+  w = max( w * 0.7, 1e-4 );
+  float st = 0.5 + 0.5 * sin( x * 190.0 + sin( x * 41.0 ) * 3.0 );
+  st = mix( st, 0.5, smoothstep( 0.002, 0.008, w ) );
+  float a = 0.2 * ringBand( x, 0.0, 0.17, w ) * ( 0.7 + 0.6 * st );
+  a += 0.93 * ringBand( x, 0.17, 0.52, w ) * ( 0.78 + 0.22 * st );
+  a += 0.04 * ringBand( x, 0.52, 0.575, w );
+  a += 0.74 * ringBand( x, 0.575, 0.82, w ) * ( 1.0 - 0.92 * ringBand( x, 0.752, 0.768, w ) ) * ( 0.85 + 0.15 * st );
+  a += 0.85 * ringBand( x, 0.9, 0.93, w );
+  a += 0.07 * ringBand( x, 0.93, 1.0, w );
+  return clamp( a, 0.0, 1.0 );
+}
 uniform vec3 uSun, uMoon, uZenith, uHorizon, uGlow, uSunCol;
 uniform float uNight, uTime, uStars, uMilkyGain, uMoonOn;
 uniform mat3 uStarRot;
@@ -229,38 +248,76 @@ void main() {
     vec3 tint = ( vec3( 0.006, 0.012, 0.032 ) * smoothstep( 0.35, 0.75, c1 ) + vec3( 0.0, 0.012, 0.018 ) * smoothstep( 0.45, 0.8, c2 ) ) * uNightTint;
     // Lentes nappes qui dérivent (la nuit n'est jamais figée).
     tint += uNightTint * 0.006 * smoothstep( 0.55, 0.85, fbm3( s * 3.1 + vec3( uTime * 0.01, 0.0, uTime * 0.007 ) ) );
-    vec3 night = mwc * uMilkyGain + tint + ( starLayer( s, 80.0, 0.028 ) + starLayer( s, 190.0, 0.022 ) * 0.6 + brightStars( s ) ) * uStars;
+    vec3 night = mwc * uMilkyGain + tint + ( starLayer( s, 80.0, 0.05 ) + starLayer( s, 190.0, 0.045 ) * 0.65 + starLayer( s, 340.0, 0.04 ) * 0.4 + brightStars( s ) ) * uStars;
     col += night * uNight * ext;
     col += vec3( 0.9, 0.95, 1.0 ) * ( meteor( v, uMetH0, uMetT0 ) * uMetI.x + meteor( v, uMetH1, uMetT1 ) * uMetI.y ) * 2.2 * uNight * ext;
     float md = max( dot( v, uMoon ), 0.0 );
     col += vec3( 0.5, 0.62, 0.85 ) * ( pow( md, 30.0 ) * 0.18 + pow( md, 300.0 ) * 0.3 ) * uNight * uMoonOn * step( -0.05, uMoon.y );
   }
-  // La géante pâle, la plus lointaine : dessinée d'abord, les deux autres
-  // passent devant. Très voilée par l'atmosphère (on la voit à travers le
-  // ciel), un liseré clair sur le bord, et sous l'horizon elle se fond dans
-  // la brume : on n'en voit que la moitié haute.
+  // La géante aux anneaux, face au balcon (référence : Subnautica 2) : une
+  // planète immense posée sur l'horizon, et des anneaux très nets — bandes
+  // séparées par des vides — vus presque par la tranche. Le balcon est juste
+  // SOUS leur plan : le bord proche de l'anneau passe haut dans le ciel, au-
+  // dessus de la planète, en arche — un pont d'un bout à l'autre du ciel.
+  // Le vrai soleil les éclaire ; l'anneau jette son ombre sur la planète et la
+  // planète la sienne sur l'anneau.
   if ( uGiantOn > 0.5 ) {
     vec3 C = uGiant; float R = uGiantR;
+    vec3 Lp = normalize( uSun );
     float b = dot( v, C ), disc = b * b - ( dot( C, C ) - R * R );
+    float tP = disc > 0.0 ? b - sqrt( disc ) : 1e9;
+    // L'anneau : où le rayon de vue coupe son plan, et à quelle distance du centre.
+    float dn = dot( v, uGiantRingN );
+    float tR = abs( dn ) > 1e-5 ? dot( C, uGiantRingN ) / dn : -1.0;
+    float rr = tR > 0.0 ? length( v * tR - C ) / R : 0.0;
+    float x = ( rr - 1.25 ) / 1.15;
+    float ra = tR > 0.0 ? min( 1.0, ringAlpha( x, fwidth( x ) ) * mix( 1.0, 1.15, uDay ) ) : 0.0;
+    vec3 rc = vec3( 0.0 );
+    if ( ra > 0.001 ) {
+      vec3 Q = v * tR;
+      // Ombre de la planète sur l'anneau (derrière elle, côté nuit).
+      vec3 oc = Q - C; float b2 = dot( oc, Lp ), c2 = dot( oc, oc ) - R * R;
+      float sh = ( b2 < 0.0 && b2 * b2 - c2 > 0.0 ) ? 0.12 : 1.0;
+      // Face éclairée vue, ou lumière qui traverse (plus faible là où l'anneau
+      // est dense) ; un peu de diffusion vers l'avant, face au soleil.
+      float same = step( 0.0, dot( Lp, uGiantRingN ) * dot( -C, uGiantRingN ) );
+      float lit = mix( 0.42 + 0.45 * ( 1.0 - ra ), 1.0, same ) + 0.5 * pow( max( dot( v, Lp ), 0.0 ), 6.0 );
+      // (de jour, sur un ciel clair, il leur faut plus d'éclat pour rester nets)
+      lit *= mix( 1.0, 1.45, uDay );
+      float tone = 0.78 + 0.22 * sin( x * 23.0 + 1.3 ) * smoothstep( 0.02, 0.0, fwidth( x ) );
+      rc = mix( vec3( 0.66, 0.6, 0.53 ), vec3( 1.0, 0.95, 0.86 ), tone ) * lit * sh * 1.05;
+      rc *= mix( 0.16, 1.0, uDay );
+      rc = mix( rc, col, 0.06 * uDay );
+    }
+    vec3 pc = vec3( 0.0 ); float pa = 0.0;
     if ( disc > 0.0 ) {
-      float tP = b - sqrt( disc );
       vec3 n = normalize( v * tP - C );
       vec3 sc = giantSurface( uGiantRot * n );
       // Le VRAI soleil l'éclaire : un côté nuit, un terminateur doux ; le bord
       // s'assombrit (limb darkening) ; un fin liseré d'atmosphère côté éclairé.
-      vec3 Lp = normalize( uSun );
       float lit = smoothstep( -0.1, 0.3, dot( n, Lp ) );
+      // Ombre de l'anneau sur la planète : une bande sombre, rayée comme lui.
+      vec3 P = v * tP; float dl = dot( Lp, uGiantRingN );
+      if ( abs( dl ) > 1e-4 ) {
+        float sR = dot( C - P, uGiantRingN ) / dl;
+        if ( sR > 0.0 ) { float xs = ( length( P + Lp * sR - C ) / R - 1.25 ) / 1.15; lit *= 1.0 - 0.85 * ringAlpha( xs, 0.004 ); }
+      }
       float limb = pow( max( dot( n, -v ), 0.0 ), 0.35 );
       float rim = pow( 1.0 - max( dot( n, -v ), 0.0 ), 3.0 );
-      vec3 pc = sc * ( lit * 1.2 * limb + 0.035 ) + vec3( 1.0, 0.86, 0.6 ) * rim * 0.4 * lit; // liseré chaud
+      // (de jour, sa face nocturne reçoit la lumière du ciel : ses bandes restent
+      // lisibles même quand le soleil est derrière elle)
+      pc = sc * ( lit * 1.2 * limb + 0.035 + 0.38 * uDay * limb ) + vec3( 1.0, 0.86, 0.6 ) * rim * 0.4 * lit; // liseré chaud
       // La nuit aussi elle éclaire le ciel (comme sur les références) : un
       // peu moins tamisée que les autres.
       pc *= mix( 0.2, 0.85, uDay );
-      pc = mix( pc, col, ( 0.18 + 0.35 * ( 1.0 - smoothstep( 0.0, 0.45, v.y ) ) ) * uDay ); // de jour, l'air devant elle (plus épais vers l'horizon)
-      float pa = smoothstep( 0.0, max( fwidth( disc ) * 1.5, 1e-6 ), disc );
-      float haze = mix( 0.95, 0.8, uDay ) * smoothstep( -0.22, 0.06, v.y );
-      col = mix( col, pc, pa * haze );
+      pc = mix( pc, col, ( 0.06 + 0.22 * ( 1.0 - smoothstep( 0.0, 0.45, v.y ) ) ) * uDay ); // de jour, l'air devant elle (plus épais vers l'horizon)
+      pa = smoothstep( 0.0, max( fwidth( disc ) * 1.5, 1e-6 ), disc );
     }
+    // Sous l'horizon, tout se fond dans la brume.
+    float haze = mix( 0.98, 0.93, uDay ) * smoothstep( -0.22, 0.06, v.y );
+    if ( tR > tP ) col = mix( col, rc, ra * haze );          // anneau derrière
+    col = mix( col, pc, pa * haze );
+    if ( tR > 0.0 && tR <= tP ) col = mix( col, rc, ra * haze ); // anneau devant
   }
   // La géante gazeuse, si loin qu'elle est à l'infini, si grande qu'elle
   // semble toute proche : sphère et anneau calculés pour chaque rayon de vue.
@@ -404,7 +461,7 @@ export function createCelestialSky({ dome, lite }) {
     uBelt1: { value: new THREE.Vector3(0.18, 0.95, 0.25).normalize() }, uBelt2: { value: new THREE.Vector3(-0.3, 0.9, -0.12).normalize() },
     uNep: { value: new THREE.Vector3() }, uNepD: { value: 0.85 }, uNepR: { value: 0.85 * Math.sin(THREE.MathUtils.degToRad(3.2)) }, uNepOn: { value: 1 },
     uNepRot: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-0.25, 0.4, 0.18))) },
-    uGiant: { value: new THREE.Vector3() }, uGiantR: { value: Math.sin(THREE.MathUtils.degToRad(34)) }, uGiantOn: { value: 1 },
+    uGiant: { value: new THREE.Vector3() }, uGiantR: { value: Math.sin(THREE.MathUtils.degToRad(18)) }, uGiantOn: { value: 1 }, uGiantRingN: { value: new THREE.Vector3(0, 1, 0) },
     uGiantRot: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.22, 0.0, -0.18))) },
     uNightTint: { value: new THREE.Vector3(1, 1, 1) },
     uMetH0: { value: new THREE.Vector3(0, 1, 0) }, uMetT0: { value: new THREE.Vector3(0, 1, 0) }, uMetH1: { value: new THREE.Vector3(0, 1, 0) }, uMetT1: { value: new THREE.Vector3(0, 1, 0) }, uMetI: { value: new THREE.Vector2() },
@@ -448,9 +505,23 @@ export function createCelestialSky({ dome, lite }) {
     const hue = hashN(n, 4);
     U.uNightTint.value.set(hue < 0.33 ? 1.4 : hue < 0.66 ? 0.8 : 1.1, hue < 0.33 ? 0.9 : hue < 0.66 ? 1.3 : 0.9, hue < 0.33 ? 1.3 : hue < 0.66 ? 1.1 : 0.7);
     for (let k = 0; k < 3; k++) { night.az[k] = (hashN(n, 5 + k) - 0.5) * 18; night.el[k] = (hashN(n, 8 + k) - 0.5) * 7; }
-    night.meteorRate = hashN(n, 11) < 0.2 ? 0.45 : 0.03 + hashN(n, 12) * 0.06; // une nuit sur cinq : pluie d'étoiles filantes
+    night.meteorRate = hashN(n, 11) < 0.2 ? 0.9 : 0.14 + hashN(n, 12) * 0.16; // une nuit sur cinq : pluie d'étoiles filantes
   };
   const tiltAx = new THREE.Vector3(1, 0, 0), _qt = new THREE.Quaternion();
+  // Plan des anneaux de la géante : vus sous RING_OPEN° (le balcon juste
+  // dessous, d'où l'arche), un peu penchés (RING_ROLL°) pour que le pont
+  // traverse le ciel en biais.
+  const RING_OPEN = 10, RING_ROLL = 12;
+  const _gF = new THREE.Vector3(), _gU = new THREE.Vector3(), _gS = new THREE.Vector3();
+  const giantRing = (C) => {
+    _gF.copy(C).normalize();
+    _gS.set(0, 1, 0).cross(_gF).normalize();
+    _gU.copy(_gF).cross(_gS).normalize();
+    if (_gU.y < 0) _gU.negate();
+    _gU.applyAxisAngle(_gF, THREE.MathUtils.degToRad(RING_ROLL));
+    const o = THREE.MathUtils.degToRad(RING_OPEN);
+    U.uGiantRingN.value.copy(_gU).multiplyScalar(Math.cos(o)).addScaledVector(_gF, Math.sin(o)).normalize();
+  };
   // Étoiles filantes : deux à la fois au plus.
   const met = [{ life: 0, dur: 0, a: new THREE.Vector3(), b: new THREE.Vector3() }, { life: 0, dur: 0, a: new THREE.Vector3(), b: new THREE.Vector3() }];
   const _mh = new THREE.Vector3(), _mt = new THREE.Vector3();
@@ -466,7 +537,9 @@ export function createCelestialSky({ dome, lite }) {
       U.uZenith.value.copy(st.zenith); U.uHorizon.value.copy(st.horizon); U.uGlow.value.copy(st.glow); U.uSunCol.value.copy(st.sunCol);
       U.uNight.value = st.night; U.uTime.value = t;
       U.uMoonOn.value = flags.moon ? 1 : 0;
-      _q.setFromAxisAngle(axis, st.starAngle + night.rot);
+      // (le ciel étoilé tourne au fil de l'heure, et dérive aussi en continu :
+      // on le voit tourner si on le regarde une minute)
+      _q.setFromAxisAngle(axis, st.starAngle + night.rot + t * 0.004);
       _qt.setFromAxisAngle(tiltAx, night.tilt);
       _q.premultiply(_qt);
       U.uStarRot.value.setFromMatrix4(_m4.makeRotationFromQuaternion(_q));
@@ -497,16 +570,17 @@ export function createCelestialSky({ dome, lite }) {
       moon.position.copy(st.moonDir).multiplyScalar(R);
       moonU.uDay.value = st.day;
       U.uPlanetOn.value = flags.planet ? 1 : 0;
-      // Trois planètes, jamais pile dans l'axe du balcon (vers +z ; +x à
-      // gauche) : la géante sort de l'horizon de biais, à gauche, en partie
-      // sous l'horizon (derrière les îles lointaines) ; Jupiter, plus petite,
-      // haut à droite ; la bleue, petite et discrète, loin sur le côté.
-      // Elles dérivent à peine au fil du jour.
+      // Trois planètes (balcon vers +z ; +x à gauche) : la géante aux anneaux
+      // droit devant le balcon, posée sur l'horizon, son anneau en pont au-dessus ;
+      // Jupiter, plus petite, haut sur le côté droit ; la bleue, petite et
+      // discrète, loin sur le côté gauche. Elles dérivent à peine au fil du jour.
       const drift = Math.sin(st.starAngle) * 0.06;
       // (chaque nuit, les planètes ne sont pas tout à fait au même endroit)
-      dirAt(U.uPlanet.value, -38 + drift * 20 + night.az[0], 38 + night.el[0]);
+      dirAt(U.uPlanet.value, -95 + drift * 20 + night.az[0], 32 + night.el[0]);
       dirAt(U.uNep.value, 115 + drift * 30 + night.az[1], 14 + night.el[1]);
-      dirAt(U.uGiant.value, 62 + drift * 10 + night.az[2] * 0.5, -7 + Math.max(-2, night.el[2] * 0.4));
+      // La géante aux anneaux, droit devant le balcon (+z), posée sur l'horizon.
+      dirAt(U.uGiant.value, drift * 8 + night.az[2] * 0.15, 11 + night.el[2] * 0.15);
+      giantRing(U.uGiant.value);
       U.uNepOn.value = U.uGiantOn.value = flags.planet ? 1 : 0;
       U.uDay.value = st.day;
     },

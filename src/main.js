@@ -7083,7 +7083,8 @@ const farView = (() => {
     const far = (o) => o.traverse((x) => x.layers.set(x.userData.farLive ? 0 : FAR_LAYER));
     for (const c of isles.root.children) if (!keep.has(c)) far(c);
     liveSet.clear();
-    far(sky);
+    // (le ciel — dôme, soleil, lune, planètes, étoiles, nuages — n'y est plus :
+    // il est dessiné en direct, le panorama ne garde que les îles)
     if (islandFog.mesh) far(islandFog.mesh);
     // Les lumières éclairent aussi le panorama (mêmes programmes qu'avant).
     scene.traverse((x) => { if (x.isLight) x.layers.enable(FAR_LAYER); });
@@ -7110,31 +7111,76 @@ const farView = (() => {
       else { liveSet.delete(it.group); it.group.traverse((x) => x.layers.set(x.userData.farLive ? 0 : FAR_LAYER)); }
     }
   }
-  const render = (rt, i) => { renderer.setRenderTarget(rt, i); renderer.render(scene, faces[i]); };
+  // Le panorama n'a que les îles, sur fond transparent ; il est posé par-dessus
+  // le ciel (dessiné en direct) par une boîte qui suit le visiteur.
+  const panoMat = new THREE.ShaderMaterial({
+    uniforms: { tCube: { value: null } },
+    vertexShader: 'varying vec3 vDir;\nvoid main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
+    fragmentShader: `uniform samplerCube tCube; varying vec3 vDir;
+      void main() {
+        vec4 c = textureCube( tCube, normalize( vDir ) );
+        if ( c.a < 0.004 ) discard;
+        gl_FragColor = vec4( c.rgb / c.a, min( c.a, 1.0 ) );
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false, blending: THREE.CustomBlending,
+  });
+  const pano = new THREE.Mesh(new THREE.BoxGeometry(60, 60, 60), panoMat);
+  pano.renderOrder = -7; // après le ciel (−10) et ses nuages (−8), avant la galerie
+  pano.frustumCulled = false; pano.visible = false;
+  scene.add(pano);
+  const _clr = new THREE.Color();
+  const render = (rt, i) => {
+    renderer.setRenderTarget(rt, i);
+    const bg = scene.background, ca = renderer.getClearAlpha(); renderer.getClearColor(_clr);
+    scene.background = null; renderer.setClearColor(0x000000, 0);
+    renderer.render(scene, faces[i]);
+    scene.background = bg; renderer.setClearColor(_clr, ca);
+  };
+  const renderAll = (rt) => { cube.position.copy(camera.position); cube.updateMatrixWorld(true); for (let i = 0; i < 6; i++) render(rt, i); };
+  // Quand le temps défile vite (la boule), les faces refaites une à une
+  // n'auraient pas la même lumière : on refait alors tout le panorama d'un
+  // coup. Quand on marche, une face par image (îles à leur place sans à-coups).
+  const lastSun = new THREE.Vector3(), lastCam = new THREE.Vector3();
+  let sinceAll = 0, lastT = performance.now();
   return {
     // Avant le rendu de la galerie : le panorama en fond (si actif).
     begin() {
       on = level === 'hall' && !godMode;
       camera.layers.enable(FAR_LAYER);
+      pano.visible = on;
       if (!on) return null;
       if (isles.root.children.length + (islandFog.mesh ? 1 : 0) !== tagged) tag();
       liveNear();
       const prevRT = renderer.getRenderTarget();
-      if (!ready) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); for (let i = 0; i < 6; i++) render(front, i); ready = true; face = 0; }
+      if (!ready) { renderAll(front); ready = true; face = 0; }
       renderer.setRenderTarget(prevRT);
       camera.layers.disable(FAR_LAYER);
-      const bg = scene.background;
-      scene.background = front.texture;
-      return bg;
+      pano.position.copy(camera.position);
+      panoMat.uniforms.tCube.value = front.texture;
+      return true;
     },
     // Après : une face du panorama suivant, depuis la position du visiteur.
-    end(bg) {
-      if (!on) return;
-      scene.background = bg;
-      // (une face toutes les 3 images en ÉLEVÉ, toutes les 5 sinon : chaque face
-      // reparcourt toute la scène — le panorama ne bouge presque pas)
-      if (this.skip || ++tick % (this.every || (QUALITY === 'high' ? 3 : 5))) return;
+    end(was) {
+      if (!on || !was) return;
+      const now = performance.now(), fdt = Math.max(1, now - lastT) / 1000; lastT = now;
+      const sunRate = lastSun.angleTo(skyLook.sunDir) / fdt; lastSun.copy(skyLook.sunDir);
+      const walk = lastCam.distanceToSquared(camera.position) > 1e-4; lastCam.copy(camera.position);
+      if (this.skip) return;
       const prevRT = renderer.getRenderTarget();
+      sinceAll++;
+      // (le soleil avance de plus de 2° par seconde — au rythme normal, moins
+      // d'un demi-degré : c'est la boule qui fait défiler le temps)
+      if (sunRate > 0.035 || this.fastTime) {
+        if (sinceAll >= (isCoarse ? 4 : 2)) { renderAll(back); const t = front; front = back; back = t; face = 0; sinceAll = 0; }
+        renderer.setRenderTarget(prevRT);
+        return;
+      }
+      // (à l'arrêt : une face toutes les 5 images — le panorama ne bouge presque pas ;
+      // en marchant : à chaque image, une toutes les 2 sur téléphone)
+      const every = this.every || (walk ? (isCoarse ? 2 : 1) : 5);
+      if (++tick % every) { renderer.setRenderTarget(prevRT); return; }
       if (face === 0) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); }
       render(back, face);
       renderer.setRenderTarget(prevRT);

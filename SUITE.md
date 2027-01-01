@@ -1,5 +1,30 @@
 # Suite du travail — note pour la prochaine session
 
+## ▶ CIEL AUTONOME ET GÉANTE AUX ANNEAUX (1er janvier 2027, PC NixOS)
+
+- **Arêtes du cube visibles dehors quand le temps change** : c'était le
+  panorama lointain (MOYEN/LÉGER), refait face par face ; le ciel y était
+  dessiné, donc chaque face avait un ciel d'un instant différent. Le ciel
+  (dôme, soleil, lune, planètes, étoiles, nuages `cloudDome`) est maintenant
+  dessiné EN DIRECT à chaque image ; le panorama ne garde que les îles (et la
+  mer de nuages, la brume), sur fond transparent, posé par-dessus le ciel par
+  une boîte qui suit le visiteur (`pano`, `farView` dans main.js). Quand le
+  soleil avance de plus de 2°/s (la boule du temps), tout le panorama est
+  refait d'un coup (toutes les 2 images, 4 sur téléphone) ; en marchant, une
+  face par image (îles sans à-coups). Mesuré : ~60 i/s en marchant (MOYEN).
+- Nuages du ciel 3× plus mouvants ; étoiles plus denses (3 calques), ciel
+  étoilé qui dérive en continu (`t * 0.004` dans sky.js), plus d'étoiles
+  filantes.
+- **Géante aux anneaux face au balcon** (référence Subnautica 2) : l'ancienne
+  géante pâle déplacée droit devant (+z, 11° de haut, 18° de rayon), anneaux
+  procéduraux nets (`ringAlpha` dans sky.js : bandes, divisions, anneau fin
+  extérieur), vus sous `RING_OPEN` = 10° avec le balcon juste SOUS leur plan →
+  le bord proche passe en arche au-dessus (le « pont ») ; `RING_ROLL` = 12° de
+  biais. Ombre de l'anneau sur la planète, de la planète sur l'anneau.
+  Jupiter déplacée à droite (−95°) pour ne pas croiser le pont.
+- Reste : avis de Léandre sur le pont de jour (encore un peu pâle sur ciel
+  clair) ; pas encore poussé sur `main`.
+
 ## ▶ FUSION DU 1er JANVIER 2027 (PC NixOS)
 
 Le travail du PC (branche `inga-proto-boost`, sauvegardé sur GitHub dans
