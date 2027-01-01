@@ -5531,7 +5531,8 @@ function buildRoom(R, opt) {
     {
       const pcx = (p0 + p1) / 2, pcz = (q0 + q1) / 2;
       // (elle déborde un peu au-dessus de la margelle)
-      scene.add(SMOKE.volume({ x0: p0 + 0.06, x1: p1 - 0.06, z0: q0 + 0.06, z1: q1 - 0.06, y0: PB, y1: 0.3, swirl: [pcx, pcz, 0.07], dens: 1.25 }));
+      // (on peut y plonger : la fumée chassée passe la margelle et se dépose au sol)
+      scene.add(SMOKE.volume({ x0: p0 + 0.06, x1: p1 - 0.06, z0: q0 + 0.06, z1: q1 - 0.06, y0: PB, y1: 0.3, swirl: [pcx, pcz, 0.07], dens: 1.25, spill: { floor: 0, rim: 0, margin: 1.1 } }));
     }
     // Quelques galets au fond, amassés contre les bords.
     const n = LITE ? 40 : 110, pm = new THREE.InstancedMesh(stoneGeo, stoneWetMat, n), d = new THREE.Object3D(), c = new THREE.Color();
@@ -6027,7 +6028,7 @@ await bootYield();
     box(w, 0.03, bd, xm, -0.005, bzm, bedMatB, false);
     // (en fumée, comme toute l'eau : elle déborde un peu de la margelle)
     const bw = w - 0.32, bdd = bd - 0.2;
-    scene.add(SMOKE.volume({ x0: xm - bw / 2, x1: xm + bw / 2, z0: bzm + 0.02 - bdd / 2, z1: bzm + 0.02 + bdd / 2, y0: 0.01, y1: curbH + 0.28, swirl: [xm, bzm, 0.05], dens: 1.2 }));
+    scene.add(SMOKE.volume({ x0: xm - bw / 2, x1: xm + bw / 2, z0: bzm + 0.02 - bdd / 2, z1: bzm + 0.02 + bdd / 2, y0: 0.01, y1: curbH + 0.28, swirl: [xm, bzm, 0.05], dens: 1.2, spill: { floor: 0, rim: curbH, margin: 0.9 } }));
   }
   await bootYield();
   TERRACE.walkZMax = basinZ0 - 0.35;
