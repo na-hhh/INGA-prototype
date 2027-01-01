@@ -20,6 +20,7 @@ void main() {
 }`;
 const SKY_FRAG = `
 uniform vec3 uGiantRingN;
+uniform vec3 uSun2, uSun2Col; // le second soleil (Tatooine) : plus petit, orangé
 // Anneaux de la géante : des bandes nettes séparées par des vides (anneau
 // intérieur ténu, anneau large et dense strié, grande division sombre, anneau
 // extérieur coupé d'une fine division, puis un anneau mince et brillant).
@@ -166,8 +167,8 @@ vec3 rotAround( vec3 p, vec3 ax, float a ) {
   return p * cos( a ) + cross( ax, p ) * sin( a ) + ax * dot( ax, p ) * ( 1.0 - cos( a ) );
 }
 vec3 giantSurface( vec3 ln ) {
-  // Géante JAUNE (la seule planète bleue est Neptune) : bandes crème, ocre et
-  // ambre qui coulent chacune à sa vitesse, et des cyclones qui tournent et
+  // Géante BLEUE (demande de Léandre) : bandes glace, azur, bleu profond et
+  // sarcelle qui coulent chacune à sa vitesse, et des cyclones qui tournent et
   // dérivent le long de leur latitude — un vrai mouvement, visible.
   vec3 p = ln;
   vec4 cy[ 4 ];
@@ -192,16 +193,18 @@ vec3 giantSurface( vec3 ln ) {
   float w2 = fbm3( q * 1.4 + vec3( w1 * 2.2, w1, -w1 * 1.6 ) );
   float f = fbm3( q * 1.1 + vec3( w2 * 3.0, w2 * 0.6, -w2 * 2.4 ) );
   float bands = 0.5 + 0.5 * sin( lat * 13.0 + f * 5.0 );
-  vec3 cream = vec3( 0.98, 0.92, 0.74 ), gold = vec3( 0.95, 0.76, 0.34 ), ochre = vec3( 0.78, 0.52, 0.22 ), amber = vec3( 0.9, 0.62, 0.2 ), umber = vec3( 0.46, 0.3, 0.16 );
+  // (noms d'origine gardés : crème → glace, or → azur, ocre → bleu profond,
+  // ambre → sarcelle, terre d'ombre → bleu nuit)
+  vec3 cream = vec3( 0.86, 0.94, 0.99 ), gold = vec3( 0.36, 0.62, 0.92 ), ochre = vec3( 0.16, 0.32, 0.66 ), amber = vec3( 0.2, 0.6, 0.7 ), umber = vec3( 0.08, 0.13, 0.32 );
   vec3 col = mix( ochre, gold, smoothstep( 0.3, 0.72, f ) );
   col = mix( col, cream, smoothstep( 0.55, 0.9, f * 0.7 + bands * 0.4 ) * 0.7 );
   col = mix( col, umber, smoothstep( 0.62, 0.95, 1.0 - bands ) * 0.35 * smoothstep( 0.3, 0.7, w2 ) );
-  // Une large bande ambre vers le haut, qui ondule.
+  // Une large bande sarcelle vers le haut, qui ondule.
   float vb = smoothstep( 0.18, 0.02, abs( lat - 0.42 + ( f - 0.5 ) * 0.14 ) );
   col = mix( col, amber, vb * 0.6 );
-  // Volutes claires et yeux des cyclones (orages blancs-jaunes).
+  // Volutes claires et yeux des cyclones (orages blancs bleutés).
   col += cream * smoothstep( 0.74, 0.92, fbm3( q * 3.5 + w2 * 4.0 ) ) * 0.2;
-  col = mix( col, vec3( 1.0, 0.95, 0.78 ), eye * 0.5 );
+  col = mix( col, vec3( 0.9, 0.97, 1.0 ), eye * 0.5 );
   // Plus de contraste : bandes et cyclones lisibles, pas un disque crème uni.
   float m = dot( col, vec3( 0.3, 0.55, 0.15 ) );
   col = max( vec3( 0.0 ), mix( vec3( m ), col, 1.35 ) );
@@ -260,7 +263,15 @@ void main() {
   vec3 col = mix( uHorizon, uZenith, pow( up, 0.45 ) );
   float sd = max( dot( v, uSun ), 0.0 );
   col += uGlow * ( pow( sd, 5.0 ) * 0.45 + pow( sd, 42.0 ) * 0.55 );
-  col += uSunCol * smoothstep( 0.99962, 0.99975, sd ) * 8.0 * step( -0.02, uSun.y );
+  // (les disques des deux soleils sont ajoutés après la géante : ils brillent à
+  // travers ses anneaux, à peine voilés, mais disparaissent derrière elle)
+  vec3 sunAdd = uSunCol * smoothstep( 0.99962, 0.99975, sd ) * 8.0 * step( -0.02, uSun.y );
+  // Le second soleil : un disque plus petit, orangé, avec son propre halo.
+  float sd2 = max( dot( v, uSun2 ), 0.0 );
+  col += uSun2Col * ( pow( sd2, 7.0 ) * 0.22 + pow( sd2, 70.0 ) * 0.45 );
+  // (son disque est peint de sa couleur, pas ajouté : sur un ciel ou des
+  // anneaux clairs, il resterait pâle au lieu d'orangé)
+  float sun2K = smoothstep( 0.9998, 0.99989, sd2 ) * step( -0.02, uSun2.y ) * min( 1.0, length( uSun2Col ) * 1.2 );
   col = mix( col, uHorizon, exp( -abs( v.y ) * 16.0 ) * 0.45 );
   if ( v.y < 0.0 ) col = mix( uHorizon, uHorizon * 0.5, min( 1.0, -v.y * 3.0 ) );
   if ( uNight > 0.001 ) {
@@ -346,9 +357,11 @@ void main() {
       float rim = pow( 1.0 - max( dot( n, -v ), 0.0 ), 3.0 );
       // (de jour, sa face nocturne reçoit la lumière du ciel : ses bandes restent
       // lisibles même quand le soleil est derrière elle)
-      pc = sc * ( lit * 1.2 * limb + 0.035 + ( 0.38 * uDay + 0.1 * ( 1.0 - uDay ) ) * limb ) + vec3( 1.0, 0.86, 0.6 ) * rim * 0.4 * lit; // liseré chaud
+      pc = sc * ( lit * 1.2 * limb + 0.035 + ( 0.38 * uDay + 0.1 * ( 1.0 - uDay ) ) * limb ) + vec3( 0.6, 0.82, 1.0 ) * rim * 0.45 * lit; // liseré d'atmosphère bleu
       // La nuit aussi elle éclaire le ciel (comme sur les références) : un
       // peu moins tamisée que les autres.
+      // Le second soleil l'éclaire aussi : un second croissant, orangé.
+      pc += sc * smoothstep( -0.1, 0.3, dot( n, uSun2 ) ) * limb * uSun2Col * 0.45;
       pc *= mix( 0.2, 0.85, uDay );
       pc = mix( pc, col, ( 0.06 + 0.22 * ( 1.0 - smoothstep( 0.0, 0.45, v.y ) ) ) * uDay ); // de jour, l'air devant elle (plus épais vers l'horizon)
       pa = smoothstep( 0.0, max( fwidth( disc ) * 1.5, 1e-6 ), disc );
@@ -358,7 +371,10 @@ void main() {
     if ( tR > tP ) col = mix( col, rc, ra * haze );          // anneau derrière
     col = mix( col, pc, pa * haze );
     if ( tR > 0.0 && tR <= tP ) col = mix( col, rc, ra * haze ); // anneau devant
-  }
+    float sOcc = ( 1.0 - pa * haze ) * ( 1.0 - 0.45 * ra * haze );
+    col += sunAdd * sOcc;
+    col = mix( col, uSun2Col * 4.5, sun2K * sOcc );
+  } else { col += sunAdd; col = mix( col, uSun2Col * 4.5, sun2K ); }
   // La géante gazeuse, si loin qu'elle est à l'infini, si grande qu'elle
   // semble toute proche : sphère et anneau calculés pour chaque rayon de vue.
   if ( uPlanetOn > 0.5 ) {
@@ -485,12 +501,23 @@ void main() {
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
+// ---- Le second soleil (comme sur Tatooine) ----
+// Il suit le premier à quelques degrés (SUN2_AZ en azimut, SUN2_EL plus bas) :
+// il se lève un peu après lui et se couche un peu après.
+export const SUN2_AZ = 0.2, SUN2_EL = 0.07, SUN2_COL = new THREE.Color(1.0, 0.4, 0.16);
+const _s2q = new THREE.Quaternion(), _s2y = new THREE.Vector3(0, 1, 0);
+export function sun2Dir(sunDir, out) {
+  out.copy(sunDir).applyQuaternion(_s2q.setFromAxisAngle(_s2y, SUN2_AZ));
+  out.y -= SUN2_EL;
+  return out.normalize();
+}
 export function createCelestialSky({ dome, lite }) {
   const loader = new THREE.TextureLoader();
   const tex = (f) => { const t = loader.load(BASE + f); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
   const U = {
     uSun: { value: new THREE.Vector3(0, 1, 0) }, uMoon: { value: new THREE.Vector3(0, -1, 0) },
     uZenith: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uSunCol: { value: new THREE.Color() },
+    uSun2: { value: new THREE.Vector3(0, -1, 0) }, uSun2Col: { value: new THREE.Color() },
     uNight: { value: 0 }, uTime: { value: 0 }, uStars: { value: 1 }, uMilkyGain: { value: 1 }, uMoonOn: { value: 1 },
     uStarRot: { value: new THREE.Matrix3() },
     uMilky: { value: tex(lite ? '2k_stars_milky_way.jpg' : '4k_stars_milky_way.jpg') },
@@ -574,6 +601,10 @@ export function createCelestialSky({ dome, lite }) {
       // La nuit change au coucher du soleil (le jour d'après garde son ciel).
       const nIdx = st.night > 0.5 ? dayIdx : dayIdx; if (nIdx !== nightIdx && st.night < 0.05) setNight(nIdx); else if (nightIdx < 0) setNight(nIdx);
       U.uSun.value.copy(st.sunDir); U.uMoon.value.copy(st.moonDir);
+      sun2Dir(st.sunDir, U.uSun2.value);
+      // (orangé, il s'éteint quand il passe sous l'horizon)
+      const e2 = U.uSun2.value.y;
+      U.uSun2Col.value.copy(SUN2_COL).multiplyScalar(THREE.MathUtils.smoothstep(e2, -0.04, 0.12));
       U.uZenith.value.copy(st.zenith); U.uHorizon.value.copy(st.horizon); U.uGlow.value.copy(st.glow); U.uSunCol.value.copy(st.sunCol);
       U.uNight.value = st.night; U.uTime.value = t;
       U.uMoonOn.value = flags.moon ? 1 : 0;

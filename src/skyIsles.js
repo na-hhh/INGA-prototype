@@ -792,7 +792,7 @@ const MAX_ISL = 24;
 export const ATMO = {
   uAtmoSun: { value: new THREE.Vector3(0, 1, 0) }, uAtmoSunCol: { value: new THREE.Color(1, 1, 1) },
   uAtmoGlow: { value: new THREE.Color(1, 0.8, 0.6) }, uAtmoShade: { value: new THREE.Color(0.6, 0.6, 0.75) },
-  uAtmo: { value: new THREE.Vector2(0.0027, 0.85) }, uAtmoDay: { value: 1 },
+  uAtmo: { value: new THREE.Vector2(0.002, 0.62) }, uAtmoDay: { value: 1 },
   uAtmoIsl: { value: Array.from({ length: MAX_ISL }, () => new THREE.Vector4()) }, uAtmoIslN: { value: 0 }, uAtmoQ: { value: 1 },
 };
 // Qualité de l'atmosphère : 0 LÉGER, 1 MOYEN, 2 ÉLEVÉ (voir plus haut).
@@ -814,7 +814,8 @@ export function setIslesAtmosphere(look, islands) {
   // est chaude : le contraste chaud / froid des références.
   const low = 1 - THREE.MathUtils.smoothstep(look.sunElev, 0.05, 0.4);
   _ac.copy(look.zenith).lerp(look.horizon, 0.55 - 0.3 * low);
-  U.uAtmoShade.value.copy(_ac).lerp(MIST, 0.7 * look.day * (1 - 0.5 * low));
+  // (de jour, une brume moins blanche : les îles gardent leurs couleurs)
+  U.uAtmoShade.value.copy(_ac).lerp(MIST, 0.4 * look.day * (1 - 0.5 * low));
   if (islands) {
     const n = Math.min(islands.length, atmoQ >= 2 ? MAX_ISL : atmoQ === 1 ? 10 : 0);
     const big = [...islands].sort((a, b) => b.radius - a.radius).slice(0, n);

@@ -25,7 +25,7 @@ import { createFall } from './waterFall.js';
 import { createSmokeFlow } from './smokeFlow.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, initBetonQuality, betonQuality, setGalleryMoss } from './beton.js';
 import { createClock, skyState, newSkyState, hourLabel, DAWN_HOUR } from './worldTime.js';
-import { createCelestialSky } from './sky.js';
+import { createCelestialSky, SUN2_COL } from './sky.js';
 import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { makeWorld, createPresetStore } from './worlds.js';
 import './style.css';
@@ -6528,7 +6528,8 @@ const sky = (() => {
 await bootYield();
 // ---- Atmosphère de la galerie (réglable dans l'éditeur) ----
 await bootYield();
-const ATMOS_DEFAULTS = { fogDensity: 0.0026, haze: '#d3dde5', zenith: '#5b8fc6' };
+// (jour moins laiteux : ciel plus profond, horizon moins blanc, moins de brume)
+const ATMOS_DEFAULTS = { fogDensity: 0.0018, haze: '#c3d1dd', zenith: '#4378bd' };
 await bootYield();
 const atmos = { ...ATMOS_DEFAULTS };
 await bootYield();
@@ -6863,6 +6864,8 @@ function worldStep(dt) {
   // (soleil adouci : ses bandes sur le béton ne doivent pas brûler au blanc)
   sun.intensity = moonLit ? L.moonI * 0.6 : L.sunI * 3.6 * 0.48 * WORLD.sunGain;
   sun.color.copy(moonLit ? MOON_COL : L.sunCol);
+  // Le second soleil réchauffe la lumière du jour (un peu d'orangé en plus).
+  if (!moonLit) sun.color.lerp(SUN2_COL, 0.16 * L.day);
   const amb = 0.1 + 0.9 * L.day;
   // Une seule lumière d'hémisphère (moins de code dans chaque shader) : le
   // ciel, le remplissage et le rebond s'y additionnent, couleurs pondérées.
@@ -6875,7 +6878,8 @@ function worldStep(dt) {
   bayFill.intensity = 0.42 * (0.12 + 0.88 * L.day) + 0.08 * L.night;
   bayFill.color.copy(L.horizon).lerp(_skyWhite, 0.5);
   scene.environmentIntensity = WORLD.ambient * (0.35 + 0.65 * L.day) + 0.05 * L.night;
-  renderer.toneMappingExposure = 1.22 * (1 + (WORLD.nightExposure - 1) * L.night);
+  // (en plein jour, exposition plus basse : moins de blanc, plus de contraste)
+  renderer.toneMappingExposure = 1.22 * (1 - 0.17 * L.day) * (1 + (WORLD.nightExposure - 1) * L.night);
   // Lumière du ciel : recalculée toutes les quelques secondes si l'heure a bougé.
   envT += dt;
   // Heure qui défile (boule tenue) : suivie de près ; sinon de temps en temps.

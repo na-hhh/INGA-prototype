@@ -22,6 +22,17 @@
   le bord proche passe en arche au-dessus (le « pont ») ; `RING_ROLL` = 12° de
   biais. Ombre de l'anneau sur la planète, de la planète sur l'anneau.
   Jupiter déplacée à droite (−95°) pour ne pas croiser le pont.
+- **Deux soleils (Tatooine), planète bleue, jour moins clair** (suite) :
+  second soleil plus petit et orangé (`sun2Dir`, `SUN2_AZ` 0,2 rad, `SUN2_EL`
+  0,07, `SUN2_COL` dans sky.js) qui suit le premier ; ses disques sont peints
+  après la géante (ils percent les anneaux, cachés par la planète) ; il
+  éclaire aussi la géante (second croissant orangé) et réchauffe la lumière
+  du soleil (`sun.color.lerp(SUN2_COL, 0.16)`), sans ombre propre. Géante
+  passée en BLEU (palette de `giantSurface`). Jour : exposition −17 % en plein
+  jour, ciel `#4378bd`, horizon `#c3d1dd`, brume 0,0018 (`ATMOS_DEFAULTS` —
+  une atmosphère déjà enregistrée dans le navigateur garde ses valeurs),
+  perspective aérienne des îles plus légère (`uAtmo` 0,002 / 0,62, brume
+  blanche 0,4 au lieu de 0,7).
 - Reste : avis de Léandre sur le pont de jour (encore un peu pâle sur ciel
   clair) ; pas encore poussé sur `main`.
 
