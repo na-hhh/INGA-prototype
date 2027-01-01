@@ -25,18 +25,50 @@ uniform vec3 uGiantRingN;
 // extérieur coupé d'une fine division, puis un anneau mince et brillant).
 // w : taille d'un pixel en x (les stries fines s'effacent au loin).
 float ringBand( float x, float a, float b, float w ) { return smoothstep( a - w, a + w, x ) * ( 1.0 - smoothstep( b - w, b + w, x ) ); }
+// Détail des anneaux : un bruit 1D en x, sur plusieurs octaves (des
+// centaines d'annelets), chacun effacé quand il devient plus fin qu'un pixel.
+float rH( float n ) { return fract( sin( n * 127.1 ) * 43758.5453 ); }
+float rN( float x ) { float i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f ); return mix( rH( i ), rH( i + 1.0 ), f ); }
+float ringFine( float x, float w, float seed ) {
+  float s = 0.0, a = 0.5, f = 16.0, tot = 0.0;
+  for ( int k = 0; k < 8; k ++ ) {
+    float fade = 1.0 - smoothstep( 0.12, 0.45, w * f );
+    s += a * fade * ( rN( x * f + seed + float( k ) * 7.31 ) - 0.5 );
+    tot += a; f *= 2.2; a *= 0.66;
+  }
+  return s / tot * 2.4; // à peu près −1…1
+}
+// Annelets à bords francs (les fines lignes nettes des photos des anneaux).
+float ringSharp( float x, float f, float w, float seed ) {
+  float aa = clamp( w * f * 0.8, 0.02, 0.5 );
+  float r = smoothstep( 0.5 - aa, 0.5 + aa, rN( x * f + seed ) );
+  return mix( r, 0.5, smoothstep( 0.25, 0.6, w * f ) );
+}
 float ringAlpha( float x, float w ) {
   if ( x < -0.02 || x > 1.02 ) return 0.0;
-  w = max( w * 0.7, 1e-4 );
-  float st = 0.5 + 0.5 * sin( x * 190.0 + sin( x * 41.0 ) * 3.0 );
-  st = mix( st, 0.5, smoothstep( 0.002, 0.008, w ) );
-  float a = 0.2 * ringBand( x, 0.0, 0.17, w ) * ( 0.7 + 0.6 * st );
-  a += 0.93 * ringBand( x, 0.17, 0.52, w ) * ( 0.78 + 0.22 * st );
-  a += 0.04 * ringBand( x, 0.52, 0.575, w );
-  a += 0.74 * ringBand( x, 0.575, 0.82, w ) * ( 1.0 - 0.92 * ringBand( x, 0.752, 0.768, w ) ) * ( 0.85 + 0.15 * st );
-  a += 0.85 * ringBand( x, 0.9, 0.93, w );
-  a += 0.07 * ringBand( x, 0.93, 1.0, w );
+  w = max( w * 0.7, 1e-5 );
+  float fine = clamp( 0.5 + 0.5 * ringFine( x, w, 0.0 ), 0.0, 1.0 );
+  float a = 0.24 * ringBand( x, 0.0, 0.17, w ) * ( 0.45 + 0.9 * fine ) * ( 0.6 + 0.8 * ringSharp( x, 90.0, w, 3.0 ) );
+  a += 0.95 * ringBand( x, 0.17, 0.52, w ) * ( 0.6 + 0.4 * fine ) * ( 0.72 + 0.28 * ringSharp( x, 160.0, w, 11.0 ) );
+  a += 0.05 * ringBand( x, 0.52, 0.575, w ) * ( 0.5 + fine );
+  a += 0.8 * ringBand( x, 0.575, 0.82, w ) * ( 1.0 - 0.92 * ringBand( x, 0.752, 0.768, w ) ) * ( 1.0 - 0.6 * ringBand( x, 0.655, 0.66, w ) ) * ( 0.7 + 0.3 * fine ) * ( 0.82 + 0.18 * ringSharp( x, 240.0, w, 5.0 ) );
+  a += 0.9 * ringBand( x, 0.9, 0.93, w ) * ( 0.75 + 0.25 * ringSharp( x, 400.0, w, 8.0 ) );
+  a += 0.08 * ringBand( x, 0.93, 1.0, w ) * ( 0.5 + fine );
   return clamp( a, 0.0, 1.0 );
+}
+// Couleur des anneaux : crème, beige, un peu de rouille et de gris selon
+// l'annelet, comme la planète (jamais d'un seul ton).
+vec3 ringColor( float x, float w, float ang ) {
+  float c1 = rN( x * 6.0 + 3.0 ), c2 = rN( x * 21.0 + 9.0 ), c3 = rN( x * 63.0 + 1.0 );
+  vec3 col = mix( vec3( 0.78, 0.66, 0.5 ), vec3( 0.99, 0.93, 0.8 ), c1 );
+  col = mix( col, vec3( 0.74, 0.52, 0.36 ), smoothstep( 0.55, 0.9, c2 ) * 0.55 ); // annelets rouille
+  col = mix( col, vec3( 0.66, 0.66, 0.68 ), smoothstep( 0.6, 0.95, c3 ) * 0.3 * ( 1.0 - smoothstep( 0.0, 0.01, w ) ) );
+  col = mix( col, vec3( 0.62, 0.62, 0.66 ), ( 1.0 - smoothstep( 0.15, 0.2, x ) ) * 0.45 ); // anneau intérieur, gris
+  col *= 0.82 + 0.36 * clamp( 0.5 + 0.5 * ringFine( x + 0.37, max( w * 0.7, 1e-5 ), 19.0 ), 0.0, 1.0 );
+  // « Rayons » sombres qui tournent dans l'anneau dense, et grain.
+  float sp = smoothstep( 0.62, 0.92, rN( ang * 26.0 + x * 4.0 ) ) * ringBand( x, 0.25, 0.5, w );
+  col *= 1.0 - 0.18 * sp;
+  return col;
 }
 uniform vec3 uSun, uMoon, uZenith, uHorizon, uGlow, uSunCol;
 uniform float uNight, uTime, uStars, uMilkyGain, uMoonOn;
@@ -270,8 +302,9 @@ void main() {
     float dn = dot( v, uGiantRingN );
     float tR = abs( dn ) > 1e-5 ? dot( C, uGiantRingN ) / dn : -1.0;
     float rr = tR > 0.0 ? length( v * tR - C ) / R : 0.0;
-    float x = ( rr - 1.25 ) / 1.15;
-    float ra = tR > 0.0 ? min( 1.0, ringAlpha( x, fwidth( x ) ) * mix( 1.0, 1.15, uDay ) ) : 0.0;
+    // (anneaux de 1,15 à 1,82 rayon : le bord extérieur reste devant le visiteur)
+    float x = ( rr - 1.15 ) / 0.67, wx = fwidth( x );
+    float ra = tR > 0.0 ? min( 1.0, ringAlpha( x, wx ) * mix( 1.0, 1.3, uDay ) ) : 0.0;
     vec3 rc = vec3( 0.0 );
     if ( ra > 0.001 ) {
       vec3 Q = v * tR;
@@ -281,11 +314,18 @@ void main() {
       // Face éclairée vue, ou lumière qui traverse (plus faible là où l'anneau
       // est dense) ; un peu de diffusion vers l'avant, face au soleil.
       float same = step( 0.0, dot( Lp, uGiantRingN ) * dot( -C, uGiantRingN ) );
-      float lit = mix( 0.42 + 0.45 * ( 1.0 - ra ), 1.0, same ) + 0.5 * pow( max( dot( v, Lp ), 0.0 ), 6.0 );
-      // (de jour, sur un ciel clair, il leur faut plus d'éclat pour rester nets)
-      lit *= mix( 1.0, 1.45, uDay );
-      float tone = 0.78 + 0.22 * sin( x * 23.0 + 1.3 ) * smoothstep( 0.02, 0.0, fwidth( x ) );
-      rc = mix( vec3( 0.66, 0.6, 0.53 ), vec3( 1.0, 0.95, 0.86 ), tone ) * lit * sh * 1.05;
+      // (de jour, le ciel éclaire aussi leur face à l'ombre)
+      float back = mix( 0.42 + 0.45 * ( 1.0 - ra ), 0.85, uDay * 0.6 );
+      float lit = mix( back, 1.0, same ) + 0.5 * ( 1.0 - 0.75 * uDay ) * pow( max( dot( v, Lp ), 0.0 ), 6.0 );
+      vec3 Dq = Q - C; vec3 e1 = normalize( cross( uGiantRingN, C ) ), e2 = cross( uGiantRingN, e1 );
+      vec3 rcol = ringColor( x, wx, atan( dot( Dq, e2 ), dot( Dq, e1 ) ) );
+      // De jour, sur un ciel clair : plus d'éclat et des tons plus chauds,
+      // pour qu'ils tranchent sur le bleu.
+      float lum = dot( rcol, vec3( 0.3, 0.55, 0.15 ) );
+      rcol = max( vec3( 0.0 ), mix( vec3( lum ), rcol, mix( 1.0, 1.5, uDay ) ) );
+      lit *= mix( 1.0, 1.05, uDay );
+      rcol *= mix( vec3( 1.0 ), vec3( 0.95, 0.86, 0.74 ), uDay ); // tons chauds sur le bleu du ciel
+      rc = rcol * lit * sh * 1.05;
       rc *= mix( 0.16, 1.0, uDay );
       rc = mix( rc, col, 0.06 * uDay );
     }
@@ -300,13 +340,13 @@ void main() {
       vec3 P = v * tP; float dl = dot( Lp, uGiantRingN );
       if ( abs( dl ) > 1e-4 ) {
         float sR = dot( C - P, uGiantRingN ) / dl;
-        if ( sR > 0.0 ) { float xs = ( length( P + Lp * sR - C ) / R - 1.25 ) / 1.15; lit *= 1.0 - 0.85 * ringAlpha( xs, 0.004 ); }
+        if ( sR > 0.0 ) { float xs = ( length( P + Lp * sR - C ) / R - 1.15 ) / 0.67; lit *= 1.0 - 0.85 * ringAlpha( xs, 0.004 ); }
       }
       float limb = pow( max( dot( n, -v ), 0.0 ), 0.35 );
       float rim = pow( 1.0 - max( dot( n, -v ), 0.0 ), 3.0 );
       // (de jour, sa face nocturne reçoit la lumière du ciel : ses bandes restent
       // lisibles même quand le soleil est derrière elle)
-      pc = sc * ( lit * 1.2 * limb + 0.035 + 0.38 * uDay * limb ) + vec3( 1.0, 0.86, 0.6 ) * rim * 0.4 * lit; // liseré chaud
+      pc = sc * ( lit * 1.2 * limb + 0.035 + ( 0.38 * uDay + 0.1 * ( 1.0 - uDay ) ) * limb ) + vec3( 1.0, 0.86, 0.6 ) * rim * 0.4 * lit; // liseré chaud
       // La nuit aussi elle éclaire le ciel (comme sur les références) : un
       // peu moins tamisée que les autres.
       pc *= mix( 0.2, 0.85, uDay );
@@ -461,7 +501,7 @@ export function createCelestialSky({ dome, lite }) {
     uBelt1: { value: new THREE.Vector3(0.18, 0.95, 0.25).normalize() }, uBelt2: { value: new THREE.Vector3(-0.3, 0.9, -0.12).normalize() },
     uNep: { value: new THREE.Vector3() }, uNepD: { value: 0.85 }, uNepR: { value: 0.85 * Math.sin(THREE.MathUtils.degToRad(3.2)) }, uNepOn: { value: 1 },
     uNepRot: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-0.25, 0.4, 0.18))) },
-    uGiant: { value: new THREE.Vector3() }, uGiantR: { value: Math.sin(THREE.MathUtils.degToRad(18)) }, uGiantOn: { value: 1 }, uGiantRingN: { value: new THREE.Vector3(0, 1, 0) },
+    uGiant: { value: new THREE.Vector3() }, uGiantR: { value: Math.sin(THREE.MathUtils.degToRad(31)) }, uGiantOn: { value: 1 }, uGiantRingN: { value: new THREE.Vector3(0, 1, 0) },
     uGiantRot: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.22, 0.0, -0.18))) },
     uNightTint: { value: new THREE.Vector3(1, 1, 1) },
     uMetH0: { value: new THREE.Vector3(0, 1, 0) }, uMetT0: { value: new THREE.Vector3(0, 1, 0) }, uMetH1: { value: new THREE.Vector3(0, 1, 0) }, uMetT1: { value: new THREE.Vector3(0, 1, 0) }, uMetI: { value: new THREE.Vector2() },
@@ -511,7 +551,7 @@ export function createCelestialSky({ dome, lite }) {
   // Plan des anneaux de la géante : vus sous RING_OPEN° (le balcon juste
   // dessous, d'où l'arche), un peu penchés (RING_ROLL°) pour que le pont
   // traverse le ciel en biais.
-  const RING_OPEN = 10, RING_ROLL = 12;
+  const RING_OPEN = 13, RING_ROLL = 12;
   const _gF = new THREE.Vector3(), _gU = new THREE.Vector3(), _gS = new THREE.Vector3();
   const giantRing = (C) => {
     _gF.copy(C).normalize();
@@ -579,7 +619,7 @@ export function createCelestialSky({ dome, lite }) {
       dirAt(U.uPlanet.value, -95 + drift * 20 + night.az[0], 32 + night.el[0]);
       dirAt(U.uNep.value, 115 + drift * 30 + night.az[1], 14 + night.el[1]);
       // La géante aux anneaux, droit devant le balcon (+z), posée sur l'horizon.
-      dirAt(U.uGiant.value, drift * 8 + night.az[2] * 0.15, 11 + night.el[2] * 0.15);
+      dirAt(U.uGiant.value, drift * 8 + night.az[2] * 0.15, 9 + night.el[2] * 0.15);
       giantRing(U.uGiant.value);
       U.uNepOn.value = U.uGiantOn.value = flags.planet ? 1 : 0;
       U.uDay.value = st.day;

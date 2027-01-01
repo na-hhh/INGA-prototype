@@ -15,7 +15,7 @@
 - Nuages du ciel 3× plus mouvants ; étoiles plus denses (3 calques), ciel
   étoilé qui dérive en continu (`t * 0.004` dans sky.js), plus d'étoiles
   filantes.
-- **Géante aux anneaux face au balcon** (référence Subnautica 2) : l'ancienne
+- **Géante aux anneaux face au balcon** (référence Subnautica 2) — MISE À JOUR : 31° de rayon (immense), anneaux de 1,15 à 1,82 rayon, RING_OPEN 13°, des centaines d’annelets (`ringFine`, `ringSharp`, `ringColor` : octaves de bruit 1D, tons crème/rouille/gris, rayons sombres), tons chauds et plus opaques de jour. Version précédente : l’ancienne
   géante pâle déplacée droit devant (+z, 11° de haut, 18° de rayon), anneaux
   procéduraux nets (`ringAlpha` dans sky.js : bandes, divisions, anneau fin
   extérieur), vus sous `RING_OPEN` = 10° avec le balcon juste SOUS leur plan →
