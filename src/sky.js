@@ -30,9 +30,15 @@ float ringBand( float x, float a, float b, float w ) { return smoothstep( a - w,
 // centaines d'annelets), chacun effacé quand il devient plus fin qu'un pixel.
 float rH( float n ) { return fract( sin( n * 127.1 ) * 43758.5453 ); }
 float rN( float x ) { float i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f ); return mix( rH( i ), rH( i + 1.0 ), f ); }
+// (SKY_LITE — téléphones, LÉGER : 4 octaves au lieu de 8)
+#ifdef SKY_LITE
+#define RING_OCT 4
+#else
+#define RING_OCT 8
+#endif
 float ringFine( float x, float w, float seed ) {
   float s = 0.0, a = 0.5, f = 16.0, tot = 0.0;
-  for ( int k = 0; k < 8; k ++ ) {
+  for ( int k = 0; k < RING_OCT; k ++ ) {
     float fade = 1.0 - smoothstep( 0.12, 0.45, w * f );
     s += a * fade * ( rN( x * f + seed + float( k ) * 7.31 ) - 0.5 );
     tot += a; f *= 2.2; a *= 0.66;
@@ -291,7 +297,11 @@ void main() {
     vec3 tint = ( vec3( 0.006, 0.012, 0.032 ) * smoothstep( 0.35, 0.75, c1 ) + vec3( 0.0, 0.012, 0.018 ) * smoothstep( 0.45, 0.8, c2 ) ) * uNightTint;
     // Lentes nappes qui dérivent (la nuit n'est jamais figée).
     tint += uNightTint * 0.006 * smoothstep( 0.55, 0.85, fbm3( s * 3.1 + vec3( uTime * 0.01, 0.0, uTime * 0.007 ) ) );
-    vec3 night = mwc * uMilkyGain + tint + ( starLayer( s, 80.0, 0.05 ) + starLayer( s, 190.0, 0.045 ) * 0.65 + starLayer( s, 340.0, 0.04 ) * 0.4 + brightStars( s ) ) * uStars;
+    vec3 night = mwc * uMilkyGain + tint + ( starLayer( s, 80.0, 0.05 ) + starLayer( s, 190.0, 0.045 ) * 0.65
+#ifndef SKY_LITE
+      + starLayer( s, 340.0, 0.04 ) * 0.4
+#endif
+      + brightStars( s ) ) * uStars;
     col += night * uNight * ext;
     col += vec3( 0.9, 0.95, 1.0 ) * ( meteor( v, uMetH0, uMetT0 ) * uMetI.x + meteor( v, uMetH1, uMetT1 ) * uMetI.y ) * 2.2 * uNight * ext;
     float md = max( dot( v, uMoon ), 0.0 );
@@ -351,7 +361,12 @@ void main() {
       vec3 P = v * tP; float dl = dot( Lp, uGiantRingN );
       if ( abs( dl ) > 1e-4 ) {
         float sR = dot( C - P, uGiantRingN ) / dl;
-        if ( sR > 0.0 ) { float xs = ( length( P + Lp * sR - C ) / R - 1.15 ) / 0.67; lit *= 1.0 - 0.85 * ringAlpha( xs, 0.004 ); }
+        if ( sR > 0.0 ) { float xs = ( length( P + Lp * sR - C ) / R - 1.15 ) / 0.67; 
+#ifdef SKY_LITE
+          lit *= 1.0 - 0.85 * ringAlpha( xs, 0.05 ); }
+#else
+          lit *= 1.0 - 0.85 * ringAlpha( xs, 0.004 ); }
+#endif
       }
       float limb = pow( max( dot( n, -v ), 0.0 ), 0.35 );
       float rim = pow( 1.0 - max( dot( n, -v ), 0.0 ), 3.0 );
@@ -511,7 +526,9 @@ export function sun2Dir(sunDir, out) {
   out.y -= SUN2_EL;
   return out.normalize();
 }
-export function createCelestialSky({ dome, lite }) {
+// light : ciel allégé (téléphones, LÉGER) — moins de détail dans les anneaux
+// et une couche d'étoiles en moins ; le reste est identique.
+export function createCelestialSky({ dome, lite, light = false }) {
   const loader = new THREE.TextureLoader();
   const tex = (f) => { const t = loader.load(BASE + f); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
   const U = {
@@ -534,7 +551,7 @@ export function createCelestialSky({ dome, lite }) {
     uMetH0: { value: new THREE.Vector3(0, 1, 0) }, uMetT0: { value: new THREE.Vector3(0, 1, 0) }, uMetH1: { value: new THREE.Vector3(0, 1, 0) }, uMetT1: { value: new THREE.Vector3(0, 1, 0) }, uMetI: { value: new THREE.Vector2() },
     uPlanetMap: { value: tex('2k_jupiter.jpg') }, uRingMap: { value: new THREE.TextureLoader().load(BASE + '2k_saturn_ring_alpha.png') },
   };
-  dome.material = new THREE.ShaderMaterial({ uniforms: U, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false });
+  dome.material = new THREE.ShaderMaterial({ uniforms: U, vertexShader: SKY_VERT, fragmentShader: (light ? '#define SKY_LITE\n' : '') + SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false });
   for (const c of dome.children) c.visible = false; // l'ancien disque du soleil
 
   const R = 360;

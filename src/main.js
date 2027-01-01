@@ -6594,7 +6594,7 @@ const worldClock = createClock();
 await bootYield();
 const skyLook = newSkyState();
 await bootYield();
-const celestial = createCelestialSky({ dome: sky, lite: LITE });
+const celestial = createCelestialSky({ dome: sky, lite: LITE, light: QUALITY === 'low' || isCoarse });
 await bootYield();
 const WORLD = { spotGain: 1, neon: 'auto', neonGain: 1.2, ambient: 0.16, nightExposure: 1.8, sunGain: 1, tone: 'aces' };
 try { Object.assign(WORLD, JSON.parse(localStorage.getItem('ingaWorldLook')) || {}); } catch { /* illisible */ }
@@ -7140,7 +7140,9 @@ const farView = (() => {
   // île à 50 m se voit) et leurs chutes s'animaient par à-coups.
   // (dedans — galerie, couloirs, salles — on ne voit les îles que par les baies et
   // les fentes : seules les toutes proches restent en direct, le panorama fait le reste)
-  const NEAR_OUT = isCoarse ? 110 : 170, NEAR_IN = 45, liveSet = new Set(), _ip = new THREE.Vector3();
+  // (petites machines — téléphone, LÉGER — : rayons plus courts, le panorama
+  // refait souvent en marchant garde les îles au-delà à leur place)
+  const NEAR_OUT = isCoarse || QUALITY === 'low' ? 110 : 170, NEAR_IN = isCoarse || QUALITY === 'low' ? 25 : 45, liveSet = new Set(), _ip = new THREE.Vector3();
   let nearTick = 0;
   function liveNear() {
     if (nearTick++ % 15) return;
@@ -7218,13 +7220,15 @@ const farView = (() => {
       // (le soleil avance de plus de 2° par seconde — au rythme normal, moins
       // d'un demi-degré : c'est la boule qui fait défiler le temps)
       if (sunRate > 0.035 || this.fastTime) {
-        if (sinceAll >= (isCoarse ? 4 : 2)) { renderAll(back); const t = front; front = back; back = t; face = 0; sinceAll = 0; }
+        if (sinceAll >= (isCoarse || QUALITY === 'low' ? 4 : 2)) { renderAll(back); const t = front; front = back; back = t; face = 0; sinceAll = 0; }
         renderer.setRenderTarget(prevRT);
         return;
       }
-      // (à l'arrêt : une face toutes les 5 images — le panorama ne bouge presque pas ;
-      // en marchant : à chaque image, une toutes les 2 sur téléphone)
-      const every = this.every || (walk ? (isCoarse ? 2 : 1) : 5);
+      // (à l'arrêt : une face toutes les 5 images — 8 sur les petites machines —,
+      // le panorama ne bouge presque pas ; en marchant : à chaque image, une
+      // toutes les 2 sur téléphone et en LÉGER, où une face coûte ~2,5 ms)
+      const small = isCoarse || QUALITY === 'low';
+      const every = this.every || (walk ? (small ? 2 : 1) : (small ? 8 : 5));
       if (++tick % every) { renderer.setRenderTarget(prevRT); return; }
       if (face === 0) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); }
       render(back, face);

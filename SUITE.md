@@ -33,8 +33,32 @@
   une atmosphère déjà enregistrée dans le navigateur garde ses valeurs),
   perspective aérienne des îles plus légère (`uAtmo` 0,002 / 0,62, brume
   blanche 0,4 au lieu de 0,7).
-- Reste : avis de Léandre sur le pont de jour (encore un peu pâle sur ciel
-  clair) ; pas encore poussé sur `main`.
+- **Double ombre** (ÉLEVÉ seulement) : `sun2`, lumière orangée avec sa propre
+  ombre (2048), refaite sur l'image `Q.shadowEvery - 1` ; dedans, le toit
+  l'arrête ; sous les fentes, deux séries de bandes (blanche + orangée).
+- **Chaussons de l'entrée au choix** : les 3 paires du caillebotis
+  (`SLIPPER_PAIRS`) — brun = pressé ×1,5, fauve = promeneur ×1, crème =
+  flâneur ×0,65 (`slipperPace`, appliqué à la marche dans le hall). E / toucher
+  pour enfiler ; la paire quitte le caillebotis, les chaussons aux pieds
+  (`slippers.setColor`) prennent sa couleur ; mémorisé (`inga-chaussons`).
+  Mesuré : 1,7 / 2,6 / 3,8 m/s.
+- **Fumée** (smokeFlow.js) : plus dense (3 niveaux de volutes), creux autour
+  du visiteur selon sa vitesse, fumée repoussée qui bouillonne. Bacs
+  (`spill: { floor, rim, margin }` : bassins des salles, bassins du balcon) :
+  quand on y entre, la fumée chassée passe la margelle, se dépose au sol en
+  nappe qui s'écoule et s'efface à ~1 m ; retombe en ~2 s après. Bac vide :
+  le rayon ne parcourt que le bac (coût inchangé). Sous le sol, la fumée
+  n'est visible que par l'ouverture du bac (`under`).
+- **Relief des peintures** réduit : `ART_RELIEF` 0,3 % (≈ 8 mm), `ART_NORMAL`
+  0,16. La hauteur est devinée d'une seule photo ; pour un vrai « scan », il
+  faudrait une série de photos (voir note de Claude à Léandre : photométrie).
+- **Optimisation petites machines** (téléphone, LÉGER) : ciel allégé
+  (`SKY_LITE` : 4 octaves d'anneaux, 2 couches d'étoiles), panorama une face /
+  2 images en marchant, / 8 à l'arrêt, îles en direct à 25 m (dedans) et 110 m
+  (dehors). Mesuré (moyenne ms, même vue, cette machine) : LÉGER hall 5,47 vs
+  5,71 sur l'ancien main ; téléphone simulé (`?q=medium&touch`) 6,09 vs 6,48.
+- Poussé sur `main` avec l’accord de Léandre (1er janvier 2027). Reste : avis sur le pont de jour (encore un peu pâle sur ciel
+  clair).
 
 ## ▶ FUSION DU 1er JANVIER 2027 (PC NixOS)
 
