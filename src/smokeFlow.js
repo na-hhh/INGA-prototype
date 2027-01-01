@@ -112,7 +112,7 @@ const volFrag = (steps, column) => `
       if (under && p.y < uFlr.x) break;
       float h = clamp((p.y - uIMin.y) / sz.y, 0.0, 1.0);
       vec3 q = p;
-      float d;
+      float d, sh = 1.0; // (sh : lumière reçue d'en haut, 1 = pleine)
       ${column ? `
       // colonne qui tombe : la fumée parcourt s = ½·g·t² ; le bruit est lu en
       // t = √(2s/g) (il s'étire et accélère vers le bas), la colonne
@@ -138,9 +138,12 @@ const volFrag = (steps, column) => `
           vec3 qs = vec3(p.x, hh * 2.5, p.z) - vec3(od.x, 0.0, od.y) * uT * 0.32;
           float ns = texture(uN, qs * 0.8 + vec3(0.0, -uT * 0.06, 0.0)).r * 0.6 + texture(uN, qs * 2.1 + 0.5).r * 0.4;
           float sd = 0.5 + 0.5 * dot(normalize(p.xz - uBody.xz + 1e-4), od);
-          d = uSpill * (0.35 + 0.65 * sd) * exp(-e / (0.35 * uSpM)) * smoothstep(thick, thick * 0.25, hh) * smoothstep(0.3, 0.62, ns + 0.12);
+          // (épaisseur qui varie d'un endroit à l'autre : pas de dessus droit)
+          float th = thick * (0.45 + 1.1 * ns);
+          d = uSpill * (0.35 + 0.65 * sd) * exp(-e / (0.35 * uSpM)) * smoothstep(th, 0.0, hh) * smoothstep(0.3, 0.62, ns + 0.12);
           d *= 1.0 - smoothstep(0.7, 1.0, e / uSpM);
           h = clamp(hh / 0.4, 0.0, 1.0) * 0.5;
+          sh = mix(0.55, 1.0, clamp(hh / max(th, 1e-3), 0.0, 1.0)); // dessous dans l'ombre, dessus clair
         }
       } else {
       // courant : rotation rigide (piscine) ou translation (ruisseau)
@@ -185,13 +188,27 @@ const volFrag = (steps, column) => `
       // lourde : pleine au fond, déchirée en surface
       // (le bourrelet ne monte pas jusqu'au plafond de la boîte)
       lift *= 1.0 - smoothstep(0.3, 0.75, h);
-      d = smoothstep(0.4, 0.69, n + (0.5 - h + 0.6 * lift) * 0.75) * (1.0 - carve);
+      // Le dessus de la nappe n'est pas plat : de grands dômes gonflent et
+      // retombent lentement (un bruit à grande échelle qui évolue), la fumée
+      // monte en tas ici, se creuse là.
+      float heap = texture(uN, vec3(q.x * 0.16 + uT * 0.006, uT * 0.018, q.z * 0.16 - uT * 0.004)).r;
+      // (et des dômes plus petits, plus rapides, sur les grands)
+      float heap2 = texture(uN, vec3(q.x * 0.45 - uT * 0.012, uT * 0.035 + 0.5, q.z * 0.45 + uT * 0.01)).r;
+      float top = clamp(0.36 + 0.46 * smoothstep(0.3, 0.75, heap) + 0.36 * (heap2 - 0.5), 0.2, 0.95);
+      d = smoothstep(0.36, 0.7, n + (top - h + 0.6 * lift) * 0.9) * (1.0 - carve);
+      // Du volume : chaque point regarde la fumée juste au-dessus de lui (un
+      // peu vers la lumière) ; s'il y en a, il est dans son ombre — cœurs et
+      // creux gris bleuté, dessus clairs.
+      // (lumière un peu de biais : les flancs des dômes tournés vers elle s'éclairent)
+      vec3 qs = (q + vec3(0.14, 0.13, 0.08)) * vec3(0.55, 0.9, 0.55) + vec3(uT * 0.018, -uT * 0.045, -uT * 0.013);
+      float ds = smoothstep(0.36, 0.7, texture(uN, qs).r + (top - h - 0.13 / sz.y) * 0.9);
+      sh = exp(-ds * 2.6);
       // Jamais de boîte visible : le dessus s'effiloche (pas de plafond plat),
       // et au-dessus du sol (bassins qui débordent) les bords s'estompent en
       // arrondi. Sous le sol, pas de fondu sur les côtés : là où deux boîtes
       // se touchent (entrée et canal, rigoles et bassin), il laissait une
       // bande transparente — et les parois de béton les cachent.
-      d *= 1.0 - smoothstep(0.8, 1.0, h);
+      d *= 1.0 - smoothstep(0.85, 1.0, h);
       vec2 eb = min(p.xz - uIMin.xz, uIMax.xz - p.xz);
       float ab = smoothstep(-0.02, 0.12, p.y) * (1.0 - 0.8 * uSpill); // (qui déborde : plus de fondu au bord)
       // (au-dessus du sol, un dôme arrondi : plus on monte, plus il rentre)
@@ -199,10 +216,13 @@ const volFrag = (steps, column) => `
       }
       `}
       d *= uDens;
-      float al = 1.0 - exp(-d * dt * 7.8);
-      // éclairée par-dessus (plus sombre au cœur), un rien de lumière propre
-      float li = uLum * (0.42 + 0.7 * h) + 0.08;
-      col += T * al * li * uCol;
+      float al = 1.0 - exp(-d * dt * 6.6);
+      // éclairée par-dessus : la lumière du ciel partout, celle d'en haut
+      // seulement là où rien ne lui fait d'ombre ; l'ombre est froide, la
+      // lumière tiède ; un rien de lumière propre
+      float li = uLum * (0.3 + 0.8 * sh) * (0.72 + 0.42 * h) + 0.06;
+      vec3 tint = mix(vec3(0.72, 0.77, 0.86), vec3(1.0, 0.98, 0.95), sh);
+      col += T * al * li * uCol * tint;
       T *= 1.0 - al;
       if (T < 0.03) break;
     }

@@ -1641,7 +1641,7 @@ const causticUniforms = { uCausticTime: { value: 0 } };
 // Les ruisseaux, les bassins des salles et leurs chutes sont en FUMÉE
 // (smokeFlow.js) : une fumée lourde qui coule avec le courant.
 const SMOKE_STREAMS = true;
-const SMOKE = createSmokeFlow({ time: causticUniforms.uCausticTime, steps: isCoarse ? 10 : QUALITY === 'high' ? 20 : 16 });
+const SMOKE = createSmokeFlow({ time: causticUniforms.uCausticTime, steps: isCoarse ? 10 : QUALITY === 'high' ? 26 : QUALITY === 'low' ? 14 : 22 }); // (ordinateur : plus de pas, moins de grain sur les volutes ; téléphone et LÉGER : léger)
 const SMOKE_V = 0.45;
 const _smokeFeet = new THREE.Vector3(); // vitesse du courant (m/s)
 function addCaustics(mat, strength = 0.45) {
