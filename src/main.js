@@ -5153,6 +5153,10 @@ const artLoads = []; // l'écran de chargement attend les œuvres
 // 0,3 % (≈ 8 mm sur une toile de 2,7 m) : l'ancien 1,2 % (3 cm) était bien
 // trop (Léandre). La hauteur est devinée d'après UNE photo : elle reste discrète.
 const ART_RELIEF = 0.003, ART_NORMAL = 0.16;
+// Une œuvre scannée par photométrie (outils/oeuvres/scan.html, "scan": true
+// dans oeuvres.json) : ses normales sont MESURÉES — pleine force — et son
+// "relief" donne la vraie épaisseur de la matière (proposé par l'outil).
+const artNormalK = (o) => (o.scan ? 1 : ART_NORMAL * (o.relief ?? 1));
 // Maillage : fin de près, léger de loin (LOD), et selon la machine.
 const ART_SEG = isCoarse || QUALITY === 'low' ? 200 : QUALITY === 'high' ? 460 : 300;
 const ART_SEG_FAR = 56;
@@ -5279,7 +5283,7 @@ function hangPainting(o) {
   }, undefined, done)));
   if ((o.relief ?? 1) > 0) artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => {
     t.anisotropy = artAniso;
-    mat.normalMap = t; mat.normalScale.set(ART_NORMAL * o.relief, ART_NORMAL * o.relief); mat.needsUpdate = true;
+    mat.normalMap = t; mat.normalScale.set(artNormalK(o), artNormalK(o)); mat.needsUpdate = true;
     done();
   }, undefined, done)));
   artDisplace(mat, o, h, lite);
@@ -5617,7 +5621,7 @@ function buildRoom(R, opt) {
     const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
     const sfx = QUALITY === 'low' || isCoarse ? '-m' : '', csfx = isCoarse ? '-m' : '';
     artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(ART_NORMAL, ART_NORMAL); mat.needsUpdate = true; done(); }, undefined, done)));
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(artNormalK(o), artNormalK(o)); mat.needsUpdate = true; done(); }, undefined, done)));
     // La feuille, sur la face de la dalle tournée vers l'entrée, 1,5 cm devant.
     const n = new THREE.Vector3(-sx * c, 0, sx * sn);
     const sh = new THREE.Mesh(artGeo(pw, ph, ART_SEG), mat); // (en relief : artDisplace)
