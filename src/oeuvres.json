@@ -1,5 +1,5 @@
 {
-  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; images dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = relief de la matière, brillance.jpg = satiné/mat). Dimensions réelles en cm (largeur_cm, hauteur_cm). Accrochage : mur (est, ouest, ou salle-papier), z = centre le long du mur (m), hauteur_m = hauteur affichée dans la galerie (m ; sinon dimensions réelles × echelle), centre = hauteur du centre (m). relief : force du relief (0 = plat). a_confirmer : valeurs estimées d'après les photos.",
+  "_lisez_moi": "Catalogue des œuvres de la galerie. Une entrée par œuvre ; images dans public/assets/oeuvres/<id>/ (couleur.jpg = photo redressée, relief.jpg = relief de la matière, brillance.jpg = satiné/mat). Dimensions réelles en cm (largeur_cm, hauteur_cm). Accrochage : mur (est, ouest, ou salle-papier), z = centre le long du mur (m), hauteur_m = hauteur affichée dans la galerie (m ; sinon dimensions réelles × echelle), centre = hauteur du centre (m). relief : force du relief (0 = plat). a_confirmer : valeurs estimées d'après les photos. Chaque toile des murs est/ouest est encastrée dans une niche du mur (main.js, ART_NICHES). Les mains de béton (handSculpt.js, champ mains) sont retirées ; le code reste.",
   "echelle": 3.2,
   "oeuvres": [
     {
@@ -12,7 +12,7 @@
       "epaisseur_cm": 3.5,
       "texte": "",
       "mur": "est",
-      "z": 6.8,
+      "z": 14.5,
       "centre": 3.1,
       "relief": 1,
       "a_confirmer": [
@@ -32,7 +32,7 @@
       "epaisseur_cm": 3.5,
       "texte": "",
       "mur": "ouest",
-      "z": 2.6,
+      "z": 7.5,
       "centre": 2.6,
       "relief": 1,
       "a_confirmer": [
@@ -52,7 +52,7 @@
       "epaisseur_cm": 3.5,
       "texte": "",
       "mur": "ouest",
-      "z": 11.4,
+      "z": 22.5,
       "centre": 2.6,
       "relief": 1,
       "a_confirmer": [
@@ -84,6 +84,69 @@
       ],
       "support": "papier",
       "hauteur_m": 1.2
+    },
+    {
+      "id": "gris-blanc",
+      "titre": "Sans titre",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 100,
+      "hauteur_cm": 100,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "ouest",
+      "z": 15,
+      "centre": 2.6,
+      "hauteur_m": 2.7,
+      "relief": 1,
+      "a_confirmer": [
+        "titre",
+        "dimensions",
+        "technique",
+        "annee"
+      ]
+    },
+    {
+      "id": "visage",
+      "titre": "Sans titre",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 100,
+      "hauteur_cm": 100,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "est",
+      "z": 4.2,
+      "centre": 2.6,
+      "hauteur_m": 2.7,
+      "relief": 1,
+      "a_confirmer": [
+        "titre",
+        "dimensions",
+        "technique",
+        "annee"
+      ]
+    },
+    {
+      "id": "jaune-bleu",
+      "titre": "Sans titre",
+      "annee": null,
+      "technique": "Acrylique sur toile",
+      "largeur_cm": 100,
+      "hauteur_cm": 81,
+      "epaisseur_cm": 3.5,
+      "texte": "",
+      "mur": "est",
+      "z": 24.6,
+      "centre": 2.6,
+      "hauteur_m": 2.7,
+      "relief": 1,
+      "a_confirmer": [
+        "titre",
+        "dimensions",
+        "technique",
+        "annee"
+      ]
     }
   ]
 }

@@ -20,7 +20,9 @@ import { createHangingPlants } from './hangingPlants.js';
 import { createProps } from './props.js';
 import { createEditor } from './editor.js';
 import { roomStreamLayout, GAP, POOL_WATER_Y, POOL_BED_Y } from './roomStream.js';
+import { loadHandModel, sculptHand, concreteMaterial, POSES } from './handSculpt.js';
 import { createFall } from './waterFall.js';
+import { createSmokeFlow } from './smokeFlow.js';
 import { loadBeton, applyFloor, applyWall, installPanels, installFloor, initBetonQuality, betonQuality, setGalleryMoss } from './beton.js';
 import { createClock, skyState, newSkyState, hourLabel, DAWN_HOUR } from './worldTime.js';
 import { createCelestialSky } from './sky.js';
@@ -45,6 +47,23 @@ const TEX_PENDING = new Set();
 
 // (?touch, en développement seulement : simuler un téléphone pour les tests)
 const isCoarse = matchMedia('(pointer:coarse)').matches || (!PUBLIC && new URLSearchParams(location.search).has('touch'));
+// SMARTPHONE (pas les tablettes) : la galerie ne se visite qu'en format
+// paysage. Dès le chargement, une invitation à tourner le téléphone ; dans
+// la galerie, en portrait, un écran « Tournez votre téléphone » la met en
+// pause (verrouillage de l'orientation là où le navigateur le permet).
+const IS_PHONE = isCoarse && (Math.min(screen.width, screen.height) <= 540 || /iPhone|iPod|Android.+Mobile/i.test(navigator.userAgent));
+const phonePortrait = () => IS_PHONE && innerHeight > innerWidth;
+if (IS_PHONE) {
+  document.body.classList.add('phone');
+  const rot = document.createElement('div');
+  rot.id = 'rotate';
+  rot.innerHTML = '<div class="rot-phone" aria-hidden="true"><i></i></div><p class="rot-big">Tournez votre téléphone</p><p class="rot-small">La galerie se visite en format paysage</p>';
+  document.body.appendChild(rot);
+  const flag = () => document.body.classList.toggle('portrait', phonePortrait());
+  flag();
+  addEventListener('resize', flag);
+  screen.orientation?.addEventListener?.('change', flag);
+}
 
 // ---- Qualité graphique ----------------------------------------------------
 // 'low'    : machines modestes (puces Intel intégrées, mobiles). Pas de SSR,
@@ -88,7 +107,10 @@ const QUALITY = (() => {
     const auto = localStorage.getItem("inga-quality-auto");
     if (QUALITIES.includes(auto)) return auto;
   } catch (e) { /* stockage indisponible */ }
-  if (isCoarse) return 'low';
+  // Téléphones et tablettes : MOYEN (halo, anticrénelage, ombres douces) —
+  // possible depuis le panorama du paysage ; l'analyse au chargement
+  // redescend en LÉGER (retenu) si l'appareil ne suit pas.
+  if (isCoarse) return 'medium';
   // Détection du GPU : les puces intégrées (Intel Iris/UHD, rendu logiciel)
   // partent en 'low', le reste en 'medium'.
   try {
@@ -105,20 +127,23 @@ const QUALITY = (() => {
 })();
 const LITE = QUALITY !== 'high';
 const Q = {
-  low:    { minScale: 0.45, maxScale: 0.8,  shadowMap: 1024, softShadows: false, bloom: false, smaa: false, shadowEvery: 3 },
+  low:    { minScale: 0.5,  maxScale: 1.6,  shadowMap: 1024, softShadows: false, bloom: false, smaa: false, shadowEvery: 3 },
   medium: { minScale: 0.6,  maxScale: 1.0,  shadowMap: 2048, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
-  high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 2 },
+  high:   { minScale: 0.75, maxScale: 2.0,  shadowMap: 4096, softShadows: true,  bloom: true,  smaa: true,  shadowEvery: 3 },
 }[QUALITY];
 // Mode secours : rendu logiciel détecté, ou machine trop lente même en LÉGER
 // (retenu par calibrate) — petite résolution, ombres espacées.
-const SAFE_MODE = SOFTWARE_GL || (() => { try { return localStorage.getItem('inga-safe') === '1'; } catch { return false; } })();
+const SAFE_MODE = SOFTWARE_GL || (() => { try { return localStorage.getItem('inga2-safe') === '1'; } catch { return false; } })();
 if (SAFE_MODE) { Q.minScale = 0.3; Q.maxScale = 0.5; Q.shadowEvery = 6; }
+// (LÉGER, depuis le panorama des îles : le rendu ne coûte presque plus en
+// pixels, la résolution peut monter haut ; l'analyse au chargement et la
+// résolution adaptative la règlent sur chaque appareil.)
 // TÉLÉPHONES : même rendu LÉGER, mais une résolution bien plus haute. À 0,8
 // pixel interne par pixel CSS, un écran ×3 (iPhone) affichait ~4 fois moins
 // de détail qu'il n'en peut : les toiles semblaient sans résolution. Les
 // téléphones récents tiennent 1,2–1,35 ; la résolution adaptative redescend
 // (jusqu'à 0,7) si ça rame.
-else if (isCoarse) { Q.minScale = 0.7; Q.maxScale = 1.35; }
+else if (isCoarse) { Q.minScale = 0.8; Q.maxScale = 2.0; }
 // ---- Ombres du soleil à pénombre variable (PCSS) ------------------------------
 // Une vraie ombre de soleil est nette au pied de l'objet et s'adoucit en
 // s'éloignant : la pénombre grandit avec la distance entre l'objet qui fait
@@ -130,7 +155,7 @@ else if (isCoarse) { Q.minScale = 0.7; Q.maxScale = 1.35; }
 // MOYEN et ÉLEVÉ seulement ; LÉGER garde le filtrage PCF, plus rapide.
 // Réglage : PCSS_SOFT ci-dessous (taille apparente du soleil).
 if (QUALITY !== 'low') {
-  const N = 12; // (20 en ÉLEVÉ : programmes bien plus longs à compiler, pour un gain à peine visible)
+  const N = QUALITY === 'high' ? 12 : 8; // (MOYEN : 8 — un tiers de lectures en moins par pixel ; 20 en ÉLEVÉ : programmes bien plus longs à compiler, pour un gain à peine visible)
   const pcss = `
   #define PCSS_N ${N}
   #define PCSS_DEPTH_M 99.0      // far - near de la caméra d'ombre (m)
@@ -275,10 +300,29 @@ if (QUALITY !== 'low') {
 // Résolution interne = taille CSS × renderScale (≤ devicePixelRatio).
 let renderScale = Math.min(devicePixelRatio, Q.maxScale);
 // (la résolution trouvée par l'analyse d'une visite précédente)
-try { const v = parseFloat(localStorage.getItem('inga-calib-scale-' + QUALITY)); if (v >= Q.minScale && v <= Q.maxScale) renderScale = Math.min(renderScale, v); } catch { /* stockage indisponible */ }
+try { const v = parseFloat(localStorage.getItem('inga2-calib-scale-' + QUALITY)); if (v >= Q.minScale && v <= Q.maxScale) renderScale = Math.min(renderScale, v); } catch { /* stockage indisponible */ }
 
 const app = document.querySelector('#app');
-app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><div id="knob"></div></div><button id="jump">↑</button><div id="looknote">Glissez le pouce pour marcher · touchez pour sauter</div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p id="artMeta" style="font-size:11px;opacity:.6"></p></div>`;
+app.innerHTML = `<div id="hud"><div id="brand">INGA</div><div id="subtitle">LÉANDRE · A LIVING SPACE</div><div id="hudNav"><button id="station" type="button" title="Changer de domaine (Tab)"></button><button id="creaBtn" type="button"></button></div><button id="menuBtn" type="button" title="Menu (Échap)">MENU <kbd>Échap</kbd></button><div id="help"></div><div id="hint"></div><div id="mobile"><div id="joystick"><i class="jc n"></i><i class="jc e"></i><i class="jc s"></i><i class="jc w"></i><div id="knob"></div></div><button id="jump">↑</button><div id="looknote"><span>Pouce gauche · marcher</span><span>Pouce droit · regarder</span></div></div></div><div id="intro"><div class="intro-top"><span></span><span>Galerie d'art</span></div><div class="intro-center"><div id="wordmark"><span class="word">I<span id="nLetter">N</span>GA</span><div id="strike"><div id="track"></div><div id="strikeBar"></div><button id="unlock" type="button" aria-label="Glisser vers la gauche pour entrer dans la galerie"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M14.5 6.5 9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></button></div></div><div class="intro-name">LÉANDRE</div><svg id="cracks" aria-hidden="true"></svg></div><div class="intro-bottom"><span></span><span class="discreet">Son non facultatif</span></div></div><div id="artPanel"><button id="close">FERMER ×</button><div class="eyebrow">INGA / COLLECTION 01</div><h2 id="artTitle"></h2><p id="artText"></p><p id="artMeta" style="font-size:11px;opacity:.6"></p></div>`;
+// Accueil et chargement, sur smartphone tenu droit : l'invitation à passer
+// en paysage (elle disparaît d'elle-même une fois le téléphone tourné).
+if (IS_PHONE) {
+  const ln = document.createElement('div');
+  ln.id = 'landnote';
+  ln.innerHTML = '<span class="ln-ico" aria-hidden="true"></span><span>Passez votre téléphone en <b>format paysage</b> pour la visite</span>';
+  document.querySelector('#intro').appendChild(ln);
+  // iPhone : Safari interdit le plein écran aux pages. Ajoutée à l'écran
+  // d'accueil, INGA s'ouvre comme une app, sans barres (manifest + balises
+  // apple-mobile-web-app dans index.html). Android : plein écran à l'entrée.
+  const iOS = /iPhone|iPod/i.test(navigator.userAgent);
+  const standalone = navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  if (iOS && !standalone) {
+    const an = document.createElement('div');
+    an.id = 'appnote';
+    an.innerHTML = 'Plein écran : touchez <span class="share" aria-label="Partager"></span> puis <b>Sur l\u2019écran d\u2019accueil</b>';
+    document.querySelector('#intro').appendChild(an);
+  }
+}
 if (SOFTWARE_GL) {
   const note = document.createElement('div');
   note.textContent = 'Ce navigateur n\u2019utilise pas la carte graphique : INGA tourne au ralenti. Pour la version fluide, ouvrez-le dans Firefox, Chrome ou Safari.';
@@ -500,6 +544,13 @@ function setLoad(p, txt) {
     // Le geste d'entrée sert aussi à prendre la souris : on arrive dans la
     // galerie en contrôlant déjà la caméra (sans clic de plus).
     if (matchMedia('(pointer:fine)').matches) { try { document.querySelector('#app canvas, canvas')?.requestPointerLock?.()?.catch?.(() => {}); } catch { /* geste trop ancien */ } }
+    if (IS_PHONE) {
+      try {
+        const el = document.documentElement;
+        const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : null;
+        Promise.resolve(p).then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+      } catch { /* pas de plein écran (iPhone) : l'écran « tournez » suffit */ }
+    }
     resolveUnlock();
     enter(750);
   };
@@ -686,7 +737,7 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
 {
   const B = import.meta.env.BASE_URL + 'assets/';
   const urls = [];
-  for (const o of oeuvresData.oeuvres || []) for (const f of QUALITY === 'low' ? ['couleur-m', 'relief-m'] : ['couleur', 'relief', 'brillance', 'ombre']) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
+  for (const o of oeuvresData.oeuvres || []) for (const f of [...(isCoarse ? ['couleur-m', 'relief-m', 'hauteur-m'] : QUALITY === 'low' ? ['couleur', 'relief-m', 'hauteur-m'] : ['couleur', 'relief', 'hauteur'])]) urls.push(`${B}oeuvres/${o.id}/${f}.jpg`);
   for (const id of ['concrete034', 'concrete016']) for (const k of ['color', 'normal', 'rough']) urls.push(`${B}beton/${id}/${k}.jpg`);
   for (const f of ['rock_albedo', 'rock_normal', 'rock_disp']) urls.push(`${B}megascans/${f}.jpg`);
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
@@ -830,7 +881,7 @@ if (!LITE) {
     groundReflector: null,
     selects: ssrSelects,
   });
-  ssrPass.maxDistance = 14;
+  ssrPass.maxDistance = 10;
   ssrPass.thickness = 0.02;
   ssrPass.opacity = 0.12; // réglé ensuite par le domaine BÉTON (reflets du sol)
   // Reflets calculés à demi-résolution (4× moins de pixels, 2× moins de pas
@@ -838,7 +889,9 @@ if (!LITE) {
   // et le béton est mat, la différence ne se voit pas ; le coût passe de
   // ~5-12 ms à ~1-3 ms en ÉLEVÉ.
   for (const rt of [ssrPass.ssrRenderTarget, ssrPass.blurRenderTarget, ssrPass.blurRenderTarget2]) rt.texture.minFilter = rt.texture.magFilter = THREE.LinearFilter;
-  if (!(import.meta.env.DEV && new URLSearchParams(location.search).has('nohalfssr'))) ssrPass.resolutionScale = 0.5;
+  // (35 % de la résolution : les reflets du sol, flous et atténués, n'ont pas
+  // besoin de plus — ils coûtaient plus que tout le reste de l'image)
+  if (!(import.meta.env.DEV && new URLSearchParams(location.search).has('nohalfssr'))) ssrPass.resolutionScale = 0.35;
   // SSRPass alloue un tampon de profondeur 16 bits ; avec near = 8 cm il ne
   // résout plus que ~8 cm à 20 m et ~50 cm à 50 m : toute la scène (rendue
   // dans cette cible), les reflets et le brouillard qui relisent la
@@ -910,7 +963,7 @@ if (!LITE) {
       // Rayon plafonné à SSR_MAX_PX pixels (de la demi-résolution) : au-delà,
       // reflets rasants et lointains, presque effacés par l'atténuation.
       const stepA = 'for(float i=0.;i<float(MAX_STEP);i++){', stepB = 'minThickness*=3.;';
-      m.defines.SSR_MAX_PX = '400.';
+      m.defines.SSR_MAX_PX = '220.';
       if (fs.includes(stepA) && fs.includes(stepB)) fs = fs.replace(stepA, 'for(float i=0.;i<min(float(MAX_STEP), SSR_MAX_PX);i+=2.){').replace(stepB, 'minThickness*=6.;');
       m.fragmentShader = fs;
       m.uniforms.uUpView = { value: new THREE.Vector3(0, 1, 0) };
@@ -1571,7 +1624,14 @@ const DOOR_HALF_GUESS = 2.4; // centre bay half-width (the door is built later)
 // Light caustics dancing on anything under the water (bed, pebbles, walls'
 // feet): thin bright filaments from layered, warped sines — cheap, no maps.
 const causticUniforms = { uCausticTime: { value: 0 } };
+// Les ruisseaux, les bassins des salles et leurs chutes sont en FUMÉE
+// (smokeFlow.js) : une fumée lourde qui coule avec le courant.
+const SMOKE_STREAMS = true;
+const SMOKE = createSmokeFlow({ time: causticUniforms.uCausticTime, steps: isCoarse ? 10 : QUALITY === 'high' ? 20 : 16 });
+const SMOKE_V = 0.45;
+const _smokeFeet = new THREE.Vector3(); // vitesse du courant (m/s)
 function addCaustics(mat, strength = 0.45) {
+  if (SMOKE_STREAMS) return mat; // plus d'eau : plus de reflets dansants
   const prev = mat.onBeforeCompile;
   const prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => '';
   mat.onBeforeCompile = (sh, r) => {
@@ -1750,7 +1810,14 @@ function worldUVs(geo, w, h, d) {
   return geo;
 }
 function box(w, h, d, x, y, z, mat = concrete, shadow = true) {
-  const m = new THREE.Mesh(worldUVs(new THREE.BoxGeometry(w, h, d), w, h, d), mat);
+  const geo = worldUVs(new THREE.BoxGeometry(w, h, d), w, h, d);
+  // Rectangle de chaque face dans le plan du mur (voir aBtFace dans beton.js) :
+  // faces ±x → (z, y), ±y → (x, z), ±z → (x, y).
+  const rx = [z - d / 2, y - h / 2, z + d / 2, y + h / 2], ry = [x - w / 2, z - d / 2, x + w / 2, z + d / 2], rz = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+  const fr = [rx, rx, ry, ry, rz, rz], bf = new Float32Array(24 * 4);
+  for (let i = 0; i < 24; i++) bf.set(fr[i >> 2], i * 4);
+  geo.setAttribute('aBtFace', new THREE.BufferAttribute(bf, 4));
+  const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   m.castShadow = shadow;
   m.receiveShadow = true;
@@ -1786,7 +1853,8 @@ function addMossCap(mat) {
         '#include <roughnessmap_fragment>',
         '{ float up = smoothstep( 0.3, 0.85, normalize( vMcN ).y );',
         '  float nn = 0.5 + 0.5 * sin( vMcP.x * 3.1 + sin( vMcP.z * 2.3 ) * 1.7 ) * sin( vMcP.z * 2.7 + vMcP.y * 1.3 );',
-        '  float sp = fract( sin( dot( floor( vMcP.xz * 22.0 + vMcP.y * 9.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );',
+        // (grain doux et continu : l'ancien bruit en cases donnait des petits rectangles)
+        '  float sp = 0.5 + 0.25 * sin( vMcP.x * 41.0 + sin( vMcP.z * 37.0 + vMcP.y * 11.0 ) * 2.0 ) + 0.25 * sin( vMcP.z * 53.0 + sin( vMcP.x * 29.0 ) * 1.6 );',
         '  float m = up * smoothstep( 0.22, 0.55, nn ) * ( 0.75 + 0.25 * sp );',
         '  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.19, 0.29, 0.08 ) * ( 0.8 + 0.4 * sp ), m * 0.85 );',
         '  roughnessFactor = mix( roughnessFactor, 1.0, m ); }',
@@ -1828,14 +1896,14 @@ function placeProp(id, i, x, y, z, { rot = 0, scale = 1, sink = 0, hi = false, m
   return p;
 }
 
-// Hall: ~27 m wide, ~23 m deep, ceiling at 7.4 m.
+// Hall: ~37 m wide, ~35 m deep, ceiling at 7.4 m (agrandie pour accueillir de nouvelles œuvres).
 // The narrow canal is a recess at the foot of the walls, following the whole
 // perimeter. It never crosses the floor.
 await bootYield();
 const HALL = {
-  x: 13.5,
+  x: 18.5,
   doorZ: -4.85,
-  north: 18.4,
+  north: 30.4,
   channel: 0.88,
   wallT: 0.46,
   wallTop: 7.4,
@@ -1860,7 +1928,7 @@ const PAPER_DOOR_H = 3.4;
 const CORR_STREAMS = [];
 const CORR = (() => {
   // Dans l'esprit de l'entrée : plus large (3 m), plafond bas percé de fentes
-  // de lumière, un fin ruisseau le long du côté nord (STREAM m de large).
+  // de lumière, un fin ruisseau le long de chaque mur (STREAM m de large).
   const w = 3.0, zc = HALL.doorZ + HALL.channel + 0.3 + w / 2;
   return { w, zc, z0: zc - w / 2, z1: zc + w / 2, len: 14, height: 4.6, stream: 0.5 };
 })();
@@ -1875,6 +1943,12 @@ function roomAt(sx, W, D, H) {
 const PAPER = roomAt(-1, 22, 20, 6.8);
 const ROOM_E = roomAt(1, 18, 16, 7.6);
 const ROOMS = [PAPER, ROOM_E];
+// Le courant d'une rigole de salle (roomStream.js : par ruisseau, trois
+// rigoles — le long du mur d'entrée, le long du mur latéral, la traversée).
+function roomChanFlow(R, i) {
+  const c = R.stream.channels[i], s = (c[2] + c[3]) / 2 < R.cz ? -1 : 1, k = i % 3;
+  return k === 0 ? [0, s * SMOKE_V] : k === 1 ? [R.sx * SMOKE_V, 0] : [0, -s * SMOKE_V];
+}
 const roomOf = (x, z, m = 0) => ROOMS.find((r) => x > r.X0 - m && x < r.X1 + m && z > r.Z0 - m && z < r.Z1 + m) || null;
 // Ce qui occupe chaque salle : le bassin (carré, un peu vers la baie), les
 // dalles des œuvres [u, v, rot] (u depuis le mur d'entrée, v = z − cz), les
@@ -1896,10 +1970,10 @@ const roomOf = (x, z, m = 0) => ROOMS.find((r) => x > r.X0 - m && x < r.X1 + m &
     for (const [u, v, rot] of o.slabs) { const x = wx(u), z = pcz + v, c = Math.cos(rot), sn = Math.sin(rot), hx = (Math.abs(c) * 0.28 + Math.abs(sn) * 2.4) / 2 + 0.3, hz = (Math.abs(sn) * 0.28 + Math.abs(c) * 2.4) / 2 + 0.3; keepOut.push([x - hx, x + hx, z - hz, z + hz]); }
     for (const [u, v, len] of o.benches) { const x = wx(u), z = pcz + v; keepOut.push([x - len / 2 - 0.05, x + len / 2 + 0.05, z - 0.36, z + 0.36]); }
     for (const [, ddx, ddz, , , r] of o.rocks) keepOut.push([pcx + ddx - r, pcx + ddx + r, pcz + ddz - r, pcz + ddz + r]);
-    R.stream = roomStreamLayout({ sx: R.sx, near, zIn: CORR.z1 - CORR.stream / 2, zW: CORR.stream, pool: R.pool, keepOut });
+    R.stream = roomStreamLayout({ sx: R.sx, near, zIns: [CORR.z0 + CORR.stream / 2, CORR.z1 - CORR.stream / 2], zW: CORR.stream, pool: R.pool, Z0: R.Z0, Z1: R.Z1, keepOut });
   };
   spec(PAPER, 4.2, 0.4, {
-    slabs: [[4.0, -4.8], [4.0, 4.8], [17.9, -5.0], [17.9, 5.0], [10.9, -7.4]], // [u, v] : tournées vers l'îlot
+    slabs: [[4.0, -4.8], [4.0, 4.8], [17.9, -5.0], [17.9, 5.0], [14.4, -7.4]], // [u, v] : tournées vers l'îlot (la 5e, vide, après la traversée du ruisseau sud)
     benches: [], // (Léandre : les bancs et le livre, seulement dans la galerie)
     rocks: [[4, -3.2, 2.6, 0.6, 0.7, 0.65], [1, -1.0, -2.55, 2.1, 0.45, 0.35]], // au bout de l'îlot ; près de la chute sud
   });
@@ -1982,9 +2056,12 @@ await bootYield();
   const L = z1 - z0, zm = (z0 + z1) / 2;
   await bootYield();
   const wT = 0.3;
-  // Floor (stops at the stream on the right).
+  // Floor (between the two streams), jusqu'au bord du canal du hall (à
+  // travers l'épaisseur du mur) : plus de vide de part et d'autre du pont.
   await bootYield();
-  box(chX0 - x0, 0.25, L, (x0 + chX0) / 2, -0.165, zm, hallFloorMat); // même béton que le hall
+  { const zf = HALL.doorZ; box(2 * chX0, 0.25, zf - z0, 0, -0.165, (z0 + zf) / 2, hallFloorMat);
+    // côté canal, le dessous du sol est fermé par une paroi de béton jusqu'au lit
+    const hh = -0.04 - (CANAL_BED_Y - 0.04); box(2 * chX0, hh, 0.06, 0, -0.04 - hh / 2, zf - 0.03, hallConcrete, false); } // même béton que le hall
   // Left wall, end wall.
   await bootYield();
   box(wT, ceil + 0.8, L + wT, x0 - wT / 2, (ceil - 0.8) / 2, zm - wT / 2, hallConcrete);
@@ -2057,7 +2134,9 @@ await bootYield();
   await bootYield();
   const stoneMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 12), color: '#ecebe2', roughness: 0.85 });
   await bootYield();
-  box(0.55, 0.42, 3.6, x0 + 0.42, 0.21, -12.4, stoneMat);
+  // (le banc s'avance devant le second ruisseau ; l'étagère reste au mur, au-dessus)
+  const xd = x0 + 1.0;
+  box(0.55, 0.42, 3.6, xd + 0.42, 0.21, -12.4, stoneMat);
   await bootYield();
   {
     const TL = new THREE.TextureLoader(), TX = `${import.meta.env.BASE_URL}assets/galerie/textiles/`;
@@ -2097,7 +2176,7 @@ await bootYield();
     }
     await bootYield();
     // Serviettes roulées (spirale sur la tranche) sur un plateau de chêne.
-    box(0.4, 0.022, 0.52, x0 + 0.42, 0.431, -11.05, oakMat);
+    box(0.4, 0.022, 0.52, xd + 0.42, 0.431, -11.05, oakMat);
     const spiral = (() => {
       const c = document.createElement('canvas'); c.width = c.height = 128;
       const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
@@ -2111,16 +2190,16 @@ await bootYield();
     for (const [k, row, c] of ROLLS) {
       const capM = new THREE.MeshStandardMaterial({ color: c, map: spiral, roughness: 1 });
       const m = new THREE.Mesh(rollGeo, [towelMat(c), capM, capM]);
-      m.position.set(x0 + 0.42, 0.442 + 0.052 + row * 0.09, -11.05 + k * 0.106);
+      m.position.set(xd + 0.42, 0.442 + 0.052 + row * 0.09, -11.05 + k * 0.106);
       m.rotation.x = Math.random() * 6;
       m.castShadow = true; m.receiveShadow = true;
       scene.add(m);
     }
     await bootYield();
     // Un bol de bois brut (scan Poly Haven, CC0) sur le banc : le vide-poche.
-    placeProp('wooden_bowl_01', 0, x0 + 0.4, 0.42, -13.55, { rot: 0.7, scale: 0.7 });
+    placeProp('wooden_bowl_01', 0, xd + 0.4, 0.42, -13.55, { rot: 0.7, scale: 0.7 });
     // Le caillebotis : lattes de chêne sur deux traverses.
-    const RX = x0 + 1.06, RZ = -12.45, RL = 1.95;
+    const RX = xd + 1.06, RZ = -12.45, RL = 1.95;
     for (const dz of [-RL / 2 + 0.12, RL / 2 - 0.12]) box(0.3, 0.022, 0.05, RX, 0.011, RZ + dz, oakMat);
     for (let k = 0; k < 5; k++) box(0.052, 0.02, RL, RX - 0.15 + 0.026 + k * 0.0615, 0.032, RZ, oakMat);
     await bootYield();
@@ -2222,9 +2301,8 @@ await bootYield();
     scene.add(w);
   };
   await bootYield();
-  wash(x0 + 0.02, 1);
-  await bootYield();
-  box(0.03, 0.02, L - 0.6, x0 + 0.03, 0.01, zm, lineMat, false);
+  // (la lueur au pied du mur gauche a laissé place au second ruisseau)
+  void wash; void lineMat;
 }
 await bootYield();
 const wallH = HALL.wallTop - HALL.wallBottom;
@@ -2240,48 +2318,50 @@ await bootYield();
 const sideCenter = (sideZ0 + sideZ1) / 2;
 await bootYield();
 const outerX = HALL.x + HALL.wallT / 2;
-// Les toiles des murs est et ouest sont enfoncées dans le mur : chacune dans
-// sa niche, creusée dans l'épaisseur du béton (comme les niches à vases de
-// l'entrée). Place et taille de chaque toile (partagées par le mur et
-// l'accrochage, voir hangPainting).
-const ART_NICHE = { depth: 0.28, margin: 0.16 };
-function artRect(o) {
-  const k = o.hauteur_m ? o.hauteur_m / (o.hauteur_cm / 100) : o.echelle ?? oeuvresData.echelle ?? 1;
-  const w = o.largeur_cm / 100 * k, h = o.hauteur_cm / 100 * k, d = (o.epaisseur_cm || 3.5) / 100 * Math.sqrt(k);
-  // Centre à 1,55 m (hauteur des musées), relevé pour les grands formats :
-  // le bas de la toile reste à 45 cm du sol au moins.
-  const cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
-  return { w, h, d, cy, z: o.z, side: o.mur === 'ouest' ? -1 : 1 };
-}
 // Side walls, opened near the south corners for the two corridors.
 await bootYield();
+// Chaque toile est ENCASTRÉE : le mur est creusé d'une niche un peu plus
+// grande qu'elle (le jour tout autour dessine un cadre de béton), la toile
+// posée au fond, sa face 1,5 cm en retrait du mur.
+const NICHE_JOUR = 0.06, NICHE_RETRAIT = 0.015;
+function artDims(o) {
+  const k = o.hauteur_m ? o.hauteur_m / (o.hauteur_cm / 100) : o.echelle ?? oeuvresData.echelle ?? 1;
+  const w = o.largeur_cm / 100 * k, h = o.hauteur_cm / 100 * k, d = (o.epaisseur_cm || 3.5) / 100 * Math.sqrt(k);
+  const cy = Math.max(o.centre ?? 1.55, h / 2 + 0.45);
+  return { w, h, d, cy, depth: d + NICHE_RETRAIT + 0.015 };
+}
+const ART_NICHES = (oeuvresData.oeuvres || []).filter((o) => o.mur === 'est' || o.mur === 'ouest').map((o) => {
+  const a = artDims(o);
+  return { sx: o.mur === 'ouest' ? -1 : 1, z0: o.z - a.w / 2 - NICHE_JOUR, z1: o.z + a.w / 2 + NICHE_JOUR, y0: a.cy - a.h / 2 - NICHE_JOUR, y1: a.cy + a.h / 2 + NICHE_JOUR, depth: a.depth };
+});
+// un pan de mur latéral (za..zb), creusé des niches qui s'y trouvent
+function sideWall(sx, za, zb) {
+  const y0 = wallY - wallH / 2, y1 = wallY + wallH / 2;
+  const holes = ART_NICHES.filter((n) => n.sx === sx && n.z0 > za && n.z1 < zb).sort((a, b) => a.z0 - b.z0);
+  let z = za;
+  for (const n of holes) {
+    if (n.z0 > z) box(HALL.wallT, wallH, n.z0 - z, sx * outerX, wallY, (z + n.z0) / 2, hallConcrete);
+    const L = n.z1 - n.z0, zm = (n.z0 + n.z1) / 2;
+    box(HALL.wallT, n.y0 - y0, L, sx * outerX, (y0 + n.y0) / 2, zm, hallConcrete); // dessous
+    box(HALL.wallT, y1 - n.y1, L, sx * outerX, (n.y1 + y1) / 2, zm, hallConcrete); // dessus
+    box(HALL.wallT - n.depth, n.y1 - n.y0, L, sx * (outerX + n.depth / 2), (n.y0 + n.y1) / 2, zm, hallConcrete); // fond
+    z = n.z1;
+  }
+  if (zb > z) box(HALL.wallT, wallH, zb - z, sx * outerX, wallY, (z + zb) / 2, hallConcrete);
+}
 for (const sx of [-1, 1]) {
   const za = sideZ0, zb = CORR.z0, zc2 = CORR.z1, zd = sideZ1;
-  box(HALL.wallT, wallH, zb - za, sx * outerX, wallY, (za + zb) / 2, hallConcrete);
-  // Le pan nord du mur, découpé autour des niches des toiles.
-  {
-    const yb = wallY - wallH / 2, yt = wallY + wallH / 2, m = ART_NICHE.margin, ND = ART_NICHE.depth;
-    const holes = (oeuvresData.oeuvres || []).filter((o) => o.mur === (sx > 0 ? 'est' : 'ouest')).map(artRect)
-      .map((r) => ({ z0: r.z - r.w / 2 - m, z1: r.z + r.w / 2 + m, y0: r.cy - r.h / 2 - m, y1: r.cy + r.h / 2 + m })).sort((a, b) => a.z0 - b.z0);
-    let z = zc2;
-    for (const hl of holes) {
-      if (hl.z0 > z) box(HALL.wallT, wallH, hl.z0 - z, sx * outerX, wallY, (z + hl.z0) / 2, hallConcrete);
-      const zw = hl.z1 - hl.z0, zm = (hl.z0 + hl.z1) / 2;
-      box(HALL.wallT, hl.y0 - yb, zw, sx * outerX, (yb + hl.y0) / 2, zm, hallConcrete); // sous la niche
-      box(HALL.wallT, yt - hl.y1, zw, sx * outerX, (hl.y1 + yt) / 2, zm, hallConcrete); // au-dessus
-      box(HALL.wallT - ND, hl.y1 - hl.y0, zw, sx * (HALL.x + ND + (HALL.wallT - ND) / 2), (hl.y0 + hl.y1) / 2, zm, hallConcrete); // le fond
-      z = hl.z1;
-    }
-    if (zd > z) box(HALL.wallT, wallH, zd - z, sx * outerX, wallY, (z + zd) / 2, hallConcrete);
-  }
+  sideWall(sx, za, zb);
+  sideWall(sx, zc2, zd);
   // Sous l'ouverture du couloir, le mur reste plein jusqu'au sol : c'est la
   // paroi du canal (sans elle, on voyait le vide à travers l'eau, comme par
   // une plaque de verre).
-  // UN SEUL RUISSEAU : sous la bouche du couloir, le mur s'ouvre sur la bande
-  // du ruisseau (l'eau du couloir rejoint le canal) ; ailleurs il reste plein.
-  const zs = zc2 - CORR.stream - 0.02;
-  box(HALL.wallT, -0.03 - HALL.wallBottom, zs - zb, sx * outerX, (HALL.wallBottom - 0.03) / 2, (zb + zs) / 2, hallConcrete);
-  box(HALL.wallT, -0.47 - HALL.wallBottom, zc2 - zs, sx * outerX, (HALL.wallBottom - 0.47) / 2, (zs + zc2) / 2, hallConcrete);
+  // DEUX RUISSEAUX : sous la bouche du couloir, le mur s'ouvre sur la bande
+  // de chaque ruisseau (la fumée du canal y entre) ; entre les deux il reste plein.
+  const zs0 = zb + CORR.stream + 0.02, zs1 = zc2 - CORR.stream - 0.02;
+  box(HALL.wallT, -0.47 - HALL.wallBottom, zs0 - zb, sx * outerX, (HALL.wallBottom - 0.47) / 2, (zb + zs0) / 2, hallConcrete);
+  box(HALL.wallT, -0.03 - HALL.wallBottom, zs1 - zs0, sx * outerX, (HALL.wallBottom - 0.03) / 2, (zs0 + zs1) / 2, hallConcrete);
+  box(HALL.wallT, -0.47 - HALL.wallBottom, zc2 - zs1, sx * outerX, (HALL.wallBottom - 0.47) / 2, (zs1 + zc2) / 2, hallConcrete);
 }
 await bootYield();
 // ---- Couloirs : étroits, très hauts, une fente de lumière zénithale ----
@@ -2290,18 +2370,22 @@ await bootYield();
 for (const sx of [-1, 1]) {
   const xa = outerX + HALL.wallT / 2, xb = xa + CORR.len; // |x| from the hall's outer face to the end
   const xm = sx * (xa + xb) / 2, L = xb - xa, wt = 0.3, Hc = CORR.height;
-  const ST = CORR.stream, walkW = CORR.w - ST - 0.12;
-  box(L, 0.25, walkW, xm, -0.125, CORR.z0 + walkW / 2, hallFloorMat);
-  box(L, 0.25, walkW, xm, -0.375, CORR.z0 + walkW / 2, hallConcrete, false); // sous le passage
+  const ST = CORR.stream, walkW = CORR.w - 2 * ST - 0.24, wz = CORR.zc;
+  box(L, 0.25, walkW, xm, -0.125, wz, hallFloorMat);
+  box(L, 0.25, walkW, xm, -0.375, wz, hallConcrete, false); // sous le passage
   // Le seuil de la salle (le sol ne s'arrête plus 30 cm avant la porte).
-  box(wt, 0.25, walkW, sx * (xb + wt / 2), -0.125, CORR.z0 + walkW / 2, hallFloorMat);
+  box(wt, 0.25, walkW, sx * (xb + wt / 2), -0.125, wz, hallFloorMat);
   // Le ruisseau, côté nord : la même eau que le canal (même niveau, même lit de
   // galets, ~35 cm d'eau). Il traverse le mur de la galerie pour rejoindre le
   // canal, et passe le seuil pour aller jusqu'au bassin de la salle.
-  box(L + wt, 0.45, 0.12, xm + sx * wt / 2, -0.225, CORR.z0 + walkW + 0.06, hallConcrete); // margelle, jusqu'au lit
+  // DEUX ruisseaux, un contre chaque mur (margelle de chaque côté du passage).
   const sxa = HALL.x, sxb = xb + wt, sL = sxb - sxa, sxm = sx * (sxa + sxb) / 2; // (du bord du canal au mur de la salle : jamais d'eau en double)
-  box(sL, 0.05, ST, sxm, -0.47, CORR.z1 - ST / 2, riverBedMat.box, false);
-  CORR_STREAMS.push([sL, ST, sxm, CORR.z1 - ST / 2]); // l'eau, posée plus loin (matériau de l'eau)
+  for (const zS of [CORR.z0 + ST / 2, CORR.z1 - ST / 2]) {
+    const side = zS < wz ? -1 : 1;
+    box(L + wt, 0.45, 0.12, xm + sx * wt / 2, -0.225, wz + side * (walkW / 2 + 0.06), hallConcrete); // margelle, jusqu'au lit
+    box(sL, 0.05, ST, sxm, -0.47, zS, riverBedMat.box, false);
+    CORR_STREAMS.push([sL, ST, sxm, zS]); // la fumée, posée plus loin
+  }
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z0 - wt / 2, hallConcrete);
   box(L + wt, Hc + 1.4, wt, xm + sx * wt / 2, (Hc - 1.4) / 2, CORR.z1 + wt / 2, hallConcrete);
   // Le couloir ouest débouche sur la salle papier : son mur de fond n'existe
@@ -2322,8 +2406,8 @@ for (const sx of [-1, 1]) {
   }
   // Underside, bedded on the island's rock (sous le lit du ruisseau).
   box(L + wt, 1.3, CORR.w + wt * 2, xm + sx * wt / 2, -1.15, CORR.zc, hallConcrete, false);
-  // Comme l'entrée : une lueur chaude au pied du mur sud (ligne émissive et
-  // voile additif qui monte sur le béton), sans vraie lumière.
+  // (la lueur du pied du mur sud a laissé place au second ruisseau ; son
+  // matériau sert encore aux traits de lumière sous les tablettes et aux salles)
   {
     if (!corrGlow.mat) {
       const gc = document.createElement('canvas'); gc.width = 8; gc.height = 128;
@@ -2334,10 +2418,6 @@ for (const sx of [-1, 1]) {
       corrGlow.mat = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
       corrGlow.line = new THREE.MeshBasicMaterial({ color: '#ffe2bd' });
     }
-    const w = new THREE.Mesh(new THREE.PlaneGeometry(L - 0.4, 1.3), corrGlow.mat);
-    w.position.set(xm, 0.65, CORR.z0 + 0.02); w.renderOrder = 2; scene.add(w);
-    const ln = new THREE.Mesh(new THREE.BoxGeometry(L - 0.4, 0.02, 0.03), corrGlow.line);
-    ln.position.set(xm, 0.012, CORR.z0 + 0.04); scene.add(ln);
   }
   // Comme les niches de l'entrée : deux tablettes de béton qui sortent du
   // mur sud, un vase de grès sur chacune, un trait de lumière chaude dessous.
@@ -2385,7 +2465,7 @@ await bootYield();
   for (const y of tieRows) {
     for (let z = HALL.doorZ + 0.9; z < HALL.north - 0.45; z += tieBay) {
       if (z > CORR.z0 - 0.1 && z < CORR.z1 + 0.1 && y < HALL.wallTop) continue; // l'ouverture du couloir : pas de mur
-      tiePos.push([-HALL.x + 0.004, y, z, 0], [HALL.x - 0.004, y, z, 0]);
+      for (const sx of [-1, 1]) if (!ART_NICHES.some((n) => n.sx === sx && z > n.z0 - 0.15 && z < n.z1 + 0.15 && y > n.y0 - 0.15 && y < n.y1 + 0.15)) tiePos.push([sx * (HALL.x - 0.004), y, z, 0]);
     }
   }
   await bootYield();
@@ -2669,7 +2749,7 @@ await bootYield();
 await bootYield();
 // x1 : la mousse gagne la galerie — sa lisière avance en langues
 // irrégulières jusqu'à ~1 m de l'axe (voir loungeEdgeX).
-const LOUNGE = { x0: -(13.5 - 0.88 - 1.8), x1: -0.7, z0: (-4.85 + 0.88) + 2.2, z1: 18.4 + 0.46 + 9 - 1.95 };
+const LOUNGE = { x0: -(HALL.x - HALL.channel - 7.6), x1: -0.7, z0: (HALL.doorZ + HALL.channel) + 2.2, z1: HALL.north + HALL.wallT + 9 - 1.95 };
 // La lisière est du tapis de mousse : de grandes langues qui avancent vers
 // le centre (jusqu'à x ≈ −1), et des baies où le béton reprend (x ≈ −3,6).
 function loungeEdgeX(z) {
@@ -2677,18 +2757,30 @@ function loungeEdgeX(z) {
   const t = Math.min(1, Math.max(0, (a - 0.3) / 0.36));
   return -3.9 + 3.0 * t * t * (3 - 2 * t) + 0.25 * (b - 0.5);
 }
-function loungeFade(x, z) {
-  const dW = x - (LOUNGE.x0 + 0.5 * Math.max(0, rockFbm(z * 0.27 + 61, 5.1) - 0.3));
+// La lisière ouest (côté mur, à droite en entrant) : mêmes grandes langues
+// et baies que la lisière est (jusqu'à ~2,4 m de recul), sans jamais
+// s'approcher des dalles des œuvres (x0 reste la limite côté mur).
+function loungeWestX(z) {
+  const a = rockFbm(z * 0.23 + 61, 5.1), b = rockFbm(z * 0.8 + 3, 8.2);
+  const t = Math.min(1, Math.max(0, (a - 0.32) / 0.34));
+  return LOUNGE.x0 + 0.15 + 2.4 * t * t * (3 - 2 * t) + 0.25 * (b - 0.5);
+}
+// Distance signée à la lisière (m) : > 0 dans la mousse, < 0 dehors.
+function loungeSD(x, z) {
+  const dW = x - loungeWestX(z);
   const dE = loungeEdgeX(z) - x;
   const dS = z - (LOUNGE.z0 + 0.8 * Math.max(0, rockFbm(x * 0.35 + 22, 9) - 0.3));
   const dN = LOUNGE.z1 - 0.6 * Math.max(0, rockFbm(x * 0.35 + 6, 7) - 0.3) - z;
   // (le canal du milieu n'existe plus : la mousse est d'un seul tenant)
-  const dX = NO_CROSS ? 99 : Math.abs(z - ((-4.85 + 18.4) / 2)) - (0.44 + 0.05 + 0.35 * Math.max(0, rockFbm(x * 0.4 + 12, 3) - 0.4));
+  const dX = NO_CROSS ? 99 : Math.abs(z - ((HALL.doorZ + HALL.north) / 2)) - (0.44 + 0.05 + 0.35 * Math.max(0, rockFbm(x * 0.4 + 12, 3) - 0.4));
   // The north canal along the bay stays open water: the moss stops at its
   // lip and starts again on the terrace, beyond the glass.
-  const dC = Math.max((18.4 - 0.88 - 0.05) - z, z - (18.4 + 0.46 + 0.08));
+  const dC = Math.max((HALL.north - HALL.channel - 0.05) - z, z - (HALL.north + HALL.wallT + 0.08));
   const dX2 = Math.min(dX, dC);
-  const d = Math.min(dW, dE, dS, dN, dX2);
+  return [Math.min(dW, dE, dS, dN, dX2), dX2];
+}
+function loungeFade(x, z) {
+  const [d, dX2] = loungeSD(x, z);
   if (d <= 0) return 0;
   // Softer, rounder lip where the moss meets the middle stream.
   return Math.sin(Math.min(1, d / (d === dX2 ? 0.22 : 0.45)) * Math.PI / 2);
@@ -2988,9 +3080,11 @@ await bootYield();
       // under the gravel so no green shows through the tile joints.
       let y = ROCK_BASE_Y + h;
       if (h <= 0.002) {
-        const r = 0.16;
-        const nearEdge = hf(x + r, z) + hf(x - r, z) + hf(x, z + r) + hf(x, z - r) > 0;
-        y = nearEdge ? -0.055 : -0.3;
+        // Hors de la mousse : la nappe plonge en continu avec la distance à
+        // la lisière, si bien que la ligne où elle sort du sol est
+        // interpolée entre les sommets (un tracé lisse, plus d'escalier).
+        const sd = lounge ? loungeSD(x, z)[0] : -1;
+        y = Math.max(-0.3, ROCK_BASE_Y + Math.min(0, sd) * 0.6);
         // Under a canal: tuck the sheet below the canal bed; on the terrace, into the slab.
         if (Math.abs(z - CROSS.zc) < HALL.channel / 2 + 0.03 || (z > CHANNEL.iz1 - 0.1 && z < HALL.north + 0.1)) y = CANAL_BED_Y - 0.15;
         else if (z > HALL.north) y = -0.06;
@@ -3172,7 +3266,7 @@ await bootYield();
       }
       const riv = new THREE.Mesh(rg, waterMat);
       riv.renderOrder = 1;
-      scene.add(riv);
+      if (!SMOKE_STREAMS) scene.add(riv); // (plus d'eau dans la galerie)
     }
   }
 
@@ -3203,11 +3297,15 @@ await bootYield();
 {
   let zBar = -2.2;
   await bootYield();
-  while (zBar < 16.6) {
+  // (toute la longueur de la salle agrandie : avant, les fentes s'arrêtaient
+  // à z = 16,6 — la moitié nord n'avait plus de lumière du jour)
+  while (zBar < HALL.north - 1.6) {
     const w = 0.5 + Math.random() * 0.5;
-    // Kept 3.4 m+ off the side walls so the walls stay in shadow.
-    const x0 = -(HALL.x - 3.4) + Math.random() * 1.6;
-    const x1 = HALL.x - 3.4 - Math.random() * 1.6;
+    // Les fentes vont presque jusqu'aux murs (à ~0,45 m) : selon l'heure et
+    // l'orientation du soleil, sa lumière vient glisser sur les murs et les
+    // tableaux. (Une sur cinq s'arrête plus tôt, pour le rythme.)
+    const x0 = -(HALL.x - 0.45) + (Math.random() < 0.2 ? 2.5 + Math.random() * 1.2 : Math.random() * 0.25);
+    const x1 = HALL.x - 0.45 - (Math.random() < 0.2 ? 2.5 + Math.random() * 1.2 : Math.random() * 0.25);
     sunBars.push([x0, zBar, x1, zBar + w]);
     zBar += w + 1.1 + Math.random() * 1.4;
   }
@@ -3436,7 +3534,9 @@ await bootYield();
 await bootYield();
 const HANG_ANCHORS = [];
 await bootYield();
-for (const [x0, z0, x1, z1] of sunBars) {
+for (const [bx0, z0, bx1, z1] of sunBars) {
+  // (les lianes restent au milieu : jamais devant les tableaux)
+  const x0 = Math.max(bx0, -(HALL.x - 3.4)), x1 = Math.min(bx1, HALL.x - 3.4);
   // Une touffe par long bord de fente (deux en ÉLEVÉ), placée au hasard.
   for (const z of [z0, z1]) {
     const n = QUALITY === 'high' ? 2 : 1;
@@ -3853,8 +3953,7 @@ canalWaterMat.onBeforeCompile = (sh) => {
       // Dans les salles, les rigoles du tracé (roomStream.js) : le courant
       // suit chaque canal jusqu'aux becs (la barre du T se partage en deux).
       ...ROOMS.flatMap((R) => R.stream.channels.map((c, i) => {
-        const zIn = (R.stream.channels[0][2] + R.stream.channels[0][3]) / 2, f = (v) => v.toFixed(3);
-        const d = i === 1 ? `vec2( 0.0, vWWP.z > ${f(zIn)} ? 1.0 : -1.0 )` : i >= 4 ? `vec2( 0.0, ${f(R.stream.spouts[i - 4].dir)} )` : `vec2( ${f(R.sx)}, 0.0 )`;
+        const f = (v) => v.toFixed(3), fl = roomChanFlow(R, i), d = `vec2( ${f(Math.sign(fl[0]))}, ${f(Math.sign(fl[1]))} )`;
         return `  if ( vWWP.x > ${f(c[0])} && vWWP.x < ${f(c[1])} && vWWP.z > ${f(c[2])} && vWWP.z < ${f(c[3])} ) { fd = ${d}; flowK = 1.9; waveK = 0.7; }`;
       })),
       '  fp = vec2( -fd.y, fd.x );',
@@ -3923,15 +4022,19 @@ for (const [L, ST, xm, zm] of CORR_STREAMS) {
   // (UV en mètres × 0,08 comme le canal : mêmes vagues, même texture d'eau)
   const g = new THREE.PlaneGeometry(L, ST, Math.ceil(L), 1).rotateX(-Math.PI / 2);
   { const P = g.attributes.position, U = g.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + xm) * 0.08, (P.getZ(i) + zm) * 0.08); }
-  const wm = new THREE.Mesh(g, canalWaterMat); wm.position.set(xm, CANAL_WATER_Y, zm); wm.renderOrder = 1; scene.add(wm);
+  g.dispose();
+  scene.add(SMOKE.volume({ x0: xm - L / 2, x1: xm + L / 2, z0: zm - ST / 2, z1: zm + ST / 2, y0: CANAL_BED_Y, y1: -0.01, flow: [Math.sign(xm) * SMOKE_V, 0] })); // vers les salles
 }
-const water = new THREE.Mesh(canalStrips(), canalWaterMat);
-water.position.y = CANAL_WATER_Y;
-water.castShadow = false;
-water.receiveShadow = false;
-water.renderOrder = 1;
+// Le canal du hall : la fumée tourne autour de la salle (sens inverse des
+// aiguilles d'une montre, vu de dessus).
+for (const [x0, x1, z0, z1, flow] of [
+  [CHANNEL.x0, CHANNEL.x1, CHANNEL.z0, CHANNEL.iz0, [SMOKE_V, 0]],
+  [CHANNEL.x0, CHANNEL.x1, CHANNEL.iz1, CHANNEL.z1, [-SMOKE_V, 0]],
+  [CHANNEL.x0, CHANNEL.ix0, CHANNEL.iz0, CHANNEL.iz1, [0, -SMOKE_V]],
+  [CHANNEL.ix1, CHANNEL.x1, CHANNEL.iz0, CHANNEL.iz1, [0, SMOKE_V]],
+  ...(NO_CROSS ? [] : [[CHANNEL.ix0, CHANNEL.ix1, CROSS.z0, CROSS.z1, [-SMOKE_V, 0]]]),
+]) scene.add(SMOKE.volume({ x0, x1, z0, z1, y0: CANAL_BED_Y, y1: -0.01, flow }));
 await bootYield();
-scene.add(water);
 // Inner side wall of the canal, down to the bed.
 await bootYield();
 {
@@ -3962,23 +4065,24 @@ const bed = new THREE.Mesh(canalStrips(0.6), riverBedMat.strip);
 bed.position.y = CANAL_BED_Y;
 await bootYield();
 const canalLifeUniforms = { uTime: { value: 0 } };
-// The threshold's stream: a thin channel along the right wall of the entry,
-// flowing toward the hall and into the south canal. Same water and bed.
+// Les DEUX ruisseaux du seuil : un fin canal contre chaque mur de l'entrée,
+// qui file vers le hall et se jette dans le canal sud. (s = +1 : côté des
+// niches ; s = −1 : côté du dépôt, derrière le banc.)
 await bootYield();
-{
+for (const s of [1, -1]) {
   const { chX0, chX1, z0 } = ENTRY;
   await bootYield();
   const zEnd = HALL.doorZ + 0.02, len = zEnd - z0, zm = (z0 + zEnd) / 2, w = chX1 - chX0 + 0.15;
   await bootYield();
   const mk = (mat, y, seg) => {
     const g = new THREE.PlaneGeometry(w, len, 2, Math.round(len * seg));
-    g.rotateX(-Math.PI / 2); g.translate((chX0 + chX1 + 0.15) / 2, 0, zm);
+    g.rotateX(-Math.PI / 2); g.translate(s * (chX0 + chX1 + 0.15) / 2, 0, zm);
     const p = g.attributes.position, uv = g.attributes.uv;
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) * 0.08, p.getZ(i) * 0.08);
     const m = new THREE.Mesh(g, mat); m.position.y = y; return m;
   };
   await bootYield();
-  const ew = mk(canalWaterMat, CANAL_WATER_Y, 1.2); await bootYield(); ew.renderOrder = 1; await bootYield(); scene.add(ew);
+  scene.add(SMOKE.volume({ x0: s > 0 ? chX0 : -chX1 - 0.15, x1: s > 0 ? chX1 + 0.15 : -chX0, z0, z1: zEnd, y0: CANAL_BED_Y, y1: -0.01, flow: [0, SMOKE_V] })); // vers le hall
   await bootYield();
   const eb = mk(riverBedMat.strip, CANAL_BED_Y, 0.6); await bootYield(); eb.receiveShadow = true; await bootYield(); scene.add(eb);
   // Inner side wall, coping with its overflow slot.
@@ -3987,13 +4091,13 @@ await bootYield();
   await bootYield();
   const h = -0.04 - (CANAL_BED_Y - 0.03);
   await bootYield();
-  box(0.06, h, len, chX0 - 0.03, -0.04 - h / 2, zm, sideMat, false);
+  box(0.06, h, len, s * (chX0 - 0.03), -0.04 - h / 2, zm, sideMat, false);
   await bootYield();
   const copeMat = new THREE.MeshStandardMaterial({ map: noiseTexture('#d9d4c7', 10), color: '#ecebe2', roughness: 0.75 });
   await bootYield();
-  box(0.14, 0.03, len - 0.3, chX0 - 0.07, -0.043, zm - 0.15, copeMat, false);
+  box(0.14, 0.03, len - 0.3, s * (chX0 - 0.07), -0.043, zm - 0.15, copeMat, false);
   await bootYield();
-  box(0.012, 0.004, len - 0.4, chX0 - 0.035, -0.028, zm - 0.15, new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 }), false);
+  box(0.012, 0.004, len - 0.4, s * (chX0 - 0.035), -0.028, zm - 0.15, new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 }), false);
   // A few pebbles on its bed.
   await bootYield();
   const n = LITE ? 110 : 260;
@@ -4006,7 +4110,7 @@ await bootYield();
   await bootYield();
   for (let i = 0; i < n; i++) {
     const r = Math.random() < 0.1 ? 0.06 + Math.random() * 0.06 : 0.018 + Math.pow(Math.random(), 1.6) * 0.045;
-    const side = Math.random() < 0.5 ? chX0 + 0.06 + Math.pow(Math.random(), 2) * 0.3 : chX1 - 0.04 - Math.pow(Math.random(), 2) * 0.3;
+    const side = s * (Math.random() < 0.5 ? chX0 + 0.06 + Math.pow(Math.random(), 2) * 0.3 : chX1 - 0.04 - Math.pow(Math.random(), 2) * 0.3);
     d.position.set(side, CANAL_BED_Y + r * 0.25, z0 + 0.2 + Math.random() * (len - 0.4));
     d.rotation.set(0, Math.random() * 6.28, 0);
     d.scale.set(r * (0.8 + Math.random() * 0.6), r * 0.45, r * (0.8 + Math.random() * 0.6));
@@ -4240,7 +4344,7 @@ await bootYield();
   await bootYield();
   const tones = ['#c9a24a', '#8a6b3e', '#b8893f', '#a07a40', '#d1ae5c'];
   await bootYield();
-  for (let i = 0; i < (LITE ? 9 : 16); i++) {
+  for (let i = 0; i < (SMOKE_STREAMS ? 0 : LITE ? 9 : 16); i++) { // (plus de feuilles flottantes)
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: tones[i % tones.length], roughness: 0.7, side: THREE.DoubleSide }));
     m.scale.setScalar(0.06 + Math.random() * 0.05);
     m.renderOrder = 2;
@@ -4260,12 +4364,14 @@ for (const sx of [-1, 1]) {
   // Le pont mène au chemin du couloir (pas dans son ruisseau) et rejoint
   // son sol sans marche : il traverse le canal et le seuil du mur.
   const xc = sx * (HALL.x + HALL.wallT + 0.05);
-  brutalBridge({ x0: Math.min(xb, xc), x1: Math.max(xb, xc), z0: CORR.z0 + 0.05, z1: CORR.z1 - CORR.stream - 0.14, top: 0.0, legXs: [sx * (HALL.x - 0.2), sx * (CHANNEL.ix1 + 0.15)], legZs: [CORR.z0 + 0.3, CORR.z1 - CORR.stream - 0.4], beams: 'x' });
+  brutalBridge({ x0: Math.min(xb, xc), x1: Math.max(xb, xc), z0: CORR.z0 + CORR.stream + 0.14, z1: CORR.z1 - CORR.stream - 0.14, top: 0.0, legXs: [sx * (HALL.x - 0.2), sx * (CHANNEL.ix1 + 0.15)], legZs: [CORR.z0 + CORR.stream + 0.4, CORR.z1 - CORR.stream - 0.4], beams: 'x' });
 }
 // Into the hall from the threshold: the bridge family in a variant — two
 // staggered decks side by side, a narrow shadow gap between them.
-brutalBridge({ x0: -1.4, x1: -0.03, z0: -5.85, z1: -3.72, legXs: [-1.2, -0.25], legZs: [HALL.doorZ + 0.12, CHANNEL.iz0 - 0.12], beams: 'z' });
-brutalBridge({ x0: 0.03, x1: 1.4, z0: -5.6, z1: -3.55, legXs: [0.25, 1.2], legZs: [HALL.doorZ + 0.12, CHANNEL.iz0 - 0.12], beams: 'z' });
+// (un seul tablier, sans fente ni décalage : on ne voit plus à travers ; un
+// fin trait sombre incrusté au milieu garde le dessin des deux dalles)
+brutalBridge({ x0: -1.4, x1: 1.4, z0: HALL.doorZ - 0.3, z1: CHANNEL.iz0 + 0.3, legXs: [-1.2, -0.25, 0.25, 1.2], legZs: [HALL.doorZ + 0.12, CHANNEL.iz0 - 0.12], beams: 'z' });
+box(0.012, 0.004, CHANNEL.iz0 - HALL.doorZ + 0.54, 0, 0.0705, (HALL.doorZ + CHANNEL.iz0) / 2, new THREE.MeshStandardMaterial({ color: '#23272a', roughness: 0.9 }), false);
 
 await bootYield();
 const fish = [];
@@ -4469,7 +4575,7 @@ function fishMaterial(cat, freq, amp, phase) {
 await bootYield();
 const fishSpecs = [];
 await bootYield();
-for (const [count, palette, kind, [l0, l1]] of FISH_TYPES) {
+for (const [count, palette, kind, [l0, l1]] of SMOKE_STREAMS ? [] : FISH_TYPES) { // (plus de poissons : les ruisseaux sont en fumée)
   for (let i = 0; i < count; i++) fishSpecs.push({ color: palette[i % palette.length], kind, cat: kind === 'cat', len: l0 + Math.random() * (l1 - l0) });
 }
 // Shuffle so kinds are mixed along the canal.
@@ -4486,7 +4592,7 @@ const LOOPS_EXTRA = {};
   const zb = CORR.z1 - CORR.stream / 2;
   for (const R of ROOMS) {
     const sx = R.sx, pcx = (R.pool[0] + R.pool[1]) / 2, half = (R.pool[1] - R.pool[0]) / 2, ax = R.stream.channels[0];
-    const xa = sx * (HALL.x + 0.25), xb = sx > 0 ? ax[1] - 0.3 : ax[0] + 0.3; // jusqu'au T
+    const xa = sx * (HALL.x + 0.25), xb = sx > 0 ? ax[1] - 0.3 : ax[0] + 0.3; // jusqu'au bassin
     LOOPS_EXTRA[sx + 'c'] = buildLoop(sx < 0 ? [[xb, zb - 0.1], [xa, zb - 0.1], [xa, zb + 0.1], [xb, zb + 0.1]] : [[xa, zb - 0.1], [xb, zb - 0.1], [xb, zb + 0.1], [xa, zb + 0.1]], 0.08);
     const i0 = half - 0.55;
     LOOPS_EXTRA[sx + 'p'] = buildLoop([[pcx - i0, CORR.zc - i0], [pcx + i0, CORR.zc - i0], [pcx + i0, CORR.zc + i0], [pcx - i0, CORR.zc + i0]], 0.5);
@@ -4495,7 +4601,7 @@ const LOOPS_EXTRA = {};
     for (const [color, kind] of pool) fishSpecs.push({ color, kind, cat: kind === 'cat', len: kind === 'cat' ? 0.45 : 0.3 + Math.random() * 0.18, loopKey: sx + 'p', shallow: true, pool: R.pool });
   }
 }
-fishSpecs.forEach((spec, i) => {
+(SMOKE_STREAMS ? [] : fishSpecs).forEach((spec, i) => { // (plus aucun poisson : fumée)
   const freq = spec.cat ? 4 + Math.random() * 1.5 : 7 + Math.random() * 3;
   const mat = fishMaterial(spec.cat, freq, 0.1, Math.random() * 6);
   const geo = paintFish(spec.cat ? fishGeoCat : fishGeoCarp, spec.kind, spec.color, Math.random() * 50);
@@ -4987,19 +5093,138 @@ const artPieces = [];
 // Lumière propre faible, et la saturation de la photo légèrement retenue
 // avant l'éclairage pour compenser la courbe ACES.
 const ART_SELF = 0.1;
+// FIDÈLE À LA TOILE (Léandre : un acheteur doit voir les vraies couleurs).
+// L'éclairage d'une œuvre ne change que sa LUMINOSITÉ, jamais ses couleurs :
+// on mesure la lumière reçue (spots chauds, soleil orangé, néons…) comme une
+// simple intensité, et l'œuvre affiche la couleur de la photo × cette
+// intensité, doucement comprimée (pas de brûlé au soleil, pas de noir).
+// Pas de courbe cinéma (ACES) sur la toile, pas de désaturation : la photo
+// telle quelle sous une bonne lumière. Le relief ne fait que de légères
+// variations de luminosité.
+const artLightU = { uArtExpo: { value: 1 } };
 function artTrue(mat) {
+  mat.toneMapped = false;
   mat.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), diffuseColor.rgb, 0.84 );')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance = mix( vec3( dot( totalEmissiveRadiance, vec3( 0.2126, 0.7152, 0.0722 ) ) ), totalEmissiveRadiance, 0.84 );');
+    sh.uniforms.uArtExpo = artLightU.uArtExpo;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uArtExpo;')
+      .replace('#include <opaque_fragment>', `{
+        float la = max( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.02 );
+        float li = dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ) / la * uArtExpo;
+        // lumière reçue → luminosité affichée (≈ 0,9 sous un spot, plafonnée à 1)
+        float f = min( 1.0, 1.04 * ( 1.0 - exp( -1.7 * li ) ) );
+        outgoingLight = diffuseColor.rgb * f;
+      }
+      #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'inga-art-true';
+  mat.customProgramCacheKey = () => 'inga-art-true2';
   return mat;
 }
 const artLoads = []; // l'écran de chargement attend les œuvres
+// ---- Le relief des œuvres, vraiment en 3D ----
+// Chaque toile est une surface finement maillée, soulevée par sa carte de
+// hauteur (hauteur.jpg, tirée de la photo : empâtements, zones grattées,
+// bords de touche, masses de couleur) — comme une carte en relief. De biais,
+// la matière sort vraiment de la toile. Les normales (relief.jpg), les creux
+// (ombre.jpg) et la brillance viennent de la même hauteur : tout concorde.
+// Amplitude : 1,2 % de la hauteur affichée de l'œuvre (× o.relief).
+// Maillage : fin de près, léger de loin (LOD), et selon la machine.
+const ART_SEG = isCoarse || QUALITY === 'low' ? 200 : QUALITY === 'high' ? 460 : 300;
+const ART_SEG_FAR = 56;
+const artNoFace = new THREE.MeshBasicMaterial({ visible: false });
+function artGeo(w, h, seg) {
+  const sx = w >= h ? seg : Math.max(8, Math.round(seg * w / h)), sy = h >= w ? seg : Math.max(8, Math.round(seg * h / w));
+  return new THREE.PlaneGeometry(w, h, sx, sy);
+}
+function artDisplace(mat, o, h, lite) {
+  const amp = 0.012 * h * (o.relief ?? 1);
+  if (amp <= 0) return;
+  const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
+  artLoads.push(new Promise((done) => artTexLoader.load(base + (lite ? 'hauteur-m' : 'hauteur') + '.jpg', (t) => {
+    mat.displacementMap = t; mat.displacementScale = amp; mat.displacementBias = 0; mat.needsUpdate = true;
+    done();
+  }, undefined, done)));
+}
+// La face avant d'une toile accrochée : un LOD de deux maillages (partagent
+// le matériau), posé sur la face +z de la boîte (sa vraie face est masquée).
+function artSurface(mat, w, h, d) {
+  const lod = new THREE.LOD();
+  // trois niveaux : fin tout près (on y colle le nez), moyen, léger de loin
+  const near = new THREE.Mesh(artGeo(w, h, ART_SEG), mat), mid = new THREE.Mesh(artGeo(w, h, Math.round(ART_SEG * 0.45)), mat), far = new THREE.Mesh(artGeo(w, h, ART_SEG_FAR), mat);
+  for (const m of [near, mid, far]) { m.receiveShadow = true; m.castShadow = false; }
+  lod.addLevel(near, 0); lod.addLevel(mid, 4 + h * 1.1); lod.addLevel(far, 10 + h * 2.4);
+  lod.position.z = d / 2 + 0.001;
+  return lod;
+}
+// ---- Les mains de béton (Léandre) : de vraies mains 3D féminines, posées
+// pour tenir les toiles (agripper un côté, soutenir par-dessous), lissées,
+// en béton poreux — voir handSculpt.js. o.mains : [{ pose, bord, t }] (bord :
+// 'gauche' | 'droite' | 'bas' ; t : position le long du bord, 0..1).
+let handConcrete = null;
+// Où se trouve le poignet (repère de la toile, z = profondeur) : sur un côté,
+// 4,6 cm (taille réelle) derrière le crochet des doigts posé sur la face
+// avant ; dessous, la toile posée au milieu de la paume, 4,5 cm devant le
+// poignet. La toile se décolle du mur pour que l'avant-bras en sorte (ARM_OUT).
+const HAND_WRIST = { side: 0.046, cradle: 0.045 }, ARM_OUT = 0.075;
+const handWristZ = (m, d, s) => (m.bord === 'bas' ? -HAND_WRIST.cradle * s : d / 2 + 0.012 * s - HAND_WRIST.side * s);
+// recul de la toile (dos de la toile → mur) que demandent ses mains
+function handStandoff(o, w, h, d) {
+  if (!o.mains?.length) return 0.015;
+  const s = h / (o.hauteur_cm / 100);
+  let zw = 1e9; for (const m of o.mains) zw = Math.min(zw, handWristZ(m, d, s));
+  return Math.max(0.015, -(zw - ARM_OUT * s) - d / 2);
+}
+function concreteHands(o, w, h, d, parent, out) {
+  if (!o.mains?.length) return;
+  const s = h / (o.hauteur_cm / 100); // mètres du monde par mètre réel
+  const wallZ = -d / 2 - out;
+  handConcrete ||= concreteMaterial();
+  const subdiv = isCoarse || QUALITY === 'low' ? 1 : 2;
+  gltfLoaderP ??= import('three/examples/jsm/loaders/GLTFLoader.js').then((m) => new m.GLTFLoader());
+  artLoads.push(gltfLoaderP.then((l) => loadHandModel(l, import.meta.env.BASE_URL + 'assets/galerie/mains/main-droite.glb')).then((src) => {
+    for (const m of o.mains) {
+      const side = m.bord === 'droite' ? 1 : m.bord === 'gauche' ? -1 : 0;
+      // l'avant-bras sort du mur et rentre dedans (on le prolonge d'une marge)
+      const arm = (handWristZ(m, d, s) - wallZ) / s + 0.08;
+      // dessous : main droite à gauche, main gauche à droite (les pouces vers
+      // l'extérieur, comme quelqu'un derrière le mur qui tend les mains)
+      const mirror = side ? side < 0 : m.t > 0.5;
+      const pose = POSES[m.pose] || (side ? POSES.grip : POSES.cradle);
+      const g = sculptHand(src, pose, { mirror, subdiv, arm });
+      g.scale(s, s, s);
+      // orientation : doigts (F), normale de la paume (N), pouce (X = F × N)
+      let F, N;
+      if (side) { F = new THREE.Vector3(0, 0, 1); N = new THREE.Vector3(-side, 0, 0); }
+      else { F = new THREE.Vector3(0, 0.1, 1).normalize(); N = new THREE.Vector3(0, 1, -0.1).normalize(); }
+      const X = new THREE.Vector3().crossVectors(F, N).normalize();
+      g.applyMatrix4(new THREE.Matrix4().makeBasis(X, F, N));
+      const P = g.attributes.position, over = 0.04 * s;
+      if (side) {
+        // le crochet des doigts (l'extrême vers la toile) se pose sur la face avant
+        let best = -1e9, bi = 0; for (let i = 0; i < P.count; i++) { const v = -side * P.getX(i); if (v > best) { best = v; bi = i; } }
+        const ex = new THREE.Vector3(P.getX(bi), P.getY(bi), P.getZ(bi));
+        g.translate(side * (w / 2 - over) - ex.x, (0.5 - m.t) * h - ex.y, d / 2 + 0.012 * s - ex.z);
+      } else {
+        // la paume ouverte, la toile posée dedans : le dessus de la main sous
+        // l'épaisseur de la toile touche son bord bas (elle s'y enfonce à peine)
+        const zw = handWristZ(m, d, s);
+        g.translate(0, 0, zw);
+        let ytop = -1e9, sx = 0, n = 0;
+        for (let i = 0; i < P.count; i++) { const z = P.getZ(i); if (z > -d / 2 && z < d / 2) { const y = P.getY(i); if (y > ytop) ytop = y; sx += P.getX(i); n++; } }
+        g.translate((m.t - 0.5) * w - sx / n, -h / 2 + 0.004 * s - ytop, 0);
+      }
+      const mesh = new THREE.Mesh(g, handConcrete);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      parent.add(mesh);
+      if (import.meta.env.DEV) (window.__hands ||= []).push({ id: o.id, m, mesh });
+    }
+  }).catch((e) => console.warn('mains', e)));
+}
 function hangPainting(o) {
   // Taille dans la galerie : dimensions réelles × échelle d'accrochage (les
   // murs font 7,4 m de haut ; à taille réelle les toiles s'y perdaient).
-  const { w, h, d, cy, side } = artRect(o); // (side +1 : mur est, x > 0)
+  const { w, h, d, cy } = artDims(o);
+  const side = o.mur === 'ouest' ? -1 : 1; // +1 : mur est (x > 0)
   const geo = new THREE.BoxGeometry(w, h, d);
   // Tranches : une fine bande du bord de l'image étirée sur l'épaisseur.
   const uv = geo.attributes.uv, eu = Math.min(0.03, d / w), ev = Math.min(0.03, d / h);
@@ -5008,14 +5233,16 @@ function hangPainting(o) {
   band(1, (u, v) => [eu * u, v]); // gauche
   band(2, (u, v) => [u, 1 - ev * (1 - v)]); // dessus
   band(3, (u, v) => [u, ev * v]); // dessous
-  const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.72, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.9, metalness: 0 });
   artTrue(mat);
   const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
   // LÉGER (téléphones, iPhone) : images allégées (1 536 px), pas de cartes de
   // brillance ni d'ombre — la mémoire d'un téléphone ne tiendrait pas les
   // versions pleine définition de toutes les toiles.
-  const lite = QUALITY === 'low', sfx = lite ? '-m' : '';
-  artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => {
+  // (sur ordinateur, même en LÉGER, la photo en pleine définition : c'est elle
+  // que l'on regarde ; seul le relief reste allégé)
+  const lite = QUALITY === 'low' || isCoarse, sfx = lite ? '-m' : '', csfx = isCoarse ? '-m' : '';
+  artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso;
     mat.map = t; mat.color.set('#ffffff');
     // Un peu de lumière propre à la toile : ses couleurs restent celles de
@@ -5027,17 +5254,23 @@ function hangPainting(o) {
   }, undefined, done)));
   if ((o.relief ?? 1) > 0) artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => {
     t.anisotropy = artAniso;
-    mat.normalMap = t; mat.normalScale.set(1.15 * o.relief, 1.15 * o.relief); mat.needsUpdate = true;
+    mat.normalMap = t; mat.normalScale.set(0.32 * o.relief, 0.32 * o.relief); mat.needsUpdate = true;
     done();
   }, undefined, done)));
+  artDisplace(mat, o, h, lite);
   // Creux de la matière : ombre ambiante (les reliefs se détachent).
-  if (!lite) artTexLoader.load(base + 'ombre.jpg', (t) => { mat.aoMap = t; mat.aoMapIntensity = 1; mat.needsUpdate = true; }, undefined, () => {});
+  // (plus de carte d'ombre des creux : elle noircissait la toile)
   // Brillance : les crêtes de peinture un peu satinées, les creux mats.
-  if (!lite) artTexLoader.load(base + 'brillance.jpg', (t) => { mat.roughnessMap = t; mat.roughness = 1; mat.needsUpdate = true; }, undefined, () => {});
-  const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, mat, artBackMat]);
+  // (pas de reflets satinés : ils blanchissaient la couleur par endroits)
+  // (la face avant de la boîte est masquée : la surface en relief la remplace)
+  const mesh = new THREE.Mesh(geo, [mat, mat, mat, mat, artNoFace, artBackMat]);
   mesh.castShadow = true; mesh.receiveShadow = true;
-  // Accrochée au fond de sa niche, à 1,5 cm du béton (l'ombre portée la décolle).
-  const x = side * (HALL.x + ART_NICHE.depth - d / 2 - 0.015);
+  mesh.add(artSurface(mat, w, h, d));
+  concreteHands(o, w, h, d, mesh, 0.015);
+  // Encastrée dans sa niche (voir ART_NICHES) : la face 1,5 cm en retrait du mur.
+  const x = side * (HALL.x + NICHE_RETRAIT + d / 2);
+  // (centre à 1,55 m, hauteur des musées, relevé pour les grands formats :
+  // le bas de la toile reste à 45 cm du sol au moins — voir artDims)
   mesh.position.set(x, cy, o.z);
   mesh.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
   scene.add(mesh);
@@ -5093,15 +5326,19 @@ await bootYield();
     housing.position.copy(from);
     housing.lookAt(target);
     artLights.add(housing);
-    artSpots.push({ light: sp, base: multi ? 0.75 : 1 });
+    artSpots.push({ light: sp, base: multi ? 0.75 : 1, side });
   };
   await bootYield();
   // Un spot par tableau, faisceau un peu plus large que la toile : la
   // lumière la couvre entière et lave doucement le béton autour.
   // Les grands formats ont plusieurs spots répartis sur leur largeur.
   for (const p of artPieces) {
-    const n = Math.max(1, Math.round(p.w / 2.6)), seg = p.w / n;
-    for (let i = 0; i < n; i++) spot(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z - p.w / 2 + seg * (i + 0.5), p.side, Math.max(seg, p.h) * 0.62 + 0.25, p.h > 3 ? 3.6 : 2.6, n > 1);
+    // (au plus deux spots par œuvre : chaque lumière pèse sur tous les pixels de la scène)
+    const n = p.w > 5.5 ? 2 : 1, seg = p.w / n;
+    // (une œuvre tenue par un corps : le spot couvre la toile ET le corps)
+    const c = null, top = p.mesh.position.y + p.h / 2, bot = p.mesh.position.y - p.h / 2 - (p.o.mains?.some((m) => m.bord === 'bas') ? 0.7 : 0);
+    const cy = (top + bot) / 2, ext = top - bot, wide = c ? (c.u1 - c.u0) * p.w / n : seg;
+    for (let i = 0; i < n; i++) spot(p.mesh.position.x, cy, p.mesh.position.z - p.w / 2 + seg * (i + 0.5), p.side, Math.max(wide, ext) * 0.6 + 0.25, ext > 3 ? 3.6 : 2.6, n > 1);
   }
   await bootYield();
   if (LITE) for (const a of artSpots) a.base = 1.35; // moins de spots : un peu plus forts
@@ -5181,14 +5418,18 @@ function buildRoom(R, opt) {
     frame.castShadow = true; scene.add(frame);
   }
   // La lueur chaude au pied des murs nord et sud (ligne et voile, sans lumière).
+  // (seulement au-delà du ruisseau qui longe le mur, jusqu'à la baie)
   for (const [zz, dir] of [[Z0, 1], [Z1, -1]]) {
-    const w = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.6, 1.3), corrGlow.mat);
-    w.position.set(cx, 0.65, zz + dir * 0.02); if (dir < 0) w.rotation.y = Math.PI; w.renderOrder = 2; scene.add(w);
-    const ln = new THREE.Mesh(new THREE.BoxGeometry(W - 0.6, 0.02, 0.03), corrGlow.line);
-    ln.position.set(cx, 0.012, zz + dir * 0.05); scene.add(ln);
+    const run = R.stream.channels.find((c) => Math.abs((dir > 0 ? c[2] : c[3]) - zz) < 0.02);
+    const xa = run ? (sx > 0 ? run[1] : run[0]) + sx * 0.3 : near + sx * 0.3, xb = far - sx * 0.3, gw = Math.abs(xb - xa), gx = (xa + xb) / 2;
+    if (gw < 0.5) continue;
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(gw, 1.3), corrGlow.mat);
+    w.position.set(gx, 0.65, zz + dir * 0.02); if (dir < 0) w.rotation.y = Math.PI; w.renderOrder = 2; scene.add(w);
+    const ln = new THREE.Mesh(new THREE.BoxGeometry(gw, 0.02, 0.03), corrGlow.line);
+    ln.position.set(gx, 0.012, zz + dir * 0.05); scene.add(ln);
   }
-  // Le ruisseau : la rigole d'axe depuis la porte, le T, les deux bras qui
-  // contournent le bassin, les retours qui y tombent (becs). Lit de galets,
+  // Les deux ruisseaux : ils longent le mur d'entrée, puis les murs latéraux,
+  // puis traversent vers le bassin où chacun tombe par son bec. Lit de galets,
   // parois de béton, l'eau des couloirs. Chaque paroi suit le bord du tracé,
   // ouverte là où deux canaux se rejoignent : aucune boîte ne se chevauche.
   {
@@ -5201,11 +5442,13 @@ function buildRoom(R, opt) {
       box(w, 0.05, d, xc, CB - 0.025, zc, riverBedMat.box, false);
       const g = new THREE.PlaneGeometry(w, d, Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(d))).rotateX(-Math.PI / 2);
       { const P = g.attributes.position, U = g.attributes.uv; for (let k = 0; k < P.count; k++) U.setXY(k, (P.getX(k) + xc) * 0.08, (P.getZ(k) + zc) * 0.08); }
-      const wm = new THREE.Mesh(g, canalWaterMat); wm.position.set(xc, CANAL_WATER_Y, zc); wm.renderOrder = 1; scene.add(wm);
+      g.dispose();
+      scene.add(SMOKE.volume({ x0: a0, x1: a1, z0: b0, z1: b1, y0: CB, y1: -0.01, flow: roomChanFlow(R, i) }));
       // Les quatre côtés : [axe, position, début, fin, vers l'extérieur].
       const others = [...chans.filter((_, j) => j !== i), R.pool];
       for (const [axis, at, s0, s1, out] of [['x', a0, b0, b1, -1], ['x', a1, b0, b1, 1], ['z', b0, a0, a1, -1], ['z', b1, a0, a1, 1]]) {
-        if (i === 0 && axis === 'x' && out === -sx) continue; // le bout ouvert vers le couloir
+        // contre les murs de la salle (mur d'entrée, murs latéraux) : pas de paroi, le béton du mur la fait
+        if ((axis === 'x' && Math.abs(at - near) < 0.02) || (axis === 'z' && (Math.abs(at - Z0) < 0.02 || Math.abs(at - Z1) < 0.02))) continue;
         let segs = [[s0, s1]];
         for (const o of others) {
           const edge = axis === 'x' ? (out > 0 ? o[0] : o[1]) : (out > 0 ? o[2] : o[3]);
@@ -5219,7 +5462,6 @@ function buildRoom(R, opt) {
           else box(L, wallH, 0.06, (p + q) / 2, ym, at + out * 0.03, hallConcrete, false);
         }
       }
-      R.stands.push([a0 - 0.1, a1 + 0.1, b0 - 0.1, b1 + 0.1]); // on ne marche pas dans les rigoles (ponts : voir hallGround)
     });
     // Les dalles-ponts, posées sur les margelles.
     for (const [a0, a1, b0, b1] of R.stream.bridges) box(a1 - a0, 0.14, b1 - b0, (a0 + a1) / 2, -0.01, (b0 + b1) / 2, benchMat());
@@ -5232,18 +5474,43 @@ function buildRoom(R, opt) {
     { const P = bedG.attributes.position, U = bedG.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + (p0 + p1) / 2) * 0.08, (P.getZ(i) + (q0 + q1) / 2) * 0.08); }
     const bed = new THREE.Mesh(bedG, riverBedMat.strip); bed.position.set((p0 + p1) / 2, PB, (q0 + q1) / 2); bed.receiveShadow = true; scene.add(bed);
     const top = -0.02, dh = top - PB, LIP = -0.12;
+    // quatre parois ; sous chaque bec, la paroi s'ouvre sur une lèvre basse
+    // par-dessus laquelle la fumée de la rigole tombe
     box(0.06, dh, pd, p0 + 0.03, PB + dh / 2, (q0 + q1) / 2, hallConcrete, false);
     box(0.06, dh, pd, p1 - 0.03, PB + dh / 2, (q0 + q1) / 2, hallConcrete, false);
-    for (const [zz, sp] of [[q0 + 0.03, R.stream.spouts.find((s) => s.dir > 0)], [q1 - 0.03, R.stream.spouts.find((s) => s.dir < 0)]]) {
-      const g0 = sp.x - zW / 2, g1 = sp.x + zW / 2;
-      box(g0 - p0 - 0.06, dh, 0.06, (p0 + 0.06 + g0) / 2, PB + dh / 2, zz, hallConcrete, false);
-      box(p1 - 0.06 - g1, dh, 0.06, (g1 + p1 - 0.06) / 2, PB + dh / 2, zz, hallConcrete, false);
-      box(zW, LIP - PB, 0.06, sp.x, (PB + LIP) / 2, zz, hallConcrete, false); // la lèvre du bec
+    for (const zz of [q0 + 0.03, q1 - 0.03]) {
+      const sp = R.stream.spouts.filter((t) => Math.abs(t.z - zz) < 0.1).map((t) => t.x).sort((u, v) => u - v);
+      let x = p0 + 0.06;
+      for (const sxp of [...sp, null]) {
+        const x1 = sxp === null ? p1 - 0.06 : sxp - zW / 2;
+        if (x1 - x > 0.01) box(x1 - x, dh, 0.06, (x + x1) / 2, PB + dh / 2, zz, hallConcrete, false);
+        if (sxp !== null) { box(zW, LIP - PB, 0.06, sxp, (PB + LIP) / 2, zz, hallConcrete, false); x = sxp + zW / 2; }
+      }
     }
-    const wg = new THREE.PlaneGeometry(pw, pd).rotateX(-Math.PI / 2);
-    { const P = wg.attributes.position, U = wg.attributes.uv; for (let i = 0; i < P.count; i++) U.setXY(i, (P.getX(i) + (p0 + p1) / 2) * 0.08, (P.getZ(i) + (q0 + q1) / 2) * 0.08); }
-    const wm = new THREE.Mesh(wg, canalWaterMat);
-    wm.position.set((p0 + p1) / 2, POOL_WATER_Y, (q0 + q1) / 2); wm.renderOrder = 1; scene.add(wm);
+    // La margelle : un cadre de béton net, à fleur du sol, bien d'équerre
+    // (ouvert là où les rigoles arrivent).
+    {
+      const cw = 0.14, cy = 0.012, ch = 0.05;
+      const cope = (w, d, x, z) => box(w, ch, d, x, cy - ch / 2 + 0.012, z, benchMat(), false);
+      cope(cw, pd + cw * 2, p0 - cw / 2, (q0 + q1) / 2);
+      cope(cw, pd + cw * 2, p1 + cw / 2, (q0 + q1) / 2);
+      for (const [zz, zc] of [[q0, q0 - cw / 2], [q1, q1 + cw / 2]]) {
+        const sp = R.stream.spouts.filter((t) => Math.abs(t.z - zz) < 0.1).map((t) => t.x).sort((u, v) => u - v);
+        let x = p0;
+        for (const sxp of [...sp, null]) {
+          const x1 = sxp === null ? p1 : sxp - zW / 2 - 0.06;
+          if (x1 - x > 0.01) cope(x1 - x, cw, (x + x1) / 2, zc);
+          if (sxp !== null) x = sxp + zW / 2 + 0.06;
+        }
+      }
+    }
+    // La piscine de fumée : pleine à ras bord, épaisse, qui tourne lentement
+    // sur elle-même et s'écarte du point où la fumée tombe.
+    {
+      const pcx = (p0 + p1) / 2, pcz = (q0 + q1) / 2;
+      // (elle déborde un peu au-dessus de la margelle)
+      scene.add(SMOKE.volume({ x0: p0 + 0.06, x1: p1 - 0.06, z0: q0 + 0.06, z1: q1 - 0.06, y0: PB, y1: 0.3, swirl: [pcx, pcz, 0.07], dens: 1.25 }));
+    }
     // Quelques galets au fond, amassés contre les bords.
     const n = LITE ? 40 : 110, pm = new THREE.InstancedMesh(stoneGeo, stoneWetMat, n), d = new THREE.Object3D(), c = new THREE.Color();
     const tones = ['#8f8a80', '#a39d92', '#6f6a62', '#7d725f', '#5b5650', '#9b8f7c', '#b3aca0', '#4a4743'];
@@ -5258,7 +5525,8 @@ function buildRoom(R, opt) {
     }
     pm.receiveShadow = true; scene.add(pm);
     // Les deux petites cascades, une par bec (waterFall.js).
-    R.falls = R.stream.spouts.map((sp) => { const f = createFall({ x: sp.x, z: sp.z, dir: sp.dir, width: zW, top: CANAL_WATER_Y, bottom: POOL_WATER_Y, time: causticUniforms.uCausticTime }); scene.add(f); return f; });
+    // Aux becs, la fumée passe la lèvre et tombe dans la piscine.
+    R.falls = R.stream.spouts.map((sp) => { const f = SMOKE.spillFall({ x: sp.x, z: sp.z, dir: sp.dir, axis: sp.axis, width: zW, top: -0.06, bottom: PB + 0.1 }); f.userData.update = () => {}; scene.add(f); return f; });
   }
   // La mousse : un tapis en relief (même matériau que la galerie), au
   // contour organique, qui vient lécher le bord de l'eau.
@@ -5267,19 +5535,22 @@ function buildRoom(R, opt) {
     const step = LITE ? 0.14 : 0.08, nX = Math.ceil(rx * 2 / step), nZ = Math.ceil(rz * 2 / step);
     const fade = (x, z) => {
       const dx = (x - mx) / rx, dz = (z - mz) / rz, a = Math.atan2(dz, dx);
-      const edge = 0.78 + 0.22 * rockFbm(Math.cos(a) * 1.7 + mx, Math.sin(a) * 1.7 + mz);
-      let f = (edge - Math.pow(dx ** 4 + dz ** 4, 0.25)) / 0.18; // (un rectangle aux coins ronds : la forme de l'îlot)
-      for (const av of [R.pool, ...R.stream.channels, ...R.stream.bridges]) { const [a0, a1, b0, b1] = av; const ox = Math.max(a0 - x, 0, x - a1), oz = Math.max(b0 - z, 0, z - b1); f = Math.min(f, Math.hypot(ox, oz) / 0.18 - 0.3); }
+      // (un rectangle aux coins bien arrondis, au bord en langues et en baies)
+      const edge = 0.7 + 0.22 * rockFbm(Math.cos(a) * 1.7 + mx, Math.sin(a) * 1.7 + mz) + 0.08 * rockFbm(Math.cos(a) * 5 + mz, Math.sin(a) * 5 + mx);
+      let f = (edge - Math.pow(Math.abs(dx) ** 2.6 + Math.abs(dz) ** 2.6, 1 / 2.6)) / 0.18;
+      const poolC = [R.pool[0] - 0.16, R.pool[1] + 0.16, R.pool[2] - 0.16, R.pool[3] + 0.16]; // (la margelle reste nette)
+      for (const av of [poolC, ...R.stream.channels, ...R.stream.bridges]) { const [a0, a1, b0, b1] = av; const ox = Math.max(a0 - x, 0, x - a1), oz = Math.max(b0 - z, 0, z - b1); f = Math.min(f, Math.hypot(ox, oz) / 0.18 - 0.3); }
       if (x < X0 + 0.15 || x > X1 - 0.15 || z < Z0 + 0.15 || z > Z1 - 0.15) f = Math.min(f, 0);
-      return Math.min(1, f);
+      return f;
     };
-    const hAt = (x, z) => { const f = fade(x, z); if (f <= 0) return 0; const t = rockFbm(x * 0.8 + 3, z * 0.8); return (0.03 + 0.09 * t * t + 0.03 * (rockFbm(x * 2.2, z * 2.2 + 9) - 0.5) + 0.01 * (rockFbm(x * 7, z * 7) - 0.5)) * Math.sin(Math.min(1, f) * Math.PI / 2); };
+    const hAt = (x, z) => { const f = Math.min(1, fade(x, z)); if (f <= 0) return 0; const t = rockFbm(x * 0.8 + 3, z * 0.8); return (0.03 + 0.09 * t * t + 0.03 * (rockFbm(x * 2.2, z * 2.2 + 9) - 0.5) + 0.01 * (rockFbm(x * 7, z * 7) - 0.5)) * Math.sin(Math.min(1, f) * Math.PI / 2); };
     R.mossH = hAt;
     const pos = [], col = [], uv = [], idx = [], inside = [], c = new THREE.Color(), deep = new THREE.Color(1.35, 0.82, 0.48), bright = new THREE.Color(2.2, 1.3, 0.75);
     for (let j = 0; j <= nZ; j++) for (let i = 0; i <= nX; i++) {
-      const x = mx - rx + i * step, z = mz - rz + j * step, h = hAt(x, z);
-      inside.push(h > 0.004);
-      pos.push(x, h > 0.004 ? h - 0.012 : -0.06, z); uv.push(x * 0.85, z * 0.85);
+      const x = mx - rx + i * step, z = mz - rz + j * step, h = hAt(x, z), fr = fade(x, z);
+      // (dehors, la nappe plonge en continu : lisière lisse, pas en escalier)
+      inside.push(fr > -0.5);
+      pos.push(x, fr > 0 ? h - 0.012 : Math.max(-0.06, -0.012 + fr * 0.18 * 0.5), z); uv.push(x * 0.85, z * 0.85);
       c.copy(deep).lerp(bright, rockFbm(x * 0.9, z * 0.9 + 17)).multiplyScalar(3.6 * (0.85 + 0.6 * Math.min(0.15, h)));
       col.push(c.r, c.g, c.b);
     }
@@ -5318,12 +5589,13 @@ function buildRoom(R, opt) {
     const ph = o.hauteur_m || o.hauteur_cm / 100, pw = ph * o.largeur_cm / o.hauteur_cm;
     const mat = artTrue(new THREE.MeshStandardMaterial({ color: '#8d8a82', roughness: 0.85 }));
     const base = import.meta.env.BASE_URL + 'assets/oeuvres/' + o.id + '/';
-    const sfx = QUALITY === 'low' ? '-m' : '';
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + sfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
-    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.7, 0.7); mat.needsUpdate = true; done(); }, undefined, done)));
+    const sfx = QUALITY === 'low' || isCoarse ? '-m' : '', csfx = isCoarse ? '-m' : '';
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'couleur' + csfx + '.jpg', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = artAniso; mat.map = t; mat.color.set('#ffffff'); mat.emissiveMap = t; mat.emissive.set('#ffffff'); mat.emissiveIntensity = ART_SELF; mat.needsUpdate = true; done(); }, undefined, done)));
+    artLoads.push(new Promise((done) => artTexLoader.load(base + 'relief' + sfx + '.jpg', (t) => { t.anisotropy = artAniso; mat.normalMap = t; mat.normalScale.set(0.32, 0.32); mat.needsUpdate = true; done(); }, undefined, done)));
     // La feuille, sur la face de la dalle tournée vers l'entrée, 1,5 cm devant.
     const n = new THREE.Vector3(-sx * c, 0, sx * sn);
-    const sh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), mat);
+    const sh = new THREE.Mesh(artGeo(pw, ph, ART_SEG), mat); // (en relief : artDisplace)
+    artDisplace(mat, o, ph, QUALITY === 'low' || isCoarse);
     sh.rotation.y = (sx < 0 ? Math.PI / 2 : -Math.PI / 2) + rot;
     sh.position.set(x + n.x * (SD / 2 + 0.015), 1.5, z + n.z * (SD / 2 + 0.015));
     sh.castShadow = true; sh.receiveShadow = true;
@@ -5374,7 +5646,7 @@ await bootYield();
   { const x = R.pool[1] + 2.0; placeProp('rock_moss_set_02', 4, x, 0, pcz, { rot: 0.35, scale: 1.5, sink: 0.12, hi: true, mossCap: true }); R.stands.push([x - 1.7, x + 1.7, pcz - 1.3, pcz + 1.3]); }
   for (const [i, dx, dz, rot, sc, r] of R.spec.rocks) { const x = pcx + dx, z = pcz + dz; placeProp('rock_moss_set_02', i, x, 0, z, { rot, scale: sc, sink: 0.06, mossCap: true }); R.stands.push([x - r, x + r, z - r, z + r]); }
   // Le socle aux vases, contre le mur sud.
-  const px = R.X0 + 9, pz = R.Z0 + 0.6;
+  const px = R.X0 + 13.5, pz = R.Z0 + 0.6; // (au-delà de la traversée : la rigole longe le mur sud jusqu'au bassin)
   box(1.5, 0.42, 0.5, px, 0.21, pz, benchMat());
   R.stands.push([px - 1.0, px + 1.0, pz - 0.6, pz + 0.6]);
   placeProp('ceramic_vase_02', 0, px - 0.45, 0.42, pz, { rot: 0.3, scale: 1.2 });
@@ -5731,11 +6003,9 @@ await bootYield();
     box(w, curbH, 0.16, xm, curbH / 2, basinZ0 + 0.08, hallConcrete);
     for (const x of [xa + sx * 0.08, xb - sx * 0.08]) box(0.16, curbH, bd, x, curbH / 2, bzm, hallConcrete);
     box(w, 0.03, bd, xm, -0.005, bzm, bedMatB, false);
-    const basin = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.32, bd - 0.2), waterMat);
-    basin.rotation.x = -Math.PI / 2;
-    basin.position.set(xm, curbH - 0.03, bzm + 0.02);
-    basin.renderOrder = 1;
-    scene.add(basin);
+    // (en fumée, comme toute l'eau : elle déborde un peu de la margelle)
+    const bw = w - 0.32, bdd = bd - 0.2;
+    scene.add(SMOKE.volume({ x0: xm - bw / 2, x1: xm + bw / 2, z0: bzm + 0.02 - bdd / 2, z1: bzm + 0.02 + bdd / 2, y0: 0.01, y1: curbH + 0.28, swirl: [xm, bzm, 0.05], dens: 1.2 }));
   }
   await bootYield();
   TERRACE.walkZMax = basinZ0 - 0.35;
@@ -5769,7 +6039,7 @@ await bootYield();
     // contre les murs, qui se raréfient puis s'épaississent vers la sortie ;
     // au-dessus du chemin elles restent courtes (on passe sans les frôler).
     const R = (() => { let a = 4242; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; })();
-    const clear = { x0: ENTRY.x0 + 0.75, x1: ENTRY.chX0 - 0.15 };
+    const clear = { x0: -ENTRY.chX0 + 0.15, x1: ENTRY.chX0 - 0.15 };
     // (le lierre de l'entrée s'arrête à ~2,5 m du sol : il ne barre jamais la vue)
     // len est un FACTEUR (une tige fait jusqu'à ~2,6 m × len) : au-dessus du
     // passage on reste court (le bas des tiges au-dessus de ~2,3 m) ; seuls
@@ -5785,7 +6055,7 @@ await bootYield();
     // Contre le mur gauche : nappes de longueurs très variées, avec des trous.
     for (let z = ENTRY.z0 + 0.5; z < ENTRY.z1 - 0.4;) {
       const w = 0.7 + R() * 1.8;
-      if (R() < 0.8) patch(ENTRY.x0 + 0.25 + R() * 0.4, z + w / 2, w, 1.2 + R() * 2.0, 0.5 + R() * 0.6, Math.PI / 2 + (R() - 0.5) * 0.9);
+      if (R() < 0.8) patch(-(ENTRY.chX0 + ENTRY.chX1) / 2 - 0.15 + (R() - 0.5) * 0.3, z + w / 2, w, 1.6 + R() * 2.2, 0.5 + R() * 0.6, Math.PI / 2 + (R() - 0.5) * 0.4, 1.2); // au-dessus du second ruisseau
       z += w * (0.8 + R() * 0.9);
     }
     // Quelques touffes isolées au plafond, n'importe où.
@@ -5794,9 +6064,9 @@ await bootYield();
     // (pas un portail), le chemin reste ouvert par des tiges plus courtes.
     for (let k = 0; k < 5; k++) patch(ENTRY.x0 + 0.5 + R() * (ENTRY.x1 - ENTRY.x0 - 1), ENTRY.z1 - 0.4 - R() * 2.6, 1.0 + R() * 1.6, 2.6 + R() * 1.4, 0.8 + R() * 0.5, (R() - 0.5) * 1.4, 0.6);
     // Touffes fournies (pothos, perles, baies), semées irrégulièrement.
-    // Couloirs : des rideaux de lierre tombent des fentes, au-dessus du ruisseau
-    // (jamais sur le passage).
-    for (const sx of [-1, 1]) for (let k = 0; k < 5; k++) HANG_ANCHORS.push({ x: sx * (outerX + HALL.wallT / 2 + 1.3 + k * 2.7 + R() * 0.5), z: CORR.z1 - 0.2, y: CORR.height, width: 0.8 + R() * 0.7, len: 0.45 + R() * 0.55, dens: 0.8 + R() * 0.3, grown: true });
+    // Couloirs : des rideaux de lierre tombent des fentes, au-dessus des deux
+    // ruisseaux, en alternance (jamais sur le passage).
+    for (const sx of [-1, 1]) for (let k = 0; k < 5; k++) HANG_ANCHORS.push({ x: sx * (outerX + HALL.wallT / 2 + 1.3 + k * 2.7 + R() * 0.5), z: k % 2 ? CORR.z0 + 0.2 : CORR.z1 - 0.2, y: CORR.height, width: 0.8 + R() * 0.7, len: 0.45 + R() * 0.55, dens: 0.8 + R() * 0.3, grown: true });
     for (let k = 0; k < 6; k++) HANG_ANCHORS.push({ x: ENTRY.x0 + 0.4 + R() * 1.2, z: ENTRY.z0 + 1 + R() * (eL - 2), y: ENTRY.ceil, rot: Math.PI / 2 + (R() - 0.5), width: 0.9 + R() * 1.0, len: 0.35 + R() * 0.25, dens: 0.8 + R() * 0.4, grown: true });
   }
 
@@ -5948,8 +6218,8 @@ await bootYield();
     // petits morceaux isolés).
     for (const sx of [-1, 1]) {
       const xa = outerX + HALL.wallT / 2 + 0.25, xb = outerX + HALL.wallT / 2 + CORR.len - 0.25;
-      const zEdge = CORR.z1 - CORR.stream - 0.02; // bord de la margelle côté eau
-      band(sx * xa, zEdge, sx * xb, zEdge, 0, -1, { blocked: () => false, minW: 0.16, gain: 1.6, off: 0.02 }); // (2 cm en retrait de l'eau : jamais au-dessus)
+      for (const [zEdge, dz] of [[CORR.z1 - CORR.stream - 0.02, -1], [CORR.z0 + CORR.stream + 0.02, 1]]) // bord de chaque margelle côté eau
+        band(sx * xa, zEdge, sx * xb, zEdge, 0, dz, { blocked: () => false, minW: 0.16, gain: 1.6, off: 0.02 }); // (2 cm en retrait de l'eau : jamais au-dessus)
     }
     if (gs.length) { const m = new THREE.Mesh(mergeGeometries(gs), hallMossMat); m.receiveShadow = true; scene.add(m); }
   }
@@ -5996,13 +6266,22 @@ await bootYield();
   //    tourné vers l'allée ; un face au grand tableau du mur est.
   await bootYield();
   {
-    // Deux bancs dans la longueur, sur la ligne du milieu de la galerie, bout
-    // à bout avec un passage entre eux (Léandre) : celui du sud regarde le mur
-    // ouest (N°117 et le bleu), celui du nord Dondotto, à l'est — c'est sur
-    // celui-là qu'est posé le livre.
-    GALLERY_BENCHES.push({ x: 0, z: 4.9, len: 2.6, mesh: concreteBench(0, 0, 4.9, 2.6, false, [-1, 0]) });
-    GALLERY_BENCHES.push({ x: 0, z: 8.7, len: 2.6, mesh: concreteBench(0, 0, 8.7, 2.6, false, [1, 0]) });
-    const b = GALLERY_BENCHES[1], book = GALLERY_BOOK.mesh; // (banc le long de z : le livre près d'un bout)
+    // Les bancs, dans la longueur, sur la ligne du milieu de la galerie
+    // agrandie : un en face de chaque œuvre accrochée (oeuvres.json), tourné
+    // vers elle, avec un large passage entre deux bancs. Le livre est posé sur
+    // celui de Dondotto (mur est).
+    const BENCH_LEN = 2.6, benchAt = [];
+    for (const w of OEUVRES.filter((o) => o.mur === 'ouest' || o.mur === 'est')) benchAt.push([w.z, w.mur === 'ouest' ? -1 : 1, w.id]);
+    benchAt.sort((a, b) => a[0] - b[0]);
+    // deux œuvres presque face à face (moins de 3,5 m d'écart) : un seul banc
+    // entre les deux
+    const groups = [];
+    for (const b of benchAt) { const g = groups[groups.length - 1]; if (g && b[0] - g[g.length - 1][0] < 3.5) g.push(b); else groups.push([b]); }
+    for (const g of groups) {
+      const z = g.reduce((a, b) => a + b[0], 0) / g.length, pick = g.find((b) => b[2] === 'dondotto') || g[0];
+      GALLERY_BENCHES.push({ x: 0, z, len: BENCH_LEN, id: pick[2], mesh: concreteBench(0, 0, z, BENCH_LEN, false, [pick[1], 0]) });
+    }
+    const b = GALLERY_BENCHES.find((g) => g.id === 'dondotto') || GALLERY_BENCHES[0], book = GALLERY_BOOK.mesh; // (banc le long de z : le livre près d'un bout)
     if (book) { book.position.set(b.x + 0.12, 0.45 + GALLERY_BOOK.Tk / 2 + 0.001, b.z - b.len * 0.22); scene.add(book); }
   }
 }
@@ -6089,11 +6368,31 @@ const sunShadow0 = sun.castShadow;
 
 await bootYield();
 // Ombres du soleil : cadrées sur le hall.
-function setSunRig() {
-  const c = sun.shadow.camera;
-  c.left = -19; c.right = 19; c.top = 27; c.bottom = -27; c.far = 100;
-  sun.target.position.set(0, 2, 9);
+// Le cadre de l'ombre est recalculé pour la direction du soleil : il
+// enveloppe exactement la boîte de la salle (avant : un cadre fixe pensé
+// pour l'ancienne galerie — dans la partie agrandie, plus d'ombres, le
+// soleil traversait le plafond).
+const _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sd = new THREE.Vector3(), _sUp = new THREE.Vector3(0, 1, 0);
+let sunBox = null;
+function fitSunShadow(x0, x1, y0, y1, z0, z1) {
+  const c = sun.shadow.camera, D = 80;
+  sun.target.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, D);
+  _sx.crossVectors(Math.abs(SUN_DIR.y) > 0.98 ? _sd.set(0, 0, 1) : _sUp, SUN_DIR).normalize();
+  _sy.crossVectors(SUN_DIR, _sx);
+  let l = 1e9, r = -1e9, b = 1e9, t = -1e9, n = 1e9, f = -1e9;
+  for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
+    _sd.set(x, y, z).sub(sun.target.position);
+    const lx = _sd.dot(_sx), ly = _sd.dot(_sy), lz = _sd.dot(SUN_DIR);
+    l = Math.min(l, lx); r = Math.max(r, lx); b = Math.min(b, ly); t = Math.max(t, ly); n = Math.min(n, D - lz); f = Math.max(f, D - lz);
+  }
+  c.left = l - 0.5; c.right = r + 0.5; c.bottom = b - 0.5; c.top = t + 0.5; c.near = Math.max(0.5, n - 2); c.far = f + 2;
   c.updateProjectionMatrix();
+}
+function setSunRig() {
+  // la grande salle, son plafond et la terrasse derrière la baie
+  sunBox = [-(HALL.x + 1), HALL.x + 1, -1, HALL.wallTop + 1, HALL.doorZ - 1, HALL.north + 4];
+  fitSunShadow(...sunBox);
 }
 await bootYield();
 // ---- Vue à la troisième personne (touche T) -----------------------------------
@@ -6459,12 +6758,13 @@ await bootYield();
   await bootYield();
   const ez0 = ENTRY.z0 + 0.3, ez1 = ENTRY.z1 - 0.05;
   await bootYield();
-  alongZ(ENTRY.x0 + IN, ez0, ez1, [], [-1, 0], LIT2);
+  alongZ(-ENTRY.chX0 + IN, ez0, ez1, [], [-1, 0], LIT2); // le long du second ruisseau
   await bootYield();
   alongZ(ENTRY.chX0 - IN, ez0, ez1, [], [1, 0], LIT2);
 }
 await bootYield();
 const NEON_OFF = new THREE.Color('#9d9a93'), _neonOn = new THREE.Color();
+const _dayCol = new THREE.Color(), _spotCol = new THREE.Color(), _warmSpot = new THREE.Color('#fff0e0');
 // L'horaire des néons, accordé à la lumière du jour : à l'heure dorée ils
 // s'allument à peine, au coucher un peu plus, à l'heure bleue et la nuit à
 // pleine puissance ; à l'aube ils baissent doucement, le matin encore, et à
@@ -6532,6 +6832,7 @@ function worldStep(dt) {
   birds.update(t, Math.min(1, skyLook.day * 1.4)); // ils se posent pour la nuit
   if (hall && started) plantClock += dt;
   hangingPlants.update(t, Math.min(1.12, (plantClock / PLANT_GROW_S) * 1.12));
+  if (QUALITY !== 'low' && ((plantCullTick = (plantCullTick + 1) & 7) === 0)) hangingPlants.cull(camera.position, QUALITY === 'high' ? 34 : 26); // (MOYEN : les touffes lointaines ne sont pas dessinées)
   ivyPlants.update(t, Math.min(1.12, (plantClock / IVY_GROW_S) * 1.12));
   islandFog.update(t, skyLook);
   setIslesAtmosphere(skyLook, atmoIsles); atmoIsles = null;
@@ -6547,7 +6848,7 @@ function worldStep(dt) {
   const inPaper = inR ? ROOMS.indexOf(inR) + 1 : 0;
   if (inPaper !== sunInPaper) {
     sunInPaper = inPaper;
-    if (inR) { const c = sun.shadow.camera; c.left = -13; c.right = 13; c.top = 13; c.bottom = -13; sun.target.position.set(inR.cx, 2, inR.cz); c.updateProjectionMatrix(); } else setSunRig();
+    if (inR) sunBox = [inR.X0 - 1, inR.X1 + 1, -1, inR.H + 1, inR.Z0 - 1, inR.Z1 + 1]; else setSunRig();
     sun.shadow.needsUpdate = true;
   }
   setIslesDaylight(Math.max(L.day, 0.03)); // les îles s'éteignent avec le jour
@@ -6557,8 +6858,10 @@ function worldStep(dt) {
   SUN_DIR.normalize();
   SUN_SLOPE_X = SUN_DIR.x / Math.max(SUN_DIR.y, 0.2);
   SUN_SLOPE_Z = SUN_DIR.z / Math.max(SUN_DIR.y, 0.2);
-  sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 45);
-  sun.intensity = moonLit ? L.moonI * 0.6 : L.sunI * 3.6 * WORLD.sunGain;
+  if (!sunBox) setSunRig();
+  fitSunShadow(...sunBox); // (suit la course du soleil)
+  // (soleil adouci : ses bandes sur le béton ne doivent pas brûler au blanc)
+  sun.intensity = moonLit ? L.moonI * 0.6 : L.sunI * 3.6 * 0.48 * WORLD.sunGain;
   sun.color.copy(moonLit ? MOON_COL : L.sunCol);
   const amb = 0.1 + 0.9 * L.day;
   // Une seule lumière d'hémisphère (moins de code dans chaque shader) : le
@@ -6579,7 +6882,7 @@ function worldStep(dt) {
   if (envT > (dialHolding ? 0.1 : LITE ? 6 : 2.5) && Math.abs(worldClock.state.hour - envHour) > 0.03) { envT = 0; envHour = worldClock.state.hour; refreshSkyEnv(); }
   if (skyEnvRT && scene.environment !== skyEnvRT.texture) scene.environment = skyEnvRT.texture;
   // Brouillard volumétrique et fumée : même soleil.
-  _sunCol.copy(sun.color).multiplyScalar(2.6 * sun.intensity / 3.6);
+  _sunCol.copy(sun.color).multiplyScalar(2.6 * sun.intensity / (3.6 * 0.48));
   if (fogPass) { fogPass.uniforms.uSunDir.value.copy(SUN_DIR); fogPass.uniforms.uSunCol.value.set(_sunCol.r, _sunCol.g, _sunCol.b); }
   // Lames de lumière (qualité légère) : elles s'inclinent avec le soleil.
   for (const sh of shafts) {
@@ -6602,8 +6905,19 @@ function worldStep(dt) {
   // La nuit, l'exposition monte (×1,8) : les spots baissent d'autant pour que
   // la toile garde ses couleurs (sinon tout tirait vers le blanc), et la
   // lumière propre des toiles s'efface.
-  const spotK = 0.9 - 0.3 * night;
-  for (const a of artSpots) a.light.intensity = 50 * a.base * WORLD.spotGain * spotK; // (visibles toujours : pas de recompilation)
+  // Le jour, ce sont les lumières NATURELLES qui éclairent les toiles : la
+  // lumière du ciel tombée des fentes, plus forte sur le mur tourné vers le
+  // soleil, et teintée comme lui (froide le matin, dorée le soir). Les spots
+  // chauds ne prennent le relais qu'avec le soir, et plus doucement qu'avant.
+  const warmK = 0.12 + 0.5 * night;
+  _dayCol.copy(L.zenith).lerp(_skyWhite, 0.6);
+  for (const a of artSpots) {
+    const face = a.side ? Math.max(0, -a.side * SUN_DIR.x) : 0.4; // mur dont la face regarde le soleil
+    const natK = L.day * (1 - night) * (0.22 + 0.4 * face * Math.min(1, sun.intensity / (3.6 * 0.48)));
+    a.light.intensity = 50 * a.base * WORLD.spotGain * (warmK + natK); // (visibles toujours : pas de recompilation)
+    _spotCol.copy(_dayCol).lerp(sun.color, 0.5 * face).lerp(_warmSpot, warmK / (warmK + natK + 1e-4));
+    a.light.color.copy(_spotCol);
+  }
   for (const p of artPieces) (p.mesh.material[0] || p.mesh.material).emissiveIntensity = ART_SELF * (1 - 0.75 * night);
   sunDustStep();
 }
@@ -6736,14 +7050,108 @@ function rebuildIslandLife() {
 }
 rebuildIslandLife();
 await bootYield();
+// ---- Paysage lointain en panorama (LÉGER et MOYEN : téléphones, petites machines) ----
+// Les îles flottantes, le ciel, les nuages et la brume du dehors coûtaient à
+// eux seuls ~3/4 de chaque image en LÉGER (1,5 million de triangles, ~800
+// appels de dessin, pour un paysage vu par les baies). En LÉGER, ils sont
+// dessinés dans un panorama (cube) autour du visiteur, une face par image, et
+// la galerie le montre en fond. Le panorama suit le visiteur (refait en
+// continu depuis sa position : la parallaxe reste juste à quelques mètres
+// près, imperceptible à 100 m et plus), le soleil, les nuages qui passent et
+// les îles qui se balancent. Double tampon : on montre toujours un panorama
+// complet. ÉLEVÉ dessine toujours le paysage en vrai.
+const FAR_LAYER = 4;
+const farView = (() => {
+  if (QUALITY === 'high') return null;
+  // (une face toutes les 3 images : ~2,5 ms la face sur une puce Intel, coût
+  // de dessin et non de pixels ; mesuré : 60 i/s tenues)
+  let S = isCoarse ? 512 : 768;
+  const mk = () => new THREE.WebGLCubeRenderTarget(S, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true });
+  let front = mk(), back = mk();
+  const cube = new THREE.CubeCamera(0.5, 1200, back);
+  cube.coordinateSystem = renderer.coordinateSystem;
+  cube.updateCoordinateSystem();
+  const faces = cube.children;
+  for (const c of faces) { c.layers.set(FAR_LAYER); }
+  let face = 0, ready = false, on = false, tagged = -1, tick = 0;
+  // Tout ce qui est « dehors » passe sur le calque du panorama ; la galerie,
+  // son île et les lianes qui en partent restent dessinées en vrai.
+  function tag() {
+    const keep = new Set();
+    for (const it of isles.items.values()) if (it.P.kind === 'gallery') { keep.add(it.group); for (const lid of isles.linksOf(it.def.id)) { const l = isles.links.get(lid); if (l) keep.add(l.group); } }
+    // (les chutes de fumée restent en direct : animées à chaque image)
+    const far = (o) => o.traverse((x) => x.layers.set(x.userData.farLive ? 0 : FAR_LAYER));
+    for (const c of isles.root.children) if (!keep.has(c)) far(c);
+    liveSet.clear();
+    far(sky);
+    if (islandFog.mesh) far(islandFog.mesh);
+    // Les lumières éclairent aussi le panorama (mêmes programmes qu'avant).
+    scene.traverse((x) => { if (x.isLight) x.layers.enable(FAR_LAYER); });
+    tagged = isles.root.children.length + (islandFog.mesh ? 1 : 0);
+  }
+  // Les îles proches du visiteur sont dessinées en vrai : dans le panorama,
+  // refait par morceaux, elles sautaient quand on marche (la parallaxe d'une
+  // île à 50 m se voit) et leurs chutes s'animaient par à-coups.
+  // (dedans — galerie, couloirs, salles — on ne voit les îles que par les baies et
+  // les fentes : seules les toutes proches restent en direct, le panorama fait le reste)
+  const NEAR_OUT = isCoarse ? 110 : 170, NEAR_IN = 45, liveSet = new Set(), _ip = new THREE.Vector3();
+  let nearTick = 0;
+  function liveNear() {
+    if (nearTick++ % 15) return;
+    const NEAR = camera.position.z < HALL.north + 0.3 ? NEAR_IN : NEAR_OUT;
+    for (const it of isles.items.values()) {
+      if (it.P.kind === 'gallery') continue;
+      it.group.getWorldPosition(_ip);
+      const r = it.def.radius || 20, near = _ip.distanceTo(camera.position) - r < NEAR;
+      // (avec une marge : pas d'aller-retour au bord de la zone)
+      const was = liveSet.has(it.group);
+      if (near === was || (!near && _ip.distanceTo(camera.position) - r < NEAR + 25)) continue;
+      if (near) { liveSet.add(it.group); it.group.traverse((x) => x.layers.set(0)); }
+      else { liveSet.delete(it.group); it.group.traverse((x) => x.layers.set(x.userData.farLive ? 0 : FAR_LAYER)); }
+    }
+  }
+  const render = (rt, i) => { renderer.setRenderTarget(rt, i); renderer.render(scene, faces[i]); };
+  return {
+    // Avant le rendu de la galerie : le panorama en fond (si actif).
+    begin() {
+      on = level === 'hall' && !godMode;
+      camera.layers.enable(FAR_LAYER);
+      if (!on) return null;
+      if (isles.root.children.length + (islandFog.mesh ? 1 : 0) !== tagged) tag();
+      liveNear();
+      const prevRT = renderer.getRenderTarget();
+      if (!ready) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); for (let i = 0; i < 6; i++) render(front, i); ready = true; face = 0; }
+      renderer.setRenderTarget(prevRT);
+      camera.layers.disable(FAR_LAYER);
+      const bg = scene.background;
+      scene.background = front.texture;
+      return bg;
+    },
+    // Après : une face du panorama suivant, depuis la position du visiteur.
+    end(bg) {
+      if (!on) return;
+      scene.background = bg;
+      // (une face toutes les 3 images en ÉLEVÉ, toutes les 5 sinon : chaque face
+      // reparcourt toute la scène — le panorama ne bouge presque pas)
+      if (this.skip || ++tick % (this.every || (QUALITY === 'high' ? 3 : 5))) return;
+      const prevRT = renderer.getRenderTarget();
+      if (face === 0) { cube.position.copy(camera.position); cube.updateMatrixWorld(true); }
+      render(back, face);
+      renderer.setRenderTarget(prevRT);
+      if (++face === 6) { face = 0; const t = front; front = back; back = t; }
+    },
+    resize(n) { S = n; front.dispose(); back.dispose(); front = mk(); back = mk(); ready = false; face = 0; },
+  };
+})();
 // ---- Plantes suspendues (voir hangingPlants.js) ----
 // Jardinières de béton dans la galerie, plus toutes les touffes des bords du
 // plafond (HANG_ANCHORS). Elles poussent sur leur propre horloge : dès
 // l'entrée, et tant que l'on reste dans la galerie, jusqu'aux fleurs.
 await bootYield();
-const hangingPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: QUALITY === 'high', planterMat: benchMat() });
+const hangingPlants = createHangingPlants({ scene, lite: QUALITY === 'low', shadows: QUALITY === 'high', mid: QUALITY !== 'low', thinK: QUALITY === 'high' ? 0.75 : 0.45, planterMat: benchMat() });
 await bootYield();
-const PLANTERS = [[-6.8, 1.6], [-6.8, 9.6], [6.8, 8.2], [-6.8, 15.2], [6.8, 13.8], [-1.2, 12.4, 0]].slice(0, QUALITY === 'low' ? 3 : 6);
+// (réparties sur toute la galerie agrandie ; en qualité légère, les trois premières)
+const PLANTERS = [[-6.8, 2.2], [6.8, 13.2], [-6.8, 24.6], [6.8, 4.6], [-6.8, 13.6], [6.8, 22.4], [1.2, 18.5, 0]].slice(0, QUALITY === 'low' ? 3 : 7);
 hangingPlants.build([
   ...PLANTERS.map(([x, z, rot = Math.PI / 2]) => ({ x, z, rot, planter: true, ceil: HALL.wallTop, y: HALL.wallTop - 2.1 - Math.random() * 0.6 })),
   ...(QUALITY === 'low' ? HANG_ANCHORS.filter((a, i) => a.curtain || i % 2 === 0) : HANG_ANCHORS),
@@ -6753,13 +7161,13 @@ hangingPlants.build([
 await bootYield();
 const PLANT_GROW_S = 75;
 await bootYield();
-let plantClock = 0;
+let plantClock = 0, plantCullTick = 0;
 // Murs moussus : le couloir d'entrée (coulures du plafond, mousse au pied
 // des murs) et la sortie du ruisseau dans la salle (la mousse monte depuis
 // l'eau) — voir beton.js.
 setGalleryMoss({
   boxA: [ENTRY.x0 - 0.5, ENTRY.z0 - 0.5, ENTRY.x1 + 0.5, HALL.doorZ - 0.02],
-  boxB: [ENTRY.chX0 - 0.6, HALL.doorZ - 0.05, ENTRY.x1 + 2.2, HALL.doorZ + 0.4],
+  boxB: [-ENTRY.x1 - 2.2, HALL.doorZ - 0.05, ENTRY.x1 + 2.2, HALL.doorZ + 0.4],
   top: ENTRY.ceil, water: CANAL_WATER_Y, riseA: 0.9, riseB: 1.3,
 });
 // Lierre à la sortie du ruisseau : il pousse depuis l'eau, très lentement
@@ -6802,7 +7210,10 @@ const labWorld = makeWorld({
 });
 // Édition publique : l'atelier des îles (un monde entier, jamais montré aux
 // visiteurs) n'est pas construit — chargement plus court.
-await labWorld.loadAsync(PUBLIC ? { version: 1, isles: [], props: [] } : labWorld.initialDoc(), bootYield);
+// (DOMAINES RETIRÉS — Léandre, pour la fluidité : l'atelier des îles reste vide,
+// rien n'y est construit au chargement. Tout le code est gardé dans la branche
+// `sauvegarde-domaines`.)
+await labWorld.loadAsync({ version: 1, isles: [], props: [] }, bootYield);
 isles.setEnv({}, false); // the gallery's island lighting is the active one
 const levelWorld = () => (level === 'hall' ? hallWorld : level === 'isles' ? labWorld : null);
 await bootYield();
@@ -7020,14 +7431,18 @@ function hallGround(x, z) {
     if (r) {
       if (r.stream.bridges.some((b) => inRect(b, x, z))) return { y: 0.06, surface: 'stone' };
       if (inRect(r.pool, x, z, -0.06)) return { y: POOL_BED_Y + 0.04, surface: 'water' };
+      // les rigoles : on y descend (le lit à −0,47 m, la fumée aux genoux)
+      if (r.stream.channels.some((c) => inRect(c, x, z, -0.04))) return { y: -0.47, surface: 'water' };
       const h = r.mossH ? r.mossH(x, z) : 0; return h > 0.012 ? { y: h, surface: 'moss' } : { y: 0, surface: 'stone' };
     }
   }
   const ax = Math.abs(x);
+  // (le ruisseau du couloir, côté nord : son lit, sous la fumée)
+  if (z > CORR.z0 && z < CORR.z1 && ax > HALL.x && (z > CORR.z1 - CORR.stream + 0.02 || z < CORR.z0 + CORR.stream - 0.02)) return { y: -0.44, surface: 'water' };
   if (z > CORR.z0 && z < CORR.z1 && ax > CHANNEL.ix1 - 0.1) return { y: ax <= HALL.x ? 0.07 : 0, surface: 'stone' };
   if (z <= HALL.doorZ - 0.6) {
-    { const [a0, a1, b0, b1, top] = ENTRY_BRIDGE; if (x >= a0 && x <= a1 && z >= b0 && z <= b1) return { y: top, surface: 'stone' }; }
-    return x > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
+    { const [a0, a1, b0, b1, top] = ENTRY_BRIDGE; if (x >= a0 && x <= a1 && z >= b0 && z <= b1) return { y: top, surface: 'stone' }; } // la dalle-pont du passage secret
+    return Math.abs(x) > ENTRY.chX0 ? { y: CANAL_BED_Y + 0.04, surface: 'water' } : { y: 0, surface: 'stone' };
   }
   // Bridge decks first: exactly where the concrete is, you stand on it.
   // (5 cm de tolérance : la fente entre les deux tabliers d'un pont se franchit)
@@ -7069,10 +7484,10 @@ function walkGround(x, z) {
 function canOccupy(x, z, free = false) {
   if (walkMode) return domainOccupy(x, z);
   if (!free && door.angle > 0.05 && Math.abs(z - HALL.north) < DOOR_LEAF_W + 0.5 && doorLeafDist(x, z) < 0.32) return false;
-  if (z > CORR.z0 + 0.3 && z < CORR.z1 - CORR.stream - 0.35 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + 0.8) return true;
+  if (z > CORR.z0 + 0.22 && z < CORR.z1 - 0.22 && Math.abs(x) > HALL.x - 0.4 && Math.abs(x) < HALL.x + HALL.wallT + CORR.len + 0.8) return true;
   // Salle papier : tout l'intérieur, sauf les présentoirs.
   for (const r of ROOMS) if (x > r.X0 + 0.3 && x < r.X1 - 0.3 && z > r.Z0 + 0.3 && z < r.Z1 - 0.3) return free || r.stream.bridges.some((b) => inRect(b, x, z)) || !r.stands.some(([a0, a1, b0, b1]) => x > a0 && x < a1 && z > b0 && z < b1);
-  if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + (z > -13.55 && z < -11.35 ? 1.35 : 0.85) && z > -14.4 && z < -10.4); // (banc, caillebotis et chaussons)
+  if (z <= HALL.doorZ) return Math.abs(x) <= WALK.corridorHalf && z >= WALK.corridorZMin && !(x < ENTRY.x0 + (z > -13.55 && z < -11.35 ? 2.35 : 1.85) && z > -14.4 && z < -10.4); // (banc, caillebotis et chaussons)
   const onBridge = Math.abs(x) <= WALK.bridgeHalf && z >= WALK.bridgeZMin && z <= WALK.bridgeZMax;
   const ax = Math.abs(x);
   const m = WALK.islandMargin;
@@ -7082,7 +7497,7 @@ function canOccupy(x, z, free = false) {
   // L'eau des canaux ne se traverse plus : on passe par les ponts (devant
   // chaque œuvre, à l'entrée).
   const onFloor = ax <= HALL.x - 0.3 && z >= HALL.doorZ + 0.3 && z <= HALL.north - 0.1
-    && (free || hallGround(x, z).surface !== 'water')
+    // (on peut descendre dans tous les ruisseaux : la fumée s'y écarte)
     && (free || !HALL_OBSTACLES.some(([a0, a1, b0, b1, top]) => top === undefined && x > a0 && x < a1 && z > b0 && z < b1));
   // Through the open sliding door and out onto the balcony.
   const onDoor = door.angle > DOOR_OPEN_ANGLE * 0.35 && ax <= DOOR_HALF - 0.3 && z >= WALK.floorZMax - 0.2 && z <= BAL.z0 + 0.2
@@ -7186,7 +7601,7 @@ async function calibrate() {
   if (QUALITY_FROM_URL) return;
   // Déjà mesuré fluide sur cet appareil, à cette qualité : pas de nouvelle
   // mesure (les visites suivantes entrent plus vite).
-  let okBefore = null; try { okBefore = localStorage.getItem('inga-calib-ok'); } catch { /* stockage indisponible */ }
+  let okBefore = null; try { okBefore = localStorage.getItem('inga2-calib-ok'); } catch { /* stockage indisponible */ }
   if (okBefore === QUALITY) return;
   // ANALYSE DE L'APPAREIL : on mesure le temps d'une image à la résolution
   // la plus haute permise, puis on vise ~55 images/s. Le coût d'une image
@@ -7194,18 +7609,34 @@ async function calibrate() {
   // se déduit de la mesure, on l'applique, on vérifie (deux essais au plus).
   // Le téléphone garde ainsi la plus haute netteté qu'il peut tenir fluide.
   const BUDGET = 18.5; // ms (~55 i/s ; un écran 60 Hz plafonne à 16,7)
+  // Par paliers, du plus net au plus léger (×0,82 à chaque fois) : les durées
+  // d'image tombent par crans (16,7 / 33,3 ms sur un écran 60 Hz), une règle
+  // de proportion surcorrigeait (on finissait au plus bas sans raison).
+  // Les îles d'abord (préparées une par image) : sans elles, la mesure
+  // sous-estimait le coût réel de la galerie.
+  if (level === 'hall') {
+    warmIslesLater();
+    const tw = performance.now();
+    while (!isles.root.userData.warmed && performance.now() - tw < 10000) await frameMs(60);
+  }
   const cap = Math.min(devicePixelRatio, Q.maxScale);
   setRenderScale(cap);
-  let med = await frameMs(450);
-  for (let k = 0; k < 2 && med > BUDGET * 1.15 && renderScale > Q.minScale + 0.01; k++) {
-    setRenderScale(Math.max(Q.minScale, Math.min(cap, renderScale * Math.sqrt(BUDGET / med) * 0.95)));
-    setLoad(0.93 + k * 0.02);
-    med = await frameMs(450);
+  await frameMs(120); // (la première image à cette taille)
+  let med = await frameMs(350);
+  for (let k = 0; k < 7 && med > BUDGET && renderScale > Q.minScale + 0.01; k++) {
+    setRenderScale(Math.max(Q.minScale, renderScale * 0.82));
+    setLoad(Math.min(0.95, 0.91 + k * 0.006));
+    await frameMs(80);
+    med = await frameMs(350);
   }
+  if (import.meta.env.DEV) window.__calib = { scale: renderScale, med, warmed: !!isles.root.userData.warmed };
   setLoad(0.95);
-  try { localStorage.setItem('inga-calib-scale-' + QUALITY, renderScale.toFixed(3)); } catch { /* quota */ }
-  if (med <= 40) { try { localStorage.setItem('inga-calib-ok', QUALITY); } catch { /* quota */ } return; }
+  try { localStorage.setItem('inga2-calib-scale-' + QUALITY, renderScale.toFixed(3)); } catch { /* quota */ }
+  // Fluide d'abord : au-dessus de ~45 i/s on garde cette qualité ; en
+  // dessous, s'il existe une qualité plus légère, on y descend (retenu).
+  // Déjà en LÉGER, on accepte jusqu'à 25 i/s avant le mode secours.
   const i = QUALITIES.indexOf(QUALITY);
+  if (med <= (i > 0 ? 22.5 : 40)) { try { localStorage.setItem('inga2-calib-ok', QUALITY); } catch { /* quota */ } return; }
   if (i > 0) {
     try { localStorage.setItem('inga-quality-auto', QUALITIES[i - 1]); sessionStorage.setItem('inga-enter', '1'); } catch { /* stockage indisponible */ }
     setLoad(0.97, 'Adaptation à votre appareil');
@@ -7213,7 +7644,7 @@ async function calibrate() {
     await new Promise(() => {}); // la page se recharge
   }
   // Déjà en LÉGER : mode secours, retenu pour la prochaine visite.
-  try { localStorage.setItem('inga-safe', '1'); } catch { /* quota */ }
+  try { localStorage.setItem('inga2-safe', '1'); } catch { /* quota */ }
   applySafeMode();
 }
 function applySafeMode() {
@@ -7251,6 +7682,15 @@ function warmIslesLater() {
   };
   requestAnimationFrame(step);
 }
+// L'aide des commandes s'en va comme un voile : elle se soulève, s'envole un
+// peu en se floutant et s'efface (au bout de 10 s, ou dès qu'on quitte
+// l'entrée pour la galerie).
+function ctrlNoteOff() {
+  const n = document.querySelector('#ctrlnote');
+  if (!n || n.classList.contains('off')) return;
+  n.classList.add('off');
+  setTimeout(() => n.remove(), 1700);
+}
 function reveal() {
   setTimeout(warmIslesLater, 600);
   setLoad(1, 'Bienvenue');
@@ -7258,11 +7698,20 @@ function reveal() {
   setTimeout(() => intro.classList.add('leaving'), 250);
   setTimeout(() => { intro.style.display = 'none'; }, 950);
   started = true;
+  document.body.classList.add('in-gallery');
+  // Les commandes, dites simplement, au milieu de l'écran pendant 10 s.
+  {
+    const n = document.createElement('div');
+    n.id = 'ctrlnote';
+    n.innerHTML = isCoarse
+      ? '<span><b>Pouce gauche</b> pour avancer</span><i></i><span><b>Pouce droit</b> pour regarder autour</span>'
+      : '<span><b>Flèches</b> pour avancer</span><i></i><span><b>Souris</b> pour regarder autour</span>';
+    document.body.append(n);
+    document.querySelector('#looknote')?.classList.add('gone');
+    setTimeout(() => n.classList.add('on'), 1100);
+    setTimeout(ctrlNoteOff, 11100);
+  }
   // Each dev resumes in the level they were working on (menu Échap).
-  if (!PUBLIC) try {
-    const sl = localStorage.getItem('inga-level');
-    if (sl === 'isles' && sl !== level) setLevel(sl);
-  } catch { /* stockage indisponible */ }
   // Le geste du visiteur est peut-être trop ancien : refusé, le clic suivant verrouille.
   if (matchMedia('(pointer:fine)').matches) { try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch { /* geste requis */ } }
 }
@@ -7443,12 +7892,12 @@ let jumpFloat = false;
 function jump() { if (seated) { standUp(); return; } if (godMode || !grounded || !started) return; verticalVelocity = JUMP_V; grounded = false; jumpFloat = true; }
 document.querySelector('#jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
 await bootYield();
-// ---- Téléphone : joystick sous le pouce, caméra qui suit -------------------
-// Une seule commande, d'une main : le joystick apparaît là où le pouce se
-// pose, n'importe où sur l'écran (au repos il attend en bas). Avant /
-// arrière : marcher ; gauche / droite : la vue tourne dans cette direction.
-// La caméra est entièrement automatique : pas de regard libre au doigt, le
-// regard reste à l'horizontale.
+// ---- Téléphone et tablette : deux pouces, comme dans les jeux ---------------
+// POUCE GAUCHE : le déplacement, un joystick fixe en bas à gauche — avant /
+// arrière pour marcher, gauche / droite pour un pas de côté. POUCE DROIT :
+// la caméra, sans joystick : on glisse n'importe où dans la moitié droite
+// (gauche / droite et haut / bas). Les deux en même temps. Un toucher bref à
+// gauche : on saute.
 await bootYield();
 const TOUCH_UI = isCoarse;
 await bootYield();
@@ -7456,32 +7905,32 @@ const joy = document.querySelector('#joystick');
 await bootYield();
 const knob = document.querySelector('#knob');
 await bootYield();
-const JOY_R = 44; // course du plot (px)
+const JOY_R = 36; // course du plot (px)
 const JOY_DEAD = 0.1; // zone morte : le pouce posé ne fait pas dériver
 let joyId = null, joyCx = 0, joyCy = 0, joyT0 = 0, joyMaxD = 0, joyEdge = 0, turnVel = 0;
 await bootYield();
 const joyTarget = { x: 0, y: 0 };
-function joyPlace(x, y) {
-  joyCx = x; joyCy = y;
-  joy.style.left = x + "px";
-  joy.style.top = y + "px";
-}
+// Le joystick est FIXE (en bas à gauche, il ne bouge jamais). Pouce posé
+// dessus : on le pousse depuis son centre. Pouce posé ailleurs dans la
+// moitié gauche : le geste compte depuis l'endroit touché, et le plot du
+// joystick montre la direction — sans que le joystick se déplace.
+let joyRel = false;
 function joyStart(e) {
   joyId = e.pointerId;
   joyT0 = performance.now(); joyMaxD = 0;
   joy.classList.add("active");
-  // Posé sur le joystick au repos : il reste en place ; ailleurs, il vient sous le pouce.
-  if (e.currentTarget === joy) { const r = joy.getBoundingClientRect(); joyPlace(r.left + r.width / 2, r.top + r.height / 2); }
-  else joyPlace(e.clientX, e.clientY);
+  const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  joyRel = Math.hypot(e.clientX - cx, e.clientY - cy) > r.width * 0.75;
+  if (joyRel) { joyCx = e.clientX; joyCy = e.clientY; } else { joyCx = cx; joyCy = cy; }
   joyUpdate(e);
 }
 function joyUpdate(e) {
   let dx = e.clientX - joyCx, dy = e.clientY - joyCy;
   const len = Math.hypot(dx, dy);
   joyMaxD = Math.max(joyMaxD, len);
-  // Le joystick suit le pouce s'il dépasse franchement le bord (on ne
-  // « perd » jamais la commande en glissant trop loin).
-  if (len > JOY_R * 1.6) { const k = (len - JOY_R * 1.6) / len; joyPlace(joyCx + dx * k, joyCy + dy * k); dx -= dx * k; dy -= dy * k; }
+  // (geste depuis l'endroit touché : l'origine, invisible, suit le pouce
+  // s'il va trop loin — on change de direction sans revenir en arrière)
+  if (joyRel && len > JOY_R * 1.5) { const k = (len - JOY_R * 1.5) / len; joyCx += dx * k; joyCy += dy * k; dx -= dx * k; dy -= dy * k; }
   const L = Math.hypot(dx, dy), m = Math.min(1, L / JOY_R);
   // Réponse progressive : fine près du centre, pleine au bord.
   const r = m < JOY_DEAD ? 0 : Math.pow((m - JOY_DEAD) / (1 - JOY_DEAD), 1.35);
@@ -7491,6 +7940,7 @@ function joyUpdate(e) {
   knob.style.transform = `translate(calc(-50% + ${ux * m * JOY_R}px), calc(-50% + ${uy * m * JOY_R}px))`;
   joy.style.setProperty("--dir", Math.atan2(ux, -uy) + "rad");
   joy.style.setProperty("--mag", r.toFixed(3));
+  joy.style.setProperty("--len", (m * JOY_R).toFixed(1) + "px");
 }
 function resetJoy(e) {
   if (e && e.pointerId !== joyId) return;
@@ -7502,26 +7952,51 @@ function resetJoy(e) {
   if (joyRun) { joyRun = false; joy.classList.remove("run"); }
   knob.style.transform = "";
   joy.style.setProperty("--mag", 0);
+  joy.style.setProperty("--len", "0px");
   joy.classList.remove("active");
-  joy.style.left = joy.style.top = "";
 }
 joy.addEventListener("pointerdown", (e) => { e.preventDefault(); joy.setPointerCapture(e.pointerId); joyStart(e); });
 joy.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyUpdate(e); });
 joy.addEventListener("pointerup", resetJoy);
 joy.addEventListener("pointercancel", resetJoy);
+// Regard au pouce droit : la vue suit le doigt (≈ 0,3° par point d'écran,
+// un peu plus vif quand le geste est rapide), avec un léger lissage.
+const lookTouch = { id: null, x: 0, y: 0, dx: 0, dy: 0 };
+const LOOK_K = 0.0032; // (0,18° par point d'écran ; 0,005 était trop vif sur iPhone)
 renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (e.pointerType !== "touch" || joyId !== null) return;
-  renderer.domElement.setPointerCapture(e.pointerId);
-  joyStart(e);
+  if (e.pointerType !== "touch") return;
+  // (un nouveau pouce reprend toujours la main : si iOS a « oublié » de
+  // signaler la levée du doigt précédent, la caméra ne reste jamais bloquée)
+  if (e.clientX < innerWidth * 0.5) {
+    renderer.domElement.setPointerCapture(e.pointerId);
+    joyStart(e);
+  } else {
+    renderer.domElement.setPointerCapture(e.pointerId);
+    lookTouch.dx = lookTouch.dy = 0;
+    lookTouch.id = e.pointerId; lookTouch.x = e.clientX; lookTouch.y = e.clientY;
+  }
   document.querySelector("#looknote")?.classList.add("gone"); // compris : l'aide s'efface
 });
 renderer.domElement.addEventListener("pointermove", (e) => {
   if (e.pointerId === joyId) joyUpdate(e);
+  else if (e.pointerId === lookTouch.id) {
+    const dx = e.clientX - lookTouch.x, dy = e.clientY - lookTouch.y;
+    lookTouch.x = e.clientX; lookTouch.y = e.clientY;
+    const v = Math.hypot(dx, dy), boost = 1 + Math.min(0.8, v / 60);
+    lookTouch.dx += dx * boost; lookTouch.dy += dy * boost;
+  }
 });
 await bootYield();
-for (const t of ["pointerup", "pointercancel"]) renderer.domElement.addEventListener(t, (e) => {
-  if (e.pointerId === joyId) resetJoy(e);
+for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) renderer.domElement.addEventListener(t, (e) => {
+  if (e.pointerId === joyId && t !== "lostpointercapture") resetJoy(e);
+  if (e.pointerId === lookTouch.id) lookTouch.id = null;
 });
+// Filet de sécurité iPhone : plus aucun doigt sur l'écran (ou l'app passe en
+// arrière-plan) = joystick et regard relâchés, quoi qu'aient dit les pointeurs.
+const releaseTouches = () => { lookTouch.id = null; lookTouch.dx = lookTouch.dy = 0; if (joyId !== null) resetJoy(); };
+for (const t of ["touchend", "touchcancel"]) addEventListener(t, (e) => { if (!e.touches.length) releaseTouches(); }, { passive: true });
+addEventListener("blur", releaseTouches);
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseTouches(); });
 // Caméra automatique (téléphone) : appelée à chaque image avant la marche.
 function touchCamera(dt) {
   if (!TOUCH_UI || !started || godMode || editor.isOpen) return;
@@ -7535,14 +8010,18 @@ function touchCamera(dt) {
   joyEdge = fwdEdge ? joyEdge + dt : 0;
   if (!joyRun && joyEdge > 0.55) { joyRun = true; joy.classList.add("run"); navigator.vibrate?.(8); }
   else if (joyRun && !fwdEdge) { joyRun = false; joy.classList.remove("run"); }
-  // Gauche / droite tourne la vue, avec de l'inertie (on entre et on sort
-  // du virage en douceur) ; un peu plus vite quand on pousse franchement.
-  const ax = Math.abs(movement.x);
-  const want = ax > 0.12 ? Math.sign(movement.x) * Math.pow((ax - 0.12) / 0.88, 1.2) * 2.3 : 0;
-  turnVel += (want - turnVel) * (1 - Math.exp(-dt / 0.12));
-  yaw -= turnVel * dt;
-  if (Math.abs(turnVel) > 0.05) lastLook = performance.now();
-  pitch += (-0.05 - pitch) * Math.min(1, dt * 1.5); // regard à l'horizontale
+  // Le regard du pouce droit, appliqué en douceur (le reste du geste passe
+  // à l'image suivante : pas d'à-coups quand les images sont irrégulières).
+  if (lookTouch.dx || lookTouch.dy) {
+    const f = Math.min(1, dt * 30);
+    const ux = lookTouch.dx * f, uy = lookTouch.dy * f;
+    lookTouch.dx -= ux; lookTouch.dy -= uy;
+    if (Math.abs(lookTouch.dx) < 0.05) lookTouch.dx = 0;
+    if (Math.abs(lookTouch.dy) < 0.05) lookTouch.dy = 0;
+    yaw -= ux * LOOK_K * mouseSens;
+    pitch = Math.max(-1.2, Math.min(1.2, pitch - uy * LOOK_K * 0.85 * mouseSens));
+    lastLook = performance.now();
+  }
 }
 function interact() {
   if (seated) { standUp(); return; }
@@ -7710,7 +8189,7 @@ function roomImpulse(ctx, seconds) {
   const sr = ctx.sampleRate, n = Math.floor(sr * seconds), b = ctx.createBuffer(2, n, sr);
   for (let c = 0; c < 2; c++) {
     const d = b.getChannelData(c);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2) * (i < sr * 0.012 ? i / (sr * 0.012) : 1);
+    for (let i = 0; i < n; i++) { const x = 1 - i / n; d[i] = (Math.random() * 2 - 1) * x * x * x * (i < sr * 0.012 ? i / (sr * 0.012) : 1); }
   }
   return b;
 }
@@ -7730,11 +8209,13 @@ function ensureAudio() {
     return { g, f };
   };
   const loop = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(); return s; };
-  const white = noiseBuffer(ctx, 8), brown = noiseBuffer(ctx, 12, true);
+  const white = noiseBuffer(ctx, 3), brown = noiseBuffer(ctx, 4, true); // (boucles courtes : l'initialisation bloquait ~0,6 s au premier geste)
 
   // Concrete hall reverb, fed by indoor sounds (steps, canal, drips).
   AUD.room = ctx.createGain(); AUD.room.gain.value = 0;
-  const conv = ctx.createConvolver(); conv.buffer = roomImpulse(ctx, 2.4);
+  // (l'écho est posé un peu plus tard, hors du geste : préparer le convolueur
+  // d'un coup bloquait la page au premier clic)
+  const conv = ctx.createConvolver(); setTimeout(() => { conv.buffer = roomImpulse(ctx, 1.8); }, 1500);
   const wet = ctx.createGain(); wet.gain.value = 0.5;
   AUD.room.connect(conv).connect(wet).connect(master);
 
@@ -7999,7 +8480,7 @@ function updateAudio(dt, t) {
     outdoor = 0.1 + bayNear * (0.12 + 0.4 * opening);
     streamVol = 0.025 + bayNear * (0.05 + 0.35 * opening);
     const dEdge = Math.min(cx - CHANNEL.ix0, CHANNEL.ix1 - cx, cz - CHANNEL.iz0, CHANNEL.iz1 - cz, Math.max(0, Math.abs(cz - CROSS.zc) - HALL.channel / 2));
-    canalVol = cz <= HALL.doorZ ? 0.1 + 0.45 * Math.max(0, 1 - (ENTRY.chX0 - cx) / 4) : 0.12 + 0.5 * Math.max(0, 1 - dEdge / 8);
+    canalVol = cz <= HALL.doorZ ? 0.1 + 0.45 * Math.max(0, 1 - (ENTRY.chX0 - Math.abs(cx)) / 4) : 0.12 + 0.5 * Math.max(0, 1 - dEdge / 8);
   }
   // Slowly wandering gusts (very light at dawn).
   if (Math.random() < dt * 0.2) AUD.gustTarget = 0.015 + Math.random() * 0.05;
@@ -8096,9 +8577,7 @@ await bootYield();
 //   H      — aide des touches du domaine, en bas à gauche ;
 //   X      — galerie : visite ↔ créatif.
 await bootYield();
-const plantsUrl = (page = '') => import.meta.env.BASE_URL + 'plants/' + page;
 await bootYield();
-const PLANT_PAGES = [['', 'L-systèmes'], ['vines.html', 'Liane'], ['leaf.html', 'Feuille qui sèche'], ['cells.html', 'Cellules']];
 await bootYield();
 const K = (...ks) => ks.map((k) => `<kbd>${k}</kbd>`).join(' ');
 // can : ce qu'on peut changer dans le domaine — [quoi, comment].
@@ -8109,30 +8588,10 @@ const STATIONS = [
       ['Visiter, ouvrir la porte, découvrir les œuvres', K('E')],
       ['Se voir en troisième personne', K('T')],
       ['Placer et arranger les îles finies', K('F2') + ' éditeur'],
-      ['Recevoir une île finie des ÎLES FLOTTANTES', 'îles → ➜ Envoyer vers la galerie'],
       ['Piloter le temps : heure, jour et nuit, néons, ciel', K('Échap') + ' → MONDE'],
       ['Mode créatif : vol libre ' + K('G') + ', éditeur ' + K('F2'), CREATIVE_PAUSED ? 'en pause' : K('X')],
     ] },
-  { id: 'isles', name: 'ÎLES FLOTTANTES', desc: 'Modeler une île et sa végétation, puis l\'envoyer vers la galerie.',
-    can: [
-      ['Tourner la vue · voler', K('Glisser') + ' ou ' + K('← →') + ' · ' + K('ZQSD')],
-      ['Choisir, déplacer, tourner, mettre à l\'échelle', K('Clic') + ' puis ' + K('2') + ' ' + K('3') + ' ' + K('4')],
-      ['Forme, relief des parois, roche, végétation, eau, brume, roches scannées (~50 réglages)', 'inspecteur à droite'],
-      ['Ajouter îles, arbres, buissons, rochers, lumières, cascades, brume, lianes', '＋ Ajouter'],
-      ['Relier deux îles par une liane', '＋ Ajouter → liane entre deux îles'],
-      ['Garder une île comme modèle réutilisable', 'inspecteur → Enregistrer comme modèle'],
-      ['Envoyer une île finie vers la galerie', 'inspecteur → ➜ Envoyer vers la galerie'],
-      ['Enregistrer dans le projet', K('⌘S')],
-      ['Marcher sur les îles avec l\'avatar (saut, course, escalade)', K('T')],
-    ] },
-  { id: 'plants', name: 'PLANTES', desc: 'La croissance des plantes, sur d\'autres pages.', href: plantsUrl(), badge: 'AUTRE PAGE ↗',
-    can: [
-      ['Écrire une grammaire de L-système', 'L-systèmes'],
-      ['Une liane qui suit le curseur ; clic pour en planter', 'Liane'],
-      ['Une feuille qui sèche et s\'enroule', 'Feuille'],
-      ['Une fougère cellule par cellule', 'Cellules'],
-      ['Revenir ici', 'lien « INGA gallery »'],
-    ] },
+  // (domaines ÎLES FLOTTANTES et PLANTES retirés : branche `sauvegarde-domaines`)
 ];
 await bootYield();
 const stationOf = (id) => STATIONS.find((s) => s.id === id);
@@ -8468,9 +8927,6 @@ await bootYield();
       c.type = 'button';
       c.addEventListener('click', () => leaveTo(s.id));
     });
-    const pl = mk('div', 'im-row im-plants', body);
-    mk('span', 'im-note', pl, 'Pages plantes :');
-    for (const [page, name] of PLANT_PAGES) btn(pl, name + ' ↗', () => { location.href = plantsUrl(page); }, 'small');
     if (finePointer) note(`En jeu, ${K('Tab')} ouvre le sélecteur de domaines sans passer par ce menu.`).style.marginTop = '10px';
 
     // Ce qu'on peut faire ici, sans chercher la touche.
@@ -8710,13 +9166,16 @@ let scaleLock = 0; // dev : résolution figée pour les mesures (window.__inga.s
 // celle de l'écran (jusqu'à ×2 sur téléphone), et sur téléphone on charge la
 // photo de l'œuvre en pleine définition (une seule fois, pour celle-là). En
 // repartant, la résolution redescend.
-const detailBoost = { on: false, base: 1, t: 0 };
+const detailBoost = { on: false, base: 1, t: 0, off: 0 };
 // FLASHS BLANCS : changer la résolution redimensionne la toile, qui est vidée.
 // Fait après le rendu (fin d'image), le navigateur affichait une toile vide
 // jusqu'à l'image suivante — un éclair clair. La nouvelle résolution est donc
 // seulement notée ici, et appliquée juste AVANT de dessiner l'image suivante.
 let pendingScale = 0;
-function setRenderScale(v) { renderScale = v; pendingScale = v; }
+// Chaque changement réalloue toutes les images intermédiaires (≈ 100 à
+// 500 ms de blocage) : on en fait le moins possible (voir lastScaleChange).
+let lastScaleChange = -99;
+function setRenderScale(v) { renderScale = v; pendingScale = v; lastScaleChange = performance.now() / 1000; }
 function applyPendingScale() {
   if (!pendingScale) return;
   renderer.setPixelRatio(pendingScale); composer.setPixelRatio(pendingScale);
@@ -8725,7 +9184,7 @@ function applyPendingScale() {
 let lastScaleUp = 0;
 const _artHi = new Set();
 function upgradeArt(w) {
-  if (QUALITY !== 'low' || !w?.o || _artHi.has(w.o.id)) return;
+  if (!isCoarse || !w?.o || _artHi.has(w.o.id)) return;
   _artHi.add(w.o.id);
   const piece = artPieces.find((p) => p.o === w.o);
   if (!piece) return;
@@ -8737,11 +9196,14 @@ function artDetailStep(dt) {
   if (scaleLock || level !== 'hall') return;
   const want = viewSt.on && Math.max(viewSt.sE || 0, viewSt.f || 0) > 0.7 && playerSpeed < 0.25;
   detailBoost.t = want ? detailBoost.t + dt : 0;
-  if (!detailBoost.on && detailBoost.t > 0.5) {
+  detailBoost.off = want ? 0 : detailBoost.off + dt;
+  // (1,2 s d'arrêt avant de monter la résolution, 0,8 s de marche avant de la
+  // rendre : plus d'aller-retour en frôlant les œuvres — chacun bloquait)
+  if (!detailBoost.on && detailBoost.t > 1.2) {
     const target = Math.min(devicePixelRatio, isCoarse ? 2.0 : Math.max(Q.maxScale, 1.5));
     if (target > renderScale + 0.05) { detailBoost.on = true; detailBoost.base = renderScale; setRenderScale(target); }
     upgradeArt(viewSt.best);
-  } else if (detailBoost.on && !want) { detailBoost.on = false; setRenderScale(detailBoost.base); }
+  } else if (detailBoost.on && detailBoost.off > 0.8) { detailBoost.on = false; setRenderScale(detailBoost.base); }
 }
 function adaptResolution(now) {
   fpsFrames++;
@@ -8757,6 +9219,8 @@ function adaptResolution(now) {
   if (detailBoost.on) { if (fps < 20) { detailBoost.on = false; setRenderScale(detailBoost.base); } return; }
   const cap = Math.min(devicePixelRatio, Q.maxScale);
   let next = renderScale;
+  // (au plus un changement toutes les 4 s, sauf si ça devient vraiment lent)
+  if (performance.now() / 1000 - lastScaleChange < 4 && fps >= 20) return;
   if (fps < 40) next = Math.max(Q.minScale, renderScale * (fps < 25 ? 0.8 : 0.9));
   // (pas plus d'une hausse toutes les 6 s : la résolution n'oscille pas)
   else if (fps > 57 && now - lastScaleUp > 6) { next = Math.min(cap, renderScale * 1.08); if (next > renderScale + 0.02) lastScaleUp = now; }
@@ -8787,7 +9251,120 @@ const SHED = [
   () => { Q.shadowEvery = Math.max(Q.shadowEvery, 4); },
 ];
 
-if (import.meta.env.DEV) window.__inga = { works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, V3: THREE.Vector3, rayHitsOn: (m, o, d) => { const rc = new THREE.Raycaster(o, d, 0, 2000); m.material.side = THREE.DoubleSide; const h = rc.intersectObject(m, false); return h; }, rayHits: (o, d) => Object.assign(new THREE.Raycaster(o, d.normalize(), 0, 12), { camera }).intersectObjects(scene.children, true).filter((h) => h.object.isMesh && h.object.visible && !(h.object.material && h.object.material.transparent)).map((h) => ({ name: h.object.name || h.object.geometry.type, isArt: artPieces.some((p) => p.mesh === h.object), x: h.point.x })), setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
+// Les pantoufles : en première personne, quand on baisse les yeux, deux
+// petites pantoufles fourrées (daim + laine). Elles suivent le corps (le
+// regard les entraîne doucement) et se balancent en marchant.
+const slippers = (() => {
+  const g = new THREE.Group(); g.visible = false;
+  const fluff = (geo, amp, seed) => { // relief laineux : bosses le long des normales
+    const P = geo.attributes.position, N = geo.attributes.normal;
+    for (let i = 0; i < P.count; i++) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+      const n = Math.sin(x * 211 + seed) * Math.sin(y * 197 + seed * 2) * Math.sin(z * 223 + seed * 3);
+      const d = amp * (0.55 + 0.45 * n);
+      P.setXYZ(i, x + N.getX(i) * d, y + N.getY(i) * d, z + N.getZ(i) * d);
+    }
+    geo.computeVertexNormals(); return geo;
+  };
+  const suede = new THREE.MeshPhysicalMaterial({ color: 0xc99668, roughness: 0.95, sheen: 0.8, sheenColor: new THREE.Color(0xe8c9a4), sheenRoughness: 0.7 });
+  const wool = new THREE.MeshPhysicalMaterial({ color: 0xfbf5ea, emissive: 0x3a352c, roughness: 1, sheen: 1, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.9 });
+  const sole = new THREE.MeshStandardMaterial({ color: 0x3b2f27, roughness: 0.9 });
+  const blobTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+    gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.45, 'rgba(0,0,0,.7)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const blobMat = new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const make = (side) => {
+    const f = new THREE.Group();
+    const so = new THREE.Mesh(new THREE.CapsuleGeometry(1, 1.9, 10, 28), sole);
+    so.rotation.x = Math.PI / 2; so.scale.set(0.069, 0.067, 0.017); so.position.set(0, 0.014, -0.014);
+    // corps : une gélule couchée (bouts bien ronds), un peu aplatie
+    const up = new THREE.Mesh(new THREE.CapsuleGeometry(1, 1.9, 12, 28), suede);
+    up.rotation.x = Math.PI / 2; up.scale.set(0.064, 0.064, 0.068); up.position.set(0, 0.03, -0.012);
+    // bout rond et dodu, comme une botte fourrée
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16), suede);
+    cap.scale.set(0.068, 0.058, 0.07); cap.position.set(0, 0.034, -0.068);
+    const cuff = new THREE.Mesh(fluff(new THREE.TorusGeometry(0.047, 0.024, 12, 28), 0.008, side * 3), wool);
+    cuff.rotation.x = Math.PI / 2 - 0.12; cuff.position.set(0, 0.075, 0.045);
+    const lining = new THREE.Mesh(fluff(new THREE.SphereGeometry(0.05, 18, 10), 0.006, side * 7), wool);
+    lining.scale.set(1, 0.35, 1); lining.position.set(0, 0.074, 0.045);
+    const toe = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0025, 6, 20, Math.PI), sole);
+    toe.rotation.set(-Math.PI / 2 + 0.35, 0, 0); toe.position.set(0, 0.07, -0.05);
+    for (const m of [so, up, cap, cuff, lining, toe]) { m.receiveShadow = true; f.add(m); }
+    f.rotation.y = -side * 0.09; // pointes légèrement ouvertes
+    const F = new THREE.Group(); F.rotation.order = 'YXZ'; F.add(f); g.add(F);
+    // ombre de contact : une tache douce sous le chausson (plus pâle et plus
+    // petite quand le pied se lève)
+    const sh = new THREE.Mesh(blobGeo, blobMat.clone()); sh.renderOrder = 1; g.add(sh);
+    F.userData = { side, shadow: sh };
+    return F;
+  };
+  const L = make(-1), R_ = make(1);
+  scene.add(g);
+  let bodyYaw = null, phase = 0, amp = 0, spS = 0;
+  const _v = new THREE.Vector3(), _last = new THREE.Vector3();
+  // Marche en CYCLE continu (plus de pas déclenchés un à un, qui saccadaient) :
+  // les deux pieds suivent la même phase, décalés d'un demi-temps. Sur 60 %
+  // du cycle le pied est au sol et recule sous le corps (il « pousse »), sur
+  // 40 % il avance en arc — talon qui décolle, pointe qui se relève. Tout
+  // varie en douceur : l'amplitude se fond à l'arrêt, le rythme suit la
+  // vitesse (≈ 2,4 pas par seconde en marchant).
+  const STANCE = 0.55;
+  return {
+    group: g,
+    step(dt) {
+      const on = started && !godMode && !tpActive && !seated && !thirdPerson && !editor.isOpen;
+      g.visible = on;
+      if (!on) { bodyYaw = null; return; }
+      const fresh = bodyYaw === null;
+      if (fresh) { bodyYaw = yaw; _last.copy(camera.position); }
+      let dy = yaw - bodyYaw; dy -= Math.round(dy / (Math.PI * 2)) * Math.PI * 2;
+      if (Math.abs(dy) > 0.9) bodyYaw += dy - Math.sign(dy) * 0.9;
+      bodyYaw += dy * (1 - Math.exp(-dt * (spS > 0.4 ? 8 : 2.5)));
+      _v.set(camera.position.x - _last.x, 0, camera.position.z - _last.z).multiplyScalar(dt > 0 ? 1 / dt : 0);
+      _last.copy(camera.position);
+      if (_v.lengthSq() > 100) _v.set(0, 0, 0); // téléportation
+      // vitesse lissée (les images irrégulières ne font pas trembler les pieds)
+      spS += (Math.hypot(_v.x, _v.z) - spS) * (1 - Math.exp(-dt * 6));
+      const fx = -Math.sin(bodyYaw), fz = -Math.cos(bodyYaw), rx = Math.cos(bodyYaw), rz = -Math.sin(bodyYaw);
+      // sens de la marche par rapport au corps (on peut reculer, aller de côté)
+      const sp = spS, vf = sp > 0.05 ? (_v.x * fx + _v.z * fz) / Math.max(Math.hypot(_v.x, _v.z), 1e-4) : 1;
+      const vr = sp > 0.05 ? (_v.x * rx + _v.z * rz) / Math.max(Math.hypot(_v.x, _v.z), 1e-4) : 0;
+      const cyc = 0.7 + 0.18 * sp; // cycles par seconde (par pied)
+      phase = (phase + dt * cyc) % 1;
+      amp += ((grounded ? Math.min(1, sp / 0.8) : 0) - amp) * (1 - Math.exp(-dt * 5));
+      const R = Math.min(0.9, sp * STANCE / cyc); // longueur de la foulée
+      const floorY = camera.position.y - 1.58;
+      for (const F of [L, R_]) {
+        const u = F.userData;
+        const ph = (phase + (u.side > 0 ? 0.5 : 0)) % 1;
+        let off, lift = 0, pitch = 0;
+        if (ph < STANCE) off = 0.5 - ph / STANCE; // au sol : recule de +½ à −½
+        else {
+          const s2 = (ph - STANCE) / (1 - STANCE), e = s2 * s2 * (3 - 2 * s2);
+          off = -0.5 + e; // en l'air : revient devant
+          lift = Math.sin(Math.PI * s2);
+          pitch = -0.38 * Math.sin(Math.PI * s2) + 0.16 * Math.sin(2 * Math.PI * s2); // talon puis pointe
+        }
+        const k = off * R * amp, h = 0.055 * lift * amp;
+        const px = camera.position.x + fx * 0.08 + rx * u.side * 0.1 + (fx * vf + rx * vr) * k;
+        const pz = camera.position.z + fz * 0.08 + rz * u.side * 0.1 + (fz * vf + rz * vr) * k;
+        F.position.set(px, floorY + h, pz);
+        F.rotation.set(pitch * amp, bodyYaw, 0);
+        const S = u.shadow;
+        S.position.set(px, floorY + 0.002, pz);
+        S.rotation.y = bodyYaw;
+        S.scale.set(0.17 * (1 - 0.3 * lift * amp), 1, 0.34 * (1 - 0.25 * lift * amp));
+        S.material.opacity = 0.55 * (1 - 0.6 * lift * amp);
+      }
+    },
+  };
+})();
+if (import.meta.env.DEV) window.__inga = { slippers, get farView() { return farView; }, entryMirrorObj: () => entryMirror, works, rooms: ROOMS, fish, CORR, HALL, canalWaterMat, V3: THREE.Vector3, rayHitsOn: (m, o, d) => { const rc = new THREE.Raycaster(o, d, 0, 2000); m.material.side = THREE.DoubleSide; const h = rc.intersectObject(m, false); return h; }, rayHits: (o, d) => Object.assign(new THREE.Raycaster(o, d.normalize(), 0, 12), { camera }).intersectObjects(scene.children, true).filter((h) => h.object.isMesh && h.object.visible && !(h.object.material && h.object.material.transparent)).map((h) => ({ name: h.object.name || h.object.geometry.type, isArt: artPieces.some((p) => p.mesh === h.object), x: h.point.x })), setPlantGrow: (f) => { plantClock = f * PLANT_GROW_S; }, get entryMirror() { return entryMirror; }, setFov(v) { POV_HFOV = v; updateCamFov(level); }, set fp(v) { viewSt.forceOff = v; }, BRIDGE_DECKS, get view() { return viewSt; }, Q, refreshSkyEnv, camBob, get yaw() { return yaw; }, get started() { return started; }, get lockRefused() { return lockRefused; }, set lockRefused(v) { lockRefused = v; }, mouseLook, get seated() { return !!seated; }, world: worldApi, setWalk, get walkMode() { return walkMode; }, renderer, gtaoPass, GTAOPass, sun, camera, canOccupy, walkGround, door, scene, look: (y, p) => { yaw = y; pitch = p; }, setLevel, quality: QUALITY, scale: () => renderScale, composer, isles, labIsles, editor, hallWorld, labWorld, enter, setScale: (v) => { scaleLock = v; renderScale = v; renderer.setPixelRatio(v); composer.setPixelRatio(v); } };
 
 // ---- Œuvres : regard guidé et cartel flottant ------------------------------
 // Devant une œuvre (une zone invisible face à elle), si le visiteur ne
@@ -9046,21 +9623,18 @@ const entryMirror = (() => {
 })();
 // ---- Le passage secret (la porte de béton entrouverte de l'entrée) ------------
 // On s'y glisse : l'image s'éteint, et l'on se retrouve comme par magie devant
-// une œuvre tirée au hasard, à la distance de la première zone — la caméra
-// cadre l'œuvre entière (voir viewBegin).
+// une œuvre tirée au hasard, au centre de sa zone — la caméra cadre l'œuvre
+// entière (voir workZone et viewBegin).
 const secretPassage = (() => {
   const veil = document.createElement('div');
   veil.style.cssText = 'position:fixed;inset:0;background:#0c0b0a;opacity:0;pointer-events:none;transition:opacity .45s ease;z-index:30';
   document.body.append(veil);
   let busy = false, last = null;
-  // Où se tenir devant l'œuvre : bien en face, dans la première zone, sur un sol praticable.
+  // Où se tenir devant l'œuvre : au centre de sa zone (le rectangle tracé au
+  // sol, voir workZone) — la vue idéale s'y pose d'elle-même.
   function spotFor(w) {
-    const F = workFit(w);
-    for (let along = Math.max(2.6, F * 1.08); along >= 1.2; along -= 0.15) {
-      const x = w.center.x + w.normal.x * along, z = w.center.z + w.normal.z * along;
-      if (canOccupy(x, z) && walkGround(x, z).surface !== 'water') return { x, z };
-    }
-    return { x: w.pos.x, z: w.pos.z };
+    const Z = workZone(w), x = w.center.x + w.normal.x * Z.d, z = w.center.z + w.normal.z * Z.d;
+    return canOccupy(x, z) ? { x, z } : { x: w.pos.x, z: w.pos.z };
   }
   function go() {
     const pool = works.filter((w) => w.normal && w !== last);
@@ -9088,15 +9662,11 @@ const secretPassage = (() => {
 function sstepM(e0, e1, x) { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
 
 // ---- La vue : avatar (3ᵉ personne), spectateur, première personne ----------
-// Trois points de vue, mélangés selon la SEULE position du personnage :
-// - loin des œuvres : derrière l'avatar-antenne ;
-// - dans la première zone devant une œuvre : la caméra glisse vers le point
-//   de vue idéal (l'œuvre entière dans le cadre, bien en face) et l'avatar
-//   s'efface — on ne fait plus que regarder ;
-// - dans la seconde zone, plus près : la caméra rejoint les yeux (première
-//   personne) pour les détails.
-// Les zones se règlent sur la taille de chaque œuvre ; entre deux œuvres
-// voisines, les points de vue se fondent l'un dans l'autre.
+// Première personne partout ; devant chaque œuvre, UNE zone (un rectangle
+// tracé au sol, voir workZone) : dedans, la caméra glisse vers le point de
+// vue idéal (l'œuvre entière dans le cadre, bien en face) ; dehors, elle est
+// aux yeux. (La 3ᵉ personne du prototype garde la caméra derrière l'avatar
+// hors des zones.)
 const _vE = new THREE.Euler();
 const viewSt = { freeW: null, yaw0: 0, pitch0: 0, on: false, s: 0, f: 0, sE: 0, best: null, init: false, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), eye: new THREE.Vector3(), eyeQ: new THREE.Quaternion() };
 const _vP = new THREE.Vector3(), _vC = new THREE.Vector3(), _vS = new THREE.Vector3(), _vT = new THREE.Vector3(), _vQs = new THREE.Quaternion(), _vM = new THREE.Matrix4(), _vUp = new THREE.Vector3(0, 1, 0), _vFeet = new THREE.Vector3();
@@ -9106,6 +9676,118 @@ const ceilAt = (x, z) => (x < PAPER.X1 + 0.3 ? PAPER.H : x > ROOM_E.X0 - 0.3 ? R
 // surtout la hauteur, et le point de vue ne recule jamais au-delà de 8 m.
 // (téléphone en portrait : on recule assez pour voir l'œuvre en entier en largeur)
 const workFit = (w) => Math.min(8, (Math.max(w.h, w.w / Math.max(camera.aspect, 0.5)) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12 + 0.25);
+// ---- La zone devant chaque œuvre ----
+// UNE seule zone : une dalle de béton à fleur du sol devant l'œuvre, un ton
+// plus foncée, détourée par un joint très fin d'où sort une légère lumière
+// (comme si elle venait de sous la dalle). On y entre : la caméra « sort du
+// cadrage » de la première personne et glisse vers le point de vue idéal
+// (l'œuvre entière, bien en face, à hauteur de son centre). On en sort :
+// retour aux yeux. La lumière du joint s'avive quand on est dessus.
+const zoneRing = (ow, od, t) => {
+  const sh = new THREE.Shape([new THREE.Vector2(-ow, -od), new THREE.Vector2(ow, -od), new THREE.Vector2(ow, od), new THREE.Vector2(-ow, od)]);
+  sh.holes.push(new THREE.Path([new THREE.Vector2(-ow + t, -od + t), new THREE.Vector2(-ow + t, od - t), new THREE.Vector2(ow - t, od - t), new THREE.Vector2(ow - t, -od + t)]));
+  return new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2);
+};
+const zoneFlat = (m) => Object.assign(m, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const zoneTintMat = zoneFlat(new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0.17 }));
+// Le joint, VRAIMENT creusé : une fente de ZG_G de large et ZG_D de
+// profondeur autour de la dalle. Le sol étant d'un seul tenant, on y « perce »
+// l'image : un anneau invisible remet la profondeur au loin à l'endroit de la
+// fente (là où le sol est visible), puis la fente en 3D — parois, fond — se
+// dessine dans ce trou. La dalle n'a que ZG_S d'épaisseur : sous elle, un vide
+// d'où vient la lumière (on la voit monter dans la fente, plus vive au fond,
+// côté dalle). Un peu de cette lumière déborde sur le béton autour.
+const ZG_G = 0.032, ZG_D = 0.13, ZG_S = 0.05, ZG_M = 0.08;
+const zonePunchMat = new THREE.ShaderMaterial({
+  transparent: true, colorWrite: false, depthWrite: true, depthTest: true,
+  vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'void main(){ gl_FragDepth = 1.0; gl_FragColor = vec4(0.0); }',
+});
+const zoneTrenchMat = (hw, hd) => new THREE.ShaderMaterial({
+  uniforms: { uGlow: { value: 1 }, uIn: { value: new THREE.Vector2(hw - ZG_G, hd - ZG_G) } },
+  transparent: true, depthWrite: true, fog: false, toneMapped: false, side: THREE.DoubleSide,
+  vertexShader: `
+    varying vec3 vP;
+    void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform float uGlow; uniform vec2 uIn; varying vec3 vP;
+    const float G = ${ZG_G.toFixed(4)}, D = ${ZG_D.toFixed(4)}, S = ${ZG_S.toFixed(4)};
+    const vec3 LIGHT = vec3(1.0, 0.7, 0.38);
+    void main() {
+      float y = clamp(-vP.y / D, 0.0, 1.0);          // 0 au ras du sol, 1 au fond
+      float u = max(abs(vP.x) - uIn.x, abs(vP.z) - uIn.y) / G; // < 0 : sous la dalle
+      vec3 col;
+      if (y > 0.995) {
+        // le fond : la source, cachée sous la dalle
+        float under = smoothstep(0.9, -0.6, u);
+        col = LIGHT * (0.04 + 0.35 * under) * uGlow;
+      } else if (abs(u) < 0.02 && -vP.y < S + 0.001) {
+        // la tranche de la dalle : béton sombre, éclairé par-dessous
+        float k = -vP.y / S;
+        col = vec3(0.07, 0.067, 0.063) * (1.0 - 0.4 * k) + LIGHT * (0.03 + 0.75 * pow(k, 2.0)) * uGlow;
+      } else if (u < 0.02) {
+        // sous la dalle (on l'aperçoit par la fente) : déjà dans la lumière
+        col = LIGHT * (0.25 + 0.5 * y) * uGlow;
+      } else {
+        // la paroi du sol, face à la lumière : sombre en haut, chaude en bas
+        col = vec3(0.045, 0.043, 0.04) + LIGHT * (0.04 + 0.65 * pow(y, 1.4)) * uGlow;
+      }
+      col *= mix(0.35, 1.0, smoothstep(0.0, 0.06, y)); // arête vive au ras du sol
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+});
+const zoneSpillMat = (hw, hd) => new THREE.ShaderMaterial({
+  uniforms: { uGlow: { value: 1 }, uW: { value: new THREE.Vector2(hw, hd) } },
+  transparent: true, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending,
+  polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  vertexShader: `
+    varying vec3 vP;
+    void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform float uGlow; uniform vec2 uW; varying vec3 vP;
+    const float G = ${ZG_G.toFixed(4)}, M = ${ZG_M.toFixed(4)};
+    void main() {
+      float u = -max(abs(vP.x) - uW.x, abs(vP.z) - uW.y);
+      if (u >= 0.0 && u <= G) discard;
+      float d = u < 0.0 ? -u : u - G;
+      float k = exp(-d / (M * 0.3)) * (u < 0.0 ? 0.05 : 0.035) * uGlow;
+      gl_FragColor = vec4(vec3(1.0, 0.7, 0.38) * k, 1.0);
+    }`,
+});
+// Une boîte ouverte (sans dessus) : parois et fond de la fente, la tranche
+// de la dalle, et le vide dessous.
+function zoneTrenchGeo(hw, hd) {
+  const outer = new THREE.BoxGeometry(2 * hw, ZG_D, 2 * hd).translate(0, -ZG_D / 2, 0);
+  const inner = new THREE.BoxGeometry(2 * (hw - ZG_G), ZG_S, 2 * (hd - ZG_G)).translate(0, -ZG_S / 2, 0);
+  const strip = (g) => { // retire la face du dessus (groupe 2 : +y)
+    const idx = g.index.array, keep = [];
+    for (const gr of g.groups) if (gr.materialIndex !== 2) for (let i = gr.start; i < gr.start + gr.count; i++) keep.push(idx[i]);
+    g.setIndex(keep); g.clearGroups(); return g;
+  };
+  return mergeGeometries([strip(outer), strip(inner)]);
+}
+function workZone(w) {
+  if (w.zone) return w.zone;
+  const F = workFit(w);
+  // (assez loin du mur : on voit l'œuvre en entier depuis la dalle)
+  let d = THREE.MathUtils.clamp(F * 0.85, 3.6, 6);
+  for (let k = 0; k < 20 && !canOccupy(w.center.x + w.normal.x * d, w.center.z + w.normal.z * d); k++) d += 0.2;
+  const hw = THREE.MathUtils.clamp(w.w * 0.42, 0.95, 1.7), hd = 0.85, gap = ZG_G;
+  const x = w.center.x + w.normal.x * d, z = w.center.z + w.normal.z * d;
+  const mesh = new THREE.Group();
+  const tint = new THREE.Mesh(new THREE.PlaneGeometry(2 * (hw - gap), 2 * (hd - gap)).rotateX(-Math.PI / 2), zoneTintMat);
+  const punch = new THREE.Mesh(zoneRing(hw, hd, gap).translate(0, 0.003, 0), zonePunchMat);
+  const trench = new THREE.Mesh(zoneTrenchGeo(hw, hd), zoneTrenchMat(hw, hd));
+  const spill = new THREE.Mesh(zoneRing(hw + ZG_M, hd + ZG_M, gap + 2 * ZG_M), zoneSpillMat(hw, hd));
+  trench.material.uniforms.uGlow = spill.material.uniforms.uGlow; // une seule intensité
+  tint.renderOrder = 2; punch.renderOrder = 5; trench.renderOrder = 6; spill.renderOrder = 7;
+  mesh.add(tint, punch, trench, spill);
+  mesh.position.set(x, walkGround(x, z).y + 0.002, z);
+  mesh.rotation.y = Math.atan2(w.normal.x, w.normal.z);
+  scene.add(mesh);
+  w.zone = { d, hw, hd, F, mesh, glow: spill, k: 0 };
+  return w.zone;
+}
 function viewBegin(dt) {
   // Assis : la vue reste derrière l'avatar (posé sur le banc), libre à la
   // souris ; les zones des œuvres sont en pause.
@@ -9117,34 +9799,22 @@ function viewBegin(dt) {
   _vS.set(0, 0, 0); _vT.set(0, 0, 0);
   // Première personne : seule l'œuvre qu'on REGARDE compte (le cartel ne
   // s'ouvre pas pour une toile dans le dos).
-  const fp = !thirdPerson, lfx = -Math.sin(yaw), lfz = -Math.cos(yaw);
+  const fp = !thirdPerson;
+  for (const w of works) if (w.zone) w.zone.k = 0;
   for (const w of seated ? [] : works) {
     if (!w.normal) continue;
     const dx = eye.x - w.center.x, dz = eye.z - w.center.z;
     const along = dx * w.normal.x + dz * w.normal.z;
     if (along < 0.15) continue;
     const lat = Math.abs(dx * w.normal.z - dz * w.normal.x);
-    const F = workFit(w);
-    // Zone spectateur resserrée : bien en face, et pas trop loin (on en sort
-    // en quelques pas en arrière ou de côté).
-    let gate = sstep(w.w / 2 + 0.6, w.w / 2 - Math.min(0.6, w.w * 0.15), lat);
-    if (fp) { const dl = Math.hypot(dx, dz) || 1; gate *= sstep(0.45, 0.8, -(dx * lfx + dz * lfz) / dl); }
-    // Entrée en douceur sur une plus longue distance (la caméra quitte
-    // l'arrière de l'avatar sans à-coup) ; pleine vue à la même distance.
-    const s = gate * sstep(F * 1.3 + 3.4, F * 1.0, along);
+    const Z = workZone(w);
+    // Dans le rectangle (bords adoucis de 20 cm) : vue idéale.
+    const s = sstep(Z.hw + 0.2, Z.hw - 0.05, lat) * sstep(Z.hd + 0.2, Z.hd - 0.05, Math.abs(along - Z.d));
+    Z.k = s;
     if (s <= 0.001) continue;
-    // Première personne : un passage long et doux (on approche des détails).
-    const ff = sstep(Math.max(2.4, F * 1.05), Math.max(1.1, F * 0.4), along);
-    f = Math.max(f, gate * ff);
-    // Le point de vue spectateur reste centré sur l'œuvre mais AVANCE avec le
-    // visiteur quand il s'approche (plus de saut entre la vue d'ensemble et
-    // les yeux).
-    _vP.copy(w.center).addScaledVector(w.normal, Math.max(0.6, Math.min(along + 1.2, F * 1.35)));
-    // Hauteur : celle du centre de l'œuvre en vue d'ensemble, qui redescend
-    // vers les yeux à mesure qu'on s'approche (pas de chute au passage en
-    // première personne).
-    const yk = THREE.MathUtils.clamp((along - F * 0.3) / (F * 0.75), 0, 1);
-    _vP.y = THREE.MathUtils.clamp(THREE.MathUtils.lerp(eye.y + 0.1, w.center.y, yk * yk * (3 - 2 * yk)), 1.35, ceilAt(_vP.x, _vP.z) - 0.6);
+    // Le point de vue idéal : l'œuvre entière dans le cadre, bien en face.
+    _vP.copy(w.center).addScaledVector(w.normal, THREE.MathUtils.clamp(Z.F, 0.9, 8));
+    _vP.y = THREE.MathUtils.clamp(w.center.y, 1.35, ceilAt(_vP.x, _vP.z) - 0.6);
     _vS.addScaledVector(_vP, s); _vT.addScaledVector(w.center, s); sw += s;
     if (s > sMax) { sMax = s; best = w; }
   }
@@ -9154,6 +9824,8 @@ function viewBegin(dt) {
   viewSt.sS = (viewSt.sS ?? sMax) + (sMax - (viewSt.sS ?? sMax)) * kz;
   viewSt.fS = (viewSt.fS ?? f) + (f - (viewSt.fS ?? f)) * kz;
   const fz = viewSt.fS, sE = viewSt.sS * (1 - fz);
+  // Le trait du rectangle s'éclaire un peu quand on est dedans.
+  for (const w of works) if (w.zone) { const u = w.zone.glow.material.uniforms.uGlow, o = 1 + 0.7 * w.zone.k; u.value += (o - u.value) * Math.min(1, dt * 6); }
   viewSt.s = sMax; viewSt.f = fz; viewSt.sE = sE; viewSt.best = best;
   // Première personne (par défaut) : hors des zones, la caméra est aux yeux ;
   // dans la première zone, elle glisse quand même vers le point de vue idéal
@@ -9212,7 +9884,7 @@ function viewBegin(dt) {
   const camD = Math.hypot(viewSt.pos.x - eye.x, viewSt.pos.z - eye.z);
   const opacity = fp ? 0 : (1 - sE) * (1 - fz) * (1 - fz) * sstep(0.5, 1.1, camD);
   if (seated) _vFeet.set(seated.px, seated.seat.top, seated.pz); else _vFeet.set(eye.x, eye.y - 1.58, eye.z);
-  if (fp) antenna.update(dt, _vFeet, 0, false, 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y, 0.75);
+  if (fp) antenna.update(dt, _vFeet, 0, false, 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y, slippers.group.visible ? 0 : 0.75);
   else antenna.update(dt, _vFeet, opacity, playerSpeed > 0.4 && grounded && !seated, seated ? 0.6 : 1, seated ? seated.seat.top : walkGround(eye.x, eye.z).y);
   camera.position.copy(viewSt.pos);
   camera.quaternion.copy(viewSt.quat);
@@ -9230,10 +9902,13 @@ function viewEnd() {
 // Il apparaît dans la zone spectateur d'une œuvre (titre, dimensions) ; quand
 // on y reste un instant sans bouger, il glisse au bord de l'écran et se
 // déplie (loupe sur le détail le plus riche, technique, texte).
+const CARTEL_ON = false;
 function artFocusStep(dt) {
   // La fiche d'une œuvre se referme quand on s'éloigne d'elle (70 cm).
   { const ep = viewSt.on ? viewSt.eye : camera.position; if (panel.style.display === 'block' && Math.hypot(ep.x - panelAt.x, ep.z - panelAt.z) > 0.7) panel.style.display = 'none'; }
-  const best = viewSt.on && viewSt.s > 0.3 && panel.style.display !== 'block' ? viewSt.best : null;
+  // Pas de cartel ni de loupe pour l'instant (téléphone comme ordinateur) :
+  // l'œuvre seule. (CARTEL_ON = true pour les rétablir.)
+  const best = CARTEL_ON && !isCoarse && viewSt.on && viewSt.s > 0.3 && panel.style.display !== 'block' ? viewSt.best : null;
   lockT = best && viewSt.sE > 0.85 && playerSpeed < 0.3 ? lockT + dt : Math.max(0, lockT - dt * 2);
 
   // Le cartel.
@@ -9255,7 +9930,7 @@ function artFocusStep(dt) {
     // (la loupe prend toute la largeur du cartel sur téléphone : on la mesure)
     const zw = ctZoom.clientWidth || 272, zh = ctZoom.clientHeight || 170;
     const Z = 8, bw = zw * Z, bh = bw * (best.h / best.w);
-    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${QUALITY === 'low' && !_artHi.has(best.o.id) ? '-m' : ''}.jpg)`;
+    ctZoom.style.backgroundImage = `url(${import.meta.env.BASE_URL}assets/oeuvres/${best.o.id}/couleur${isCoarse && !_artHi.has(best.o.id) ? '-m' : ''}.jpg)`;
     ctZoom.style.backgroundSize = `${bw}px ${bh}px`;
     ctZoom.style.backgroundPosition = `${-(best.detail[0] * bw - zw / 2)}px ${-(best.detail[1] * bh - zh / 2)}px`;
   }
@@ -9314,8 +9989,49 @@ function roomsVisibility() {
     for (const f of R.falls) f.visible = g.visible;
   }
 }
+// Un même matériau partagé par des objets qui reçoivent ou non les ombres
+// (ou instanciés / pas instanciés) obligeait three.js à recalculer le
+// programme du matériau à CHAQUE objet, à chaque image (getParameters :
+// beaucoup de calcul et de déchets mémoire → à-coups de 100 à 600 ms).
+// On harmonise : tous les objets d'un matériau prennent le réglage d'ombre
+// de la majorité ; une variante instanciée minoritaire reçoit sa copie.
+// (et les matériaux transparents double face passent en une seule passe)
+let flagTick = 1;
+function unifyMaterialFlags() {
+  const _flagClones = unifyMaterialFlags.clones || (unifyMaterialFlags.clones = new Map());
+  const M = new Map();
+  scene.traverse((o) => {
+    if (!o.isMesh || Array.isArray(o.material) || !o.material) return;
+    const m = o.material; let e = M.get(m); if (!e) M.set(m, e = []); e.push(o);
+  });
+  for (const [m, objs] of M) {
+    // Transparent et visible des deux côtés : three.js le dessine en deux
+    // passes (dos puis face) en marquant le matériau « à recompiler » à
+    // chacune — des centaines de recalculs par image (lames de lumière,
+    // fumée, vitres). Une seule passe suffit (additifs, voiles, verre).
+    if (m.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass) m.forceSinglePass = true;
+    if (objs.length < 2) continue;
+    let rs = 0; for (const o of objs) if (o.receiveShadow) rs++;
+    const want = rs * 2 >= objs.length;
+    if (rs !== 0 && rs !== objs.length) for (const o of objs) o.receiveShadow = want;
+    const inst = objs.filter((o) => o.isInstancedMesh).length;
+    if (inst && inst !== objs.length) {
+      const minorInst = inst * 2 < objs.length;
+      for (const o of objs) if (!!o.isInstancedMesh === minorInst) {
+        const key = m.uuid + (minorInst ? 'I' : 'N');
+        let c = _flagClones.get(key);
+        if (!c) { c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; _flagClones.set(key, c); }
+        o.material = c;
+      }
+    }
+  }
+}
 function animate() {
   requestAnimationFrame(animate);
+  if (flagTick++ % 240 === 0) unifyMaterialFlags();
+  // Téléphone tenu en portrait, dans la galerie : en pause derrière l'écran
+  // « Tournez votre téléphone » (rien ne bouge, la batterie se repose).
+  if (started && phonePortrait()) { clock.getDelta(); return; }
   roomsVisibility();
 
   const rawDt = clock.getDelta();
@@ -9328,7 +10044,9 @@ function animate() {
     door.leaf.rotation.y = door.angle;
   }
   t += dt;
-  if (started) {
+  // (la fenêtre de phase, près de l'entrée : simulée seulement quand on est
+  // assez près pour la voir — au fond de la galerie elle coûtait pour rien)
+  if (started && level === 'hall' && camera.position.distanceToSquared(winMesh.position) < 22 * 22) {
     CH.disturb();
     CH.step(2);
     drawWindow();
@@ -9432,7 +10150,7 @@ function animate() {
   rippleData[RIPPLE_N - 1].set(camera.position.x, camera.position.z, playerInWater ? Math.min(0.9, playerSpeed * 0.5) : 0, 0);
   // Now and then one fish leaps.
   fishJumpTimer -= dt;
-  if (fishJumpTimer <= 0) {
+  if (fishJumpTimer <= 0 && fish.length) {
     fishJumpTimer = 4 + Math.random() * 7;
     const f = fish[(Math.random() * fish.length) | 0];
     if (!f.jump && !f.cat && !f.underDeck && f.loop === LOOP_RING) {
@@ -9453,6 +10171,7 @@ function animate() {
   if (waterMat.userData.shader) waterMat.userData.shader.uniforms.uTime.value = t;
   sky.position.copy(camera.position);
   causticUniforms.uCausticTime.value = t;
+  SMOKE.lum.value = 0.22 + bayFill.intensity * 1.1 + skyHemi.intensity * 0.7; // la fumée suit le jour et la nuit
   for (const R of ROOMS) if (R.falls[0].visible) for (const f of R.falls) f.userData.update(dt);
   canalLifeUniforms.uTime.value = t;
   for (const L of floatLeaves) {
@@ -9533,10 +10252,10 @@ function animate() {
   if (started && panel.style.display !== 'block' && !editor.isOpen) {
     gamepadStep(dt);
     const forward = (keys.KeyW || keys.KeyZ || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + movement.y + pad.y;
-    // Téléphone : le joystick latéral tourne la vue (touchCamera) au lieu de pas chassés.
+    // Téléphone : joystick (pouce gauche) et regard (pouce droit), voir touchCamera.
     touchCamera(dt);
     mouseEdgeTurn(dt);
-    const sideways = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.KeyQ || keys.ArrowLeft ? 1 : 0) + (TOUCH_UI && !godMode ? 0 : movement.x) + pad.x;
+    const sideways = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.KeyQ || keys.ArrowLeft ? 1 : 0) + movement.x + pad.x;
     move.set(sideways, forward);
     if (move.length() > 1) move.normalize();
     if (godMode) {
@@ -9568,7 +10287,7 @@ function animate() {
     const surfSlow = level === 'hall' ? (playerSurface === 'water' ? 0.62 : playerSurface === 'moss' ? 0.88 : 1) : 1;
     // Marche fluide : on accélère et on freine en ~0,1 s ; en l'air on garde
     // son élan (le saut porte), avec un peu de contrôle seulement.
-    const runSp = (keys.ShiftLeft || keys.ShiftRight || pad.run ? 5.6 : 3.7) * (joyRun ? 1.4 : 1) * surfSlow;
+    const runSp = (keys.ShiftLeft || keys.ShiftRight || pad.run ? 4.3 : 2.8) * (joyRun ? 1.4 : 1) * surfSlow;
     _walkWant.set(Math.cos(yaw) * move.x - Math.sin(yaw) * move.y, 0, -Math.sin(yaw) * move.x - Math.cos(yaw) * move.y).multiplyScalar(runSp);
     const moving = _walkWant.lengthSq() > 0;
     // Départ et arrêt coulés (une glisse courte, pas un arrêt sec) ; en l'air
@@ -9634,6 +10353,7 @@ function animate() {
     const d = camera.position.distanceTo(w.pos);
     if (d < dist) { dist = d; nearest = w; }
   }
+  if (isCoarse) nearest = null; // (téléphone : pas de fiche d'œuvre pour l'instant)
   activeWork = nearest;
   const nearWin = level === 'hall' && camera.position.distanceTo(winMesh.position) < 2.4;
   const nearDoor = level === 'hall' && camera.position.distanceTo(door.pos) < 3.4;
@@ -9664,13 +10384,19 @@ function animate() {
   else if (shTurn === Q.shadowEvery >> 1 && neonShadowPick()) renderer.shadowMap.needsUpdate = true;
   entryMirror.step(camera.position);
   secretPassage.step(camera.position);
+  slippers.step(dt);
+  // la fumée réagit au visiteur (pieds, vitesse, sillage) — pas en vol libre
+  SMOKE.body(_smokeFeet.set(camera.position.x, camera.position.y - 1.58, camera.position.z), dt, started && !godMode && !editor.isOpen);
+  if (started && camera.position.z > HALL.doorZ + 0.5 && document.querySelector('#ctrlnote')) ctrlNoteOff();
   tpBegin(dt);
   const viewed = viewBegin(dt);
   artFocusStep(dt); // après la vue : le cartel se place sur l'image réellement montrée
   artDetailStep(dt);
   const bobbed = applyCamBob(dt);
   applyPendingScale(); // (redimensionner juste avant de dessiner : jamais de toile vide affichée)
+  const farBg = farView?.begin();
   composer.render();
+  farView?.end(farBg);
   if (bobbed) unapplyCamBob();
   if (viewed) viewEnd();
   tpEnd();
@@ -9707,6 +10433,19 @@ try { localStorage.setItem('inga-boot-steps', String(bootSteps)); } catch { /* q
     while (TEX_PENDING.size && performance.now() - tw < 12000) await Promise.race([Promise.all([...TEX_PENDING]), wait(250)]);
     await nextFrame(); // (les rappels des textures ont marqué leurs matériaux)
   }
+  // Toutes les textures envoyées à la carte graphique MAINTENANT (par
+  // tranches) : sinon chacune partait au premier coup d'œil, en pleine
+  // marche — une photo d'œuvre de 3 000 px et ses cartes bloquaient 50 à
+  // 150 ms (à-coups quand une œuvre entrait dans le champ).
+  {
+    const texs = new Set();
+    scene.traverse((o) => { for (const m of [].concat(o.material || [])) if (m) for (const k in m) { const v = m[k]; if (v && v.isTexture && !v.isRenderTargetTexture && v.image) texs.add(v); } });
+    let tt = performance.now();
+    for (const t of texs) {
+      try { renderer.initTexture(t); } catch { /* au premier rendu */ }
+      if (performance.now() - tt > 40) { await nextFrame(); tt = performance.now(); }
+    }
+  }
   setLoad(0.72, 'Préparation de la lumière');
   // CHARGEMENT : la galerie s'éclaire avec la lumière du ciel (une carte
   // d'environnement plus petite que celle de la pièce neutre du départ). Si
@@ -9739,9 +10478,10 @@ try { localStorage.setItem('inga-boot-steps', String(bootSteps)); } catch { /* q
     // (sans vérification d'erreur : elle forcerait l'attente de chaque programme)
     if (!import.meta.env.DEV) renderer.debug.checkShaderErrors = false;
     const tc = performance.now();
+    unifyMaterialFlags(); // (avant la compilation : sinon les variantes se compilent en marchant)
     await renderer.compileAsync(scene, camera);
     if (import.meta.env.DEV) (window.__compileLog ||= []).push([Math.round(performance.now() - tc), 'compileAsync/tout']);
-  } else scene.traverseVisible((o) => { if (o.material) parts.push(o); });
+  } else { unifyMaterialFlags(); scene.traverseVisible((o) => { if (o.material) parts.push(o); }); }
   let t0 = performance.now();
   for (let i = 0; i < parts.length; i++) {
     const tc = performance.now();
