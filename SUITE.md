@@ -1,5 +1,19 @@
 # Suite du travail — note pour la prochaine session
 
+## ▶ NETTETÉ DES TABLEAUX ET TÉLÉCHARGEMENTS (2 janvier 2027, PC NixOS)
+
+- **Netteté devant une œuvre** (`artDetailStep`, `detailBoost` dans main.js) :
+  dans la zone spectateur, la résolution monte — ordinateur 1,5 (LÉGER 1,25),
+  téléphone jusqu’à sa densité d’écran (max 2). Si ça tombe sous 50 i/s, elle
+  redescend et retient ce plafond (`detailBoost.max`) pour la suite.
+- **Plus de double téléchargement** : les fichiers préchargés pendant l’accueil
+  sont réutilisés (modificateur d’URL du `THREE.DefaultLoadingManager`, bloc
+  « PRE » dans main.js) ; les rochers scannés (scanRocks.js) passent aussi par
+  lui. Visite : 61,6 Mo, aucune seconde demande (avant : ~35 Mo en double).
+- Vérifié : tournée sans erreur, 56 tests, construction publique OK.
+- Reste : img-0887 n’a qu’une photo de 811×1060 → refaire une photo (ou un
+  scan avec l’atelier) ; les originaux HEIC ne se décodent pas ici.
+
 ## ▶ CIEL AUTONOME ET GÉANTE AUX ANNEAUX (1er janvier 2027, PC NixOS)
 
 - **Arêtes du cube visibles dehors quand le temps change** : c'était le
