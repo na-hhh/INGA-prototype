@@ -55,7 +55,9 @@ export function loadScanRock(name) {
     cache.set(name, (async () => {
       const src = await modelSource(name);
       const manager = new THREE.LoadingManager();
-      if (src.files) manager.setURLModifier((u) => src.files[Object.keys(src.files).find((rel) => u.endsWith(rel))] ?? u);
+      // (sinon, les fichiers déjà préchargés pendant l'accueil — voir main.js :
+      // le gestionnaire commun les remet tels quels, sans second téléchargement)
+      manager.setURLModifier((u) => (src.files && src.files[Object.keys(src.files).find((rel) => u.endsWith(rel))]) || THREE.DefaultLoadingManager.resolveURL(u));
       const scene = (await new GLTFLoader(manager).loadAsync(src.url)).scene;
       let mesh = null;
       scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });

@@ -743,8 +743,33 @@ const RELOAD_ENTRY = (() => { try { const v = sessionStorage.getItem('inga-enter
   for (const f of ['2k_stars_milky_way.jpg', '2k_moon.jpg', '2k_jupiter.jpg', '2k_neptune.jpg', '2k_saturn_ring_alpha.png']) urls.push(`${B}ciel/${f}`);
   for (const r of ['rock_07', 'rock_09']) urls.push(`${B}galerie/rock/${r}/${r}.gltf`, `${B}galerie/rock/${r}/${r}.bin`, ...['diff', 'nor_gl', 'arm'].map((k) => `${B}galerie/rock/${r}/textures/${r}_${k}_2k.jpg`));
   urls.push(`${B}galerie/surface/rock_face_03_Diffuse.jpg`, `${B}galerie/surface/rock_face_03_nor_gl.jpg`);
+  // Les fichiers préchargés sont GARDÉS en mémoire et remis tels quels aux
+  // chargeurs (Three.js) quand la galerie les demande : ne pas compter sur le
+  // cache du navigateur — avec un serveur « no-cache », chaque image était
+  // téléchargée deux fois (≈ 24 Mo de trop à la première visite). Une fois
+  // servi, le fichier est libéré (une minute après : le temps du décodage).
+  // (si la galerie demande un fichier pas encore arrivé : son préchargement
+  // est annulé, ou sauté s'il n'a pas commencé — jamais deux téléchargements)
+  const PRE = new Map(), abs = (u) => { try { return new URL(u, location.href).href; } catch { return u; } };
+  THREE.DefaultLoadingManager.setURLModifier((u) => {
+    const k = abs(u), o = PRE.get(k);
+    if (o === undefined) return u;
+    PRE.set(k, 'pris');
+    if (o instanceof AbortController) { o.abort(); return u; }
+    if (typeof o !== 'string' || o === 'pris') return u;
+    setTimeout(() => URL.revokeObjectURL(o), 60000);
+    return o;
+  });
+  for (const u of urls) PRE.set(abs(u), null); // (en attente)
   let next = 0;
-  const lane = async () => { while (next < urls.length) { const u = urls[next++]; try { const r = await fetch(u, { priority: 'low' }); if (r.ok) await r.blob(); } catch { /* sera chargé plus tard */ } } };
+  const lane = async () => {
+    while (next < urls.length) {
+      const k = abs(urls[next++]);
+      if (PRE.get(k) !== null) continue; // déjà demandé par la galerie
+      const ac = new AbortController(); PRE.set(k, ac);
+      try { const r = await fetch(k, { priority: 'low', signal: ac.signal }); if (r.ok) { const ob = URL.createObjectURL(await r.blob()); if (PRE.get(k) === ac) PRE.set(k, ob); else URL.revokeObjectURL(ob); } } catch { /* annulé, ou sera chargé plus tard */ }
+    }
+  };
   // Deux téléchargements à la fois, une fois l'accueil affiché.
   setTimeout(() => { lane(); lane(); }, 400);
 }
@@ -9292,7 +9317,9 @@ let scaleLock = 0; // dev : résolution figée pour les mesures (window.__inga.s
 // celle de l'écran (jusqu'à ×2 sur téléphone), et sur téléphone on charge la
 // photo de l'œuvre en pleine définition (une seule fois, pour celle-là). En
 // repartant, la résolution redescend.
-const detailBoost = { on: false, base: 1, t: 0, off: 0 };
+// (max : plafond appris — après un ralentissement, la montée suivante est
+// plus modeste : pas d'aller-retour de résolution, chacun fige l'image)
+const detailBoost = { on: false, base: 1, t: 0, off: 0, max: Infinity };
 // FLASHS BLANCS : changer la résolution redimensionne la toile, qui est vidée.
 // Fait après le rendu (fin d'image), le navigateur affichait une toile vide
 // jusqu'à l'image suivante — un éclair clair. La nouvelle résolution est donc
@@ -9326,7 +9353,14 @@ function artDetailStep(dt) {
   // (1,2 s d'arrêt avant de monter la résolution, 0,8 s de marche avant de la
   // rendre : plus d'aller-retour en frôlant les œuvres — chacun bloquait)
   if (!detailBoost.on && detailBoost.t > 1.2) {
-    const target = Math.min(devicePixelRatio, isCoarse ? 2.0 : Math.max(Q.maxScale, 1.5));
+    // La peinture la plus nette possible, quel que soit l'appareil : on calcule
+    // l'image plus grande que l'écran puis on la réduit (suréchantillonnage)
+    // — les griffures et coups de pinceau fins ne scintillent plus et lisent
+    // des niveaux plus fins de la photo. Peu coûteux : le tableau remplit
+    // l'écran, le reste de la scène est à peine dessiné. Téléphone : jusqu'à
+    // la définition de l'écran (2 au plus) ; ordinateur : 1,5 (1,25 en LÉGER)
+    // même sur un écran standard, 2 sur un écran haute définition.
+    const target = Math.min(detailBoost.max, isCoarse ? Math.min(devicePixelRatio, 2.0) : Math.min(2.0, Math.max(devicePixelRatio, QUALITY === 'low' ? 1.25 : 1.5)));
     if (target > renderScale + 0.05) { detailBoost.on = true; detailBoost.base = renderScale; setRenderScale(target); }
     upgradeArt(viewSt.best);
   } else if (detailBoost.on && detailBoost.off > 0.8) { detailBoost.on = false; setRenderScale(detailBoost.base); }
@@ -9342,7 +9376,9 @@ function adaptResolution(now) {
   if (document.hidden || scaleLock) return;
   // Pendant le détail devant une œuvre : on n'y touche pas, sauf si ça
   // devient vraiment trop lent (on rend alors la résolution d'avant).
-  if (detailBoost.on) { if (fps < 20) { detailBoost.on = false; setRenderScale(detailBoost.base); } return; }
+  // (sous 50 i/s, la netteté redescend et la machine retient un plafond plus bas :
+  // chaque appareil trouve seul la meilleure netteté qu'il tient de façon fluide)
+  if (detailBoost.on) { if (performance.now() / 1000 - lastScaleChange > 2 && fps < 50) { detailBoost.on = false; detailBoost.max = Math.max(detailBoost.base, renderScale - 0.25); setRenderScale(detailBoost.base); } return; }
   const cap = Math.min(devicePixelRatio, Q.maxScale);
   let next = renderScale;
   // (au plus un changement toutes les 4 s, sauf si ça devient vraiment lent)
